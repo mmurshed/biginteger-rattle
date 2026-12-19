@@ -4,10 +4,54 @@
 //! below `n · 2^128` for `n` terms. They are computed modulo three primes whose product is above that,
 //! each by a transform, a product of the values term by term and the transform back, and put together
 //! by the Chinese remainder theorem.
+//!
+//! Three things make that cheaper, and none changes what is computed. A product a little longer than a
+//! power of two is taken modulo two shorter polynomials and put together. A long transform is done as
+//! a matrix, so that each pass stays in the cache. And the three primes run on three threads.
 
 #![dialect(Rust)]
 
+use core::sync::atomic::{AtomicUsize, Ordering};
 use limbs::clear;
+
+/// From this length of the shorter transform, a product of at most one and a half times that many
+/// terms is taken modulo `x^H + 1` and modulo `x^(H/2) - 1` in place of one transform of length `2H`.
+const TRUNCATED_MIN: usize = 2048;
+/// From this length, a transform is done as a matrix of rows that fit the cache.
+const MATRIX_MIN: usize = 1 << 17;
+/// From this many terms, the three primes run on three threads, if there are that many.
+const THREADED_MIN: usize = 2048;
+/// How many columns of a matrix are transformed together, so that reading them reads whole cache lines.
+const COLUMNS_TOGETHER: usize = 8;
+
+/// How many threads a product may use: 0 for as many as the machine has.
+static THREADS: AtomicUsize = AtomicUsize::new(0);
+/// The two lengths above, which tests set lower so that short products take every path.
+static TRUNCATED_FROM: AtomicUsize = AtomicUsize::new(TRUNCATED_MIN);
+static MATRIX_FROM: AtomicUsize = AtomicUsize::new(MATRIX_MIN);
+
+/// Sets the two lengths, each a power of two of at least 4, or 0 for what it starts as.
+pub(crate) fn set_lengths(truncated: usize, matrix: usize) {
+    TRUNCATED_FROM.store(if truncated == 0 { TRUNCATED_MIN } else { truncated }, Ordering::Relaxed);
+    MATRIX_FROM.store(if matrix == 0 { MATRIX_MIN } else { matrix }, Ordering::Relaxed);
+}
+
+/// Sets how many threads a product may use: 1 for none but the caller's, and 0 for as many as the
+/// machine has, which is how it starts.
+pub(crate) fn set_threads(count: usize) {
+    THREADS.store(count, Ordering::Relaxed);
+}
+
+fn threads() -> usize {
+    let set = THREADS.load(Ordering::Relaxed);
+    if set != 0 {
+        return set;
+    }
+    match std::thread::available_parallelism() {
+        Ok(count) => count.get(),
+        Err(_) => 1,
+    }
+}
 
 /// The primes, each `c · 2^k + 1` and below 2^63 so that a sum of two residues fits a limb, with a
 /// generator of each one's multiplicative group. They are in rising order, which the last step uses.
@@ -161,25 +205,143 @@ impl Field {
         }
     }
 
-    /// The limbs in the form, with zeros up to the length `n`, transformed.
-    fn transformed(&self, a: &[u64], n: usize, roots: &[u64]) -> Vec<u64> {
+    /// A transform of any length: of the whole at once, or as a matrix. The values come out in an
+    /// order that `transform_back` takes.
+    fn transform(&self, x: &mut [u64]) {
+        let n = x.len();
+        if n < MATRIX_FROM.load(Ordering::Relaxed) {
+            let roots = self.roots(n, false);
+            self.forward(x, &roots);
+            return;
+        }
+        // With `x` as rows of `columns` entries, the transform is one of each column, then each entry
+        // times a power of the root that its row and column give, then a transform of each row.
+        let rows = 1usize << (n.trailing_zeros() / 2);
+        let columns = n / rows;
+        let row_bits = rows.trailing_zeros();
+        self.columns(x, rows, columns, false);
+        let roots = self.roots(columns, false);
+        let root = self.power(self.generator, (self.prime - 1) / n as u64);
+        let mut row = 0;
+        while row < rows {
+            // The column transform left the rows in bit-reversed order.
+            let ratio = self.power(root, reversed(row, row_bits) as u64);
+            let entries = &mut x[row * columns..(row + 1) * columns];
+            let mut factor = ratio;
+            let mut column = 1;
+            while column < columns {
+                entries[column] = self.mul(entries[column], factor);
+                factor = self.mul(factor, ratio);
+                column += 1;
+            }
+            self.forward(entries, &roots);
+            row += 1;
+        }
+    }
+
+    /// What undoes `transform`, but for the division by the length.
+    fn transform_back(&self, x: &mut [u64]) {
+        let n = x.len();
+        if n < MATRIX_FROM.load(Ordering::Relaxed) {
+            let roots = self.roots(n, true);
+            self.backward(x, &roots);
+            return;
+        }
+        let rows = 1usize << (n.trailing_zeros() / 2);
+        let columns = n / rows;
+        let row_bits = rows.trailing_zeros();
+        let roots = self.roots(columns, true);
+        let root = self.inverse(self.power(self.generator, (self.prime - 1) / n as u64));
+        let mut row = 0;
+        while row < rows {
+            let ratio = self.power(root, reversed(row, row_bits) as u64);
+            let entries = &mut x[row * columns..(row + 1) * columns];
+            self.backward(entries, &roots);
+            let mut factor = ratio;
+            let mut column = 1;
+            while column < columns {
+                entries[column] = self.mul(entries[column], factor);
+                factor = self.mul(factor, ratio);
+                column += 1;
+            }
+            row += 1;
+        }
+        self.columns(x, rows, columns, true);
+    }
+
+    /// A transform of every column of a matrix, or its undoing. A few columns at a time are copied
+    /// out, transformed side by side and copied back.
+    fn columns(&self, x: &mut [u64], rows: usize, columns: usize, back: bool) {
+        let roots = self.roots(rows, back);
+        let mut together = vec![0; COLUMNS_TOGETHER * rows];
+        let mut first = 0;
+        while first < columns {
+            let count = COLUMNS_TOGETHER.min(columns - first);
+            let mut row = 0;
+            while row < rows {
+                let mut j = 0;
+                while j < count {
+                    together[j * rows + row] = x[row * columns + first + j];
+                    j += 1;
+                }
+                row += 1;
+            }
+            let mut j = 0;
+            while j < count {
+                let column = &mut together[j * rows..(j + 1) * rows];
+                if back {
+                    self.backward(column, &roots);
+                } else {
+                    self.forward(column, &roots);
+                }
+                j += 1;
+            }
+            let mut row = 0;
+            while row < rows {
+                let mut j = 0;
+                while j < count {
+                    x[row * columns + first + j] = together[j * rows + row];
+                    j += 1;
+                }
+                row += 1;
+            }
+            first += count;
+        }
+    }
+
+    /// The limbs in the form, taken modulo `x^n - 1`, or modulo `x^n + 1` when `negative`, and then
+    /// each times a power of a root of -1, so that a product modulo `x^n - 1` is one modulo `x^n + 1`.
+    fn folded(&self, a: &[u64], n: usize, negative: bool) -> Vec<u64> {
         let mut x = vec![0; n];
         let mut i = 0;
         while i < a.len() {
-            x[i] = self.enter(a[i]);
+            let value = self.enter(a[i]);
+            let at = i % n;
+            x[at] = if negative && (i / n) % 2 == 1 { self.sub(x[at], value) } else { self.add(x[at], value) };
             i += 1;
         }
-        self.forward(&mut x, roots);
+        if negative {
+            let ratio = self.power(self.generator, (self.prime - 1) / (2 * n as u64));
+            let mut factor = ratio;
+            let mut i = 1;
+            while i < n {
+                x[i] = self.mul(x[i], factor);
+                factor = self.mul(factor, ratio);
+                i += 1;
+            }
+        }
         x
     }
 
-    /// The coefficients of the product of two polynomials modulo the prime, or of a square without `b`.
-    fn convolve(&self, a: &[u64], b: Option<&[u64]>, n: usize) -> Vec<u64> {
-        let roots = self.roots(n, false);
-        let mut x = self.transformed(a, n, &roots);
+    /// The coefficients of a product modulo `x^n - 1`, or modulo `x^n + 1` when `negative`, as plain
+    /// residues. Without `b`, the product is the square of `a`.
+    fn cyclic(&self, a: &[u64], b: Option<&[u64]>, n: usize, negative: bool) -> Vec<u64> {
+        let mut x = self.folded(a, n, negative);
+        self.transform(&mut x);
         match b {
             Some(b) => {
-                let y = self.transformed(b, n, &roots);
+                let mut y = self.folded(b, n, negative);
+                self.transform(&mut y);
                 let mut i = 0;
                 while i < n {
                     x[i] = self.mul(x[i], y[i]);
@@ -194,17 +356,67 @@ impl Field {
                 }
             }
         }
-        let roots = self.roots(n, true);
-        self.backward(&mut x, &roots);
+        self.transform_back(&mut x);
         // A product with `1 / n`, not in the form, divides by the length and leaves the form at once.
-        let scale = self.leave(self.inverse(self.enter(n as u64)));
+        // For `x^n + 1`, the powers of the root of -1 come off in the same product.
+        let mut factor = self.leave(self.inverse(self.enter(n as u64)));
+        let ratio = if negative {
+            self.inverse(self.power(self.generator, (self.prime - 1) / (2 * n as u64)))
+        } else {
+            self.enter(1)
+        };
         let mut i = 0;
         while i < n {
-            x[i] = self.mul(x[i], scale);
+            x[i] = self.mul(x[i], factor);
+            if negative {
+                factor = self.mul(factor, ratio);
+            }
             i += 1;
         }
         x
     }
+
+    /// The coefficients of a product of `terms` terms, as plain residues, with zeros or more after them.
+    fn product(&self, a: &[u64], b: Option<&[u64]>, terms: usize) -> Vec<u64> {
+        let mut n = 2;
+        while n < terms {
+            n *= 2;
+        }
+        let half = n / 2;
+        let quarter = half / 2;
+        if half < TRUNCATED_FROM.load(Ordering::Relaxed) || terms > half + quarter {
+            return self.cyclic(a, b, n, false);
+        }
+        // The product is `low + high · x^half`, with `high` of at most `quarter` terms. Modulo
+        // `x^half + 1` it is `low - high`, and modulo `x^quarter - 1` it is `low` folded twice, plus
+        // `high`. So twice `high` is the second, less the first folded.
+        let difference = self.cyclic(a, b, half, true);
+        let folded = self.cyclic(a, b, quarter, false);
+        let mut x = vec![0; half + quarter];
+        let mut i = 0;
+        while i < quarter {
+            let twice = self.sub(self.sub(folded[i], difference[i]), difference[i + quarter]);
+            let high = if twice % 2 == 0 { twice / 2 } else { (twice + self.prime) / 2 };
+            x[half + i] = high;
+            x[i] = self.add(difference[i], high);
+            x[quarter + i] = difference[quarter + i];
+            i += 1;
+        }
+        x
+    }
+}
+
+/// The lowest `bits` bits of a number, in the other order.
+fn reversed(value: usize, bits: u32) -> usize {
+    let mut result = 0;
+    let mut left = value;
+    let mut bit = 0;
+    while bit < bits {
+        result = 2 * result + left % 2;
+        left /= 2;
+        bit += 1;
+    }
+    result
 }
 
 fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
@@ -217,16 +429,20 @@ fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
         return;
     }
     let terms = a.len() + other - 1;
-    let mut n = 2;
-    while n < terms {
-        n *= 2;
-    }
     let first = Field::new(PRIMES[0].0, PRIMES[0].1);
     let second = Field::new(PRIMES[1].0, PRIMES[1].1);
     let third = Field::new(PRIMES[2].0, PRIMES[2].1);
-    let x1 = first.convolve(a, b, n);
-    let x2 = second.convolve(a, b, n);
-    let x3 = third.convolve(a, b, n);
+    // The three primes share nothing but the operands, which they only read.
+    let (x1, x2, x3) = if terms >= THREADED_MIN && threads() >= 3 {
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| first.product(a, b, terms));
+            let two = scope.spawn(|| second.product(a, b, terms));
+            let x3 = third.product(a, b, terms);
+            (one.join().unwrap(), two.join().unwrap(), x3)
+        })
+    } else {
+        (first.product(a, b, terms), second.product(a, b, terms), third.product(a, b, terms))
+    };
 
     // Garner's form of the Chinese remainder theorem: a coefficient is `v1 + p1·v2 + p1·p2·v3`, with
     // each `v` below its prime.

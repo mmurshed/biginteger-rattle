@@ -73,8 +73,149 @@ fn gcd_word(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
+/// From this many limbs in the smaller number, the half-GCD is used.
+pub const HALF_GCD_THRESHOLD: usize = 200;
+/// With at most this many limbs, the half-GCD is Lehmer's steps alone.
+pub const HALF_GCD_BASE: usize = 48;
+
+/// What some steps did to a pair: the pair after them is `(a·x + b·y, c·x + d·y)` of the pair `(x, y)`
+/// before. Every step leaves the determinant at 1 or -1, so the pair after has the divisors of the
+/// pair before, whatever the steps were.
+struct Matrix {
+    a: BigInt,
+    b: BigInt,
+    c: BigInt,
+    d: BigInt,
+}
+
+impl Matrix {
+    fn identity() -> Matrix {
+        Matrix { a: BigInt::one(), b: BigInt::zero(), c: BigInt::zero(), d: BigInt::one() }
+    }
+
+    /// The steps of `self` and then those of `later`.
+    fn then(&self, later: &Matrix) -> Matrix {
+        Matrix {
+            a: later.a.mul(&self.a).add(&later.b.mul(&self.c)),
+            b: later.a.mul(&self.b).add(&later.b.mul(&self.d)),
+            c: later.c.mul(&self.a).add(&later.d.mul(&self.c)),
+            d: later.c.mul(&self.b).add(&later.d.mul(&self.d)),
+        }
+    }
+}
+
+/// A pair `x` and `y`, neither negative and `x` not the smaller, with the matrix that took the pair
+/// at the start to it, if that is `kept`.
+struct Reduction {
+    matrix: Matrix,
+    kept: bool,
+    x: BigInt,
+    y: BigInt,
+}
+
+impl Reduction {
+    /// One division: the pair becomes `y` and the remainder of `x` by it.
+    fn divide(&mut self) {
+        let (quotient, rest) = self.x.divrem(&self.y);
+        if self.kept {
+            let a = self.matrix.a.sub(&quotient.mul(&self.matrix.c));
+            let b = self.matrix.b.sub(&quotient.mul(&self.matrix.d));
+            self.matrix = Matrix { a: self.matrix.c.clone(), b: self.matrix.d.clone(), c: a, d: b };
+        }
+        self.x = self.y.clone();
+        self.y = rest;
+    }
+
+    /// Steps until `y` has at most `bits` bits: Lehmer's where the top bits tell them, and divisions.
+    fn finish(&mut self, bits: u64) {
+        while self.y.bit_len() > bits {
+            let steps = if self.y.limbs().len() >= 2 {
+                simulate(&self.x, &self.y)
+            } else {
+                Steps { u0: 0, u1: 1, v0: 0, v1: 0, even: false }
+            };
+            if steps.v0 == 0 {
+                self.divide();
+                continue;
+            }
+            let (x, y) = apply(&steps, &self.x, &self.y);
+            self.x = x;
+            self.y = y;
+            if self.kept {
+                let (a, c) = apply(&steps, &self.matrix.a, &self.matrix.c);
+                let (b, d) = apply(&steps, &self.matrix.b, &self.matrix.d);
+                self.matrix = Matrix { a, b, c, d };
+            }
+        }
+    }
+
+    /// The steps of a matrix that was found from the top bits of the pair. On the whole pair they may
+    /// go a little too far, which shows as a negative number or as the pair out of order, and is put
+    /// right by turning a sign or the pair, which are steps as well.
+    fn advance(&mut self, steps: &Matrix) {
+        let mut x = steps.a.mul(&self.x).add(&steps.b.mul(&self.y));
+        let mut y = steps.c.mul(&self.x).add(&steps.d.mul(&self.y));
+        let mut matrix = if self.kept { self.matrix.then(steps) } else { Matrix::identity() };
+        if x.is_negative() {
+            x = x.negated();
+            matrix.a = matrix.a.negated();
+            matrix.b = matrix.b.negated();
+        }
+        if y.is_negative() {
+            y = y.negated();
+            matrix.c = matrix.c.negated();
+            matrix.d = matrix.d.negated();
+        }
+        if x.compare(&y) == Ordering::Less {
+            self.x = y;
+            self.y = x;
+            self.matrix = Matrix { a: matrix.c, b: matrix.d, c: matrix.a, d: matrix.b };
+        } else {
+            self.x = x;
+            self.y = y;
+            self.matrix = matrix;
+        }
+    }
+}
+
+/// The half-GCD: steps on `x` and `y`, where `x` is not the smaller, until `y` has at most a bit more
+/// than half the bits that `x` had.
+///
+/// The steps for the top half of the bits are found from the top halves of the numbers, and then the
+/// steps for the next quarter from what is left. So the long numbers meet only in a few products.
+fn half(x: BigInt, y: BigInt, kept: bool, base: usize) -> Reduction {
+    let bits = x.bit_len();
+    let target = bits / 2 + 1;
+    let mut state = Reduction { matrix: Matrix::identity(), kept, x, y };
+    if state.y.bit_len() <= target {
+        return state;
+    }
+    if state.x.limbs().len() > base {
+        let top = half(state.x.shr(target), state.y.shr(target), true, base);
+        state.advance(&top.matrix);
+        if state.y.bit_len() > target {
+            state.divide();
+            let left = state.x.bit_len();
+            if state.y.bit_len() > target && 2 * target > left && left < bits {
+                let low = 2 * target - left;
+                let top = half(state.x.shr(low), state.y.shr(low), true, base);
+                state.advance(&top.matrix);
+            }
+        }
+    }
+    state.finish(target);
+    state
+}
+
 /// The greatest common divisor, which is not negative. That of 0 and 0 is 0.
 pub fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
+    gcd_with(a, b, HALF_GCD_THRESHOLD, HALF_GCD_BASE)
+}
+
+/// `gcd` with the two lengths that choose its methods, for tests and timing: the half-GCD is used
+/// while the smaller number has at least `threshold` limbs, and is Lehmer's steps alone for numbers
+/// of at most `base` limbs.
+pub fn gcd_with(a: &BigInt, b: &BigInt, threshold: usize, base: usize) -> BigInt {
     let mut left = a.abs();
     let mut right = b.abs();
     if left.compare(&right) == Ordering::Less {
@@ -86,6 +227,18 @@ pub fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
         if right.limbs().len() == 1 {
             let divisor = right.limbs()[0];
             return BigInt::from_u64(gcd_word(divisor, left.divrem_u64(divisor).1));
+        }
+        if right.limbs().len() >= threshold {
+            if right.bit_len() > left.bit_len() / 2 + 1 {
+                let state = half(left, right, false, base);
+                left = state.x;
+                right = state.y;
+            } else {
+                let rest = left.rem(&right);
+                left = right;
+                right = rest;
+            }
+            continue;
         }
         let steps = simulate(&left, &right);
         if steps.v0 != 0 {

@@ -15,6 +15,6 @@ mod roots;
 
 pub use combinatorics::{binomial, factorial};
 pub use crt::ChineseRemainderPlan;
-pub use gcd::{extended_gcd, gcd, reconstruct_rational, ExtendedGcd};
+pub use gcd::{extended_gcd, gcd, gcd_with, reconstruct_rational, ExtendedGcd};
 pub use modular::{is_probable_prime, next_probable_prime, pow_mod};
 pub use roots::{root_rem, sqrt_rem};

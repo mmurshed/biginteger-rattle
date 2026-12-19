@@ -21,6 +21,9 @@ pub fn line(tally: &mut Tally, words: &[&str]) -> bool {
             let (a, b, g) = (number(tally, words[1]), number(tally, words[2]), number(tally, words[3]));
             tally.that("gcd", numtheory::gcd(&a, &b) == g);
             tally.that("gcd, turned", numtheory::gcd(&b, &a) == g);
+            tally.that("the half-GCD from the shortest numbers", numtheory::gcd_with(&a, &b, 2, 2) == g);
+            tally.that("the half-GCD from short numbers", numtheory::gcd_with(&a, &b, 6, 3) == g);
+            tally.that("Lehmer's steps alone", numtheory::gcd_with(&a, &b, usize::MAX, 0) == g);
         }
         ("xgcd", 6) => {
             let (a, b, g) = (number(tally, words[1]), number(tally, words[2]), number(tally, words[3]));

@@ -506,6 +506,16 @@ namespace
             }
             Gcds(a, a);
         }
+        // Long numbers, where the half-GCD takes over: the divisor alone, since the coefficients cost more.
+        const std::size_t longs[][3] = {{250, 250, 30}, {600, 590, 1}, {1500, 1500, 400}, {3000, 2000, 0}, {5000, 5000, 37}};
+        for (auto const &pair : longs)
+            if (pair[0] + pair[2] <= most)
+            {
+                const BigInteger shared = Unsigned(random, pair[2] == 0 ? 1 : pair[2]);
+                const BigInteger a = BigMath::Multiply(Signed(random, pair[0]), shared);
+                const BigInteger b = BigMath::Multiply(Signed(random, pair[1]), shared);
+                std::printf("gcd %s %s %s\n", Text(a).c_str(), Text(b).c_str(), Text(BigMath::Gcd(a, b)).c_str());
+            }
 
         // Primes: every small number, random limbs, known primes and known pretenders.
         for (DataT n = 0; n < 300; ++n)

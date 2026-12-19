@@ -80,6 +80,18 @@ pub(crate) fn sqr_rec(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
     }
 }
 
+/// Sets how many threads a long product may use: 1 for none but the caller's, and 0 for as many as
+/// the machine has, which is how it starts. This is one setting for the whole program.
+pub fn set_threads(count: usize) {
+    ntt::set_threads(count);
+}
+
+/// Sets the lengths from which the transform takes its two shortcuts, for tests and timing: each is a
+/// power of two of at least 4, or 0 for what it starts as. They change the time and not the product.
+pub fn set_transform_lengths(truncated: usize, matrix: usize) {
+    ntt::set_lengths(truncated, matrix);
+}
+
 /// `r = a · b`, where `r` has as many limbs as `a` and `b` together.
 pub fn mul_into(r: &mut [u64], a: &[u64], b: &[u64])
     requires room { length r.old ≡ length a.now + length b.now }
