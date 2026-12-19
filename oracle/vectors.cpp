@@ -19,6 +19,8 @@
 //   shr A COUNT RESULT            (the magnitude divided by 2^COUNT, rounded down)
 //   pow A EXPONENT RESULT         (EXPONENT in decimal)
 //   dec A TEXT                    (TEXT is A in decimal)
+//   divx A B QUOTIENT             (B divides A)
+//   f64 BITS RESULT               (BITS are those of a floating-point number, RESULT its whole part)
 //
 // and number theory, where counts and small arguments are in decimal:
 //
@@ -53,6 +55,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <initializer_list>
 #include <span>
@@ -61,6 +64,7 @@
 #include <vector>
 
 #include "biginteger/BigInteger.h"
+#include "biginteger/common/Builder.h"
 #include "biginteger/ops/Operations.h"
 #include "bigdecimal/BigDecimal.h"
 #include "biginteger/calculator/ExpressionEvaluator.h"
@@ -288,6 +292,38 @@ namespace
             if (la <= most)
                 for (int repeat = 0; repeat < 2; ++repeat)
                     Decimal(Signed(random, la));
+
+        // Exact quotients: every small shape, long ones, and divisors that end in zero bits and limbs.
+        const std::size_t exact[][2] = {{10, 100}, {100, 10}, {47, 47}, {48, 48}, {60, 60}, {200, 50}, {50, 200},
+                                        {97, 96}, {500, 500}, {1000, 300}, {300, 1000}};
+        const std::size_t zeros[] = {0, 0, 1, 63, 64, 70, 133};
+        for (std::size_t lq = 0; lq <= 5; ++lq)
+            for (std::size_t lb = 1; lb <= 5; ++lb)
+                for (std::size_t zero : zeros)
+                {
+                    const BigInteger b = BigMath::Multiply(Signed(random, lb), PowerOfTwo(zero));
+                    const BigInteger a = BigMath::Multiply(Signed(random, lq), b);
+                    std::printf("divx %s %s %s\n", Text(a).c_str(), Text(b).c_str(), Text(BigMath::DivideExact(a, b)).c_str());
+                }
+        for (auto const &shape : exact)
+            if (shape[0] + shape[1] <= most)
+                for (std::size_t zero : zeros)
+                {
+                    const BigInteger b = BigMath::Multiply(Signed(random, shape[1]), PowerOfTwo(zero));
+                    const BigInteger a = BigMath::Multiply(Signed(random, shape[0]), b);
+                    std::printf("divx %s %s %s\n", Text(a).c_str(), Text(b).c_str(), Text(BigMath::DivideExact(a, b)).c_str());
+                }
+
+        const double doubles[] = {0.0, -0.0, 0.5, -0.99, 1.0, -1.0, 1.5, 2.5, -3.7, 123456789.987, 4503599627370496.0,
+                                  9007199254740992.0, 9007199254740993.0, 18446744073709551616.0, -1e19, 1e30, 6.02e23,
+                                  1e-300, 4.9e-324, 1.7976931348623157e308, -1.2345e200, 3.999999999999999};
+        for (double value : doubles)
+        {
+            std::uint64_t bits;
+            std::memcpy(&bits, &value, sizeof bits);
+            std::printf("f64 %llx %s\n", static_cast<unsigned long long>(bits),
+                        Text(BigMath::BigIntegerBuilder::From(static_cast<long double>(value))).c_str());
+        }
 
         // Powers of ten and their neighbours, whose text is one digit and then zeros, or all nines.
         const std::size_t places[] = {1, 2, 18, 19, 20, 37, 38, 39, 57, 76, 77, 95, 152, 300, 570, 589, 607,

@@ -6,6 +6,7 @@ Reads the lines that `vectors` prints, from standard input or the files named, a
 
 import fileinput
 import math
+import struct
 import sys
 from fractions import Fraction
 
@@ -281,6 +282,12 @@ def right(words):
     if operation == "dec":
         a = int(words[1], 16)
         return str(a) == words[2]
+    if operation == "f64":
+        value = struct.unpack("<d", int(words[1], 16).to_bytes(8, "little"))[0]
+        return int(value) == int(words[2], 16)
+    if operation == "divx":
+        a, b, q = (int(word, 16) for word in words[1:])
+        return b != 0 and q * b == a
     if operation == "cmp":
         a, b, order = int(words[1], 16), int(words[2], 16), int(words[3])
         return order == (a > b) - (a < b)
