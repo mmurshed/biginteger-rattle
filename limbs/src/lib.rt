@@ -2,7 +2,10 @@
 //!
 //! Each returns the word that carries out of the top limb, and `bigspec` says what each claims. They
 //! follow `AddN`, `SubN`, `Mul1`, `AddMul1` and `SubMul1` of the C++ library's `LimbKernels.h`, on slices
-//! and indices in place of raw pointers, so that no proof is by hand.
+//! and indices in place of raw pointers, so that no proof is by hand. The rest are the in-place forms,
+//! the shifts, the comparison and the schoolbook product and square.
+//!
+//! NOT YET CHECKED: no Rattle compiler has run on this crate.
 
 #![targets("x86_64-linux")]
 #![total]
