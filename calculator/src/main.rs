@@ -10,13 +10,20 @@
 //! :reset              forget every name
 //! :base dec|hex|bin   how values are printed
 //! :digits N           print at most N digits of a value, and all of them for 0
+//! :time on|off        print how long each expression took
+//! :load NAME PATH     read a value in decimal from a file
+//! :save NAME PATH     write a value in decimal to a file
 //! ```
+//!
+//! A line that ends with a backslash goes on in the next.
 //!
 //! NOT YET COMPILED: no Rattle compiler has run on this file.
 
 use bigint::BigInt;
 use expression::{evaluate, Variables};
+use std::fs;
 use std::io::stdin;
+use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Base {
@@ -28,6 +35,7 @@ enum Base {
 struct Settings {
     base: Base,
     digits: usize,
+    time: bool,
 }
 
 fn binary(value: &BigInt) -> String {
@@ -72,10 +80,14 @@ const HELP: &str = "Expressions:
   ans                  the last value
   name = expression    keep a value under a name
   # comment            to the end of the line
+  \\ at the end         go on in the next line
 Directives:
   :help  :quit  :vars  :reset
   :base dec|hex|bin    how values are printed
-  :digits N            print at most N digits, and all of them for 0";
+  :digits N            print at most N digits, and all of them for 0
+  :time on|off         print how long each expression took
+  :load NAME PATH      read a value in decimal from a file
+  :save NAME PATH      write a value in decimal to a file";
 
 /// Carries out a directive. Returns whether to go on.
 fn directive(line: &str, variables: &mut Variables, settings: &mut Settings) -> bool {
@@ -105,31 +117,65 @@ fn directive(line: &str, variables: &mut Variables, settings: &mut Settings) -> 
             Ok(digits) => settings.digits = digits,
             Err(_) => println!("error: the digits are a whole number"),
         },
+        (":time", 2) => match words[1] {
+            "on" => settings.time = true,
+            "off" => settings.time = false,
+            _ => println!("error: the time is on or off"),
+        },
+        (":load", 3) if !is_name(words[1]) => println!("error: {} is not a name", words[1]),
+        (":load", 3) => match fs::read_to_string(words[2]) {
+            Ok(text) => match BigInt::parse_decimal(text.trim()) {
+                Some(value) => {
+                    println!("{} loaded ({} limbs)", words[1], value.limbs().len());
+                    variables.set(words[1], value);
+                }
+                None => println!("error: {} does not hold a decimal number", words[2]),
+            },
+            Err(_) => println!("error: cannot read {}", words[2]),
+        },
+        (":save", 3) => match variables.get(words[1]) {
+            Some(value) => match fs::write(words[2], value.to_decimal()) {
+                Ok(()) => println!("wrote {}", words[2]),
+                Err(_) => println!("error: cannot write {}", words[2]),
+            },
+            None => println!("error: unknown name {}", words[1]),
+        },
         _ => println!("error: unknown directive, see :help"),
     }
     true
+}
+
+fn is_name(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    match bytes.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == b'_' => {
+            bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        }
+        _ => false,
+    }
 }
 
 /// The name and the expression of `name = expression`, if the line is one.
 fn assignment(line: &str) -> Option<(&str, &str)> {
     let place = line.find('=')?;
     let name = line[..place].trim();
-    let mut bytes = name.bytes();
-    let first = bytes.next()?;
-    let start = first.is_ascii_alphabetic() || first == b'_';
-    if start && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
-        Some((name, &line[place + 1..]))
-    } else {
-        None
-    }
+    if is_name(name) { Some((name, &line[place + 1..])) } else { None }
 }
 
 fn main() {
     let mut variables = Variables::new();
-    let mut settings = Settings { base: Base::Decimal, digits: 0 };
+    let mut settings = Settings { base: Base::Decimal, digits: 0, time: false };
+    let mut begun = String::new();
     for line in stdin().lines() {
         let line = line.unwrap();
-        let line = line.trim();
+        if let Some(part) = line.trim_end().strip_suffix('\\') {
+            begun.push_str(part);
+            continue;
+        }
+        begun.push_str(&line);
+        let whole = begun.clone();
+        begun.clear();
+        let line = whole.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -143,9 +189,15 @@ fn main() {
             Some((name, text)) => (Some(name), text),
             None => (None, line),
         };
-        match evaluate(text, &variables) {
+        let start = Instant::now();
+        let result = evaluate(text, &variables);
+        let took = start.elapsed();
+        match result {
             Ok(value) => {
                 println!("{}", shown(&value, &settings));
+                if settings.time {
+                    println!("({} us)", took.as_nanos() / 1000);
+                }
                 if let Some(name) = name {
                     variables.set(name, value.clone());
                 }

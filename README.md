@@ -10,10 +10,10 @@ What has been checked, by `tools/test.sh` on an arm64 Mac:
 
 | Check | Result |
 |---|---|
-| AnTT admits the specification and its laws | 58 declarations, none refused, no holes |
-| The C++ library's test vectors agree with Python's integers | 12,308 lines |
-| Every crate, compiled as plain Rust with its contracts taken out, agrees with those vectors | 70,815 checks, 0 wrong |
-| Planted bugs are noticed | 18 of 20 in the code, 4 of 4 in the laws |
+| AnTT admits the specification and its laws | 59 declarations, none refused, no holes |
+| The C++ library's test vectors agree with Python's integers | 12,616 lines |
+| Every crate, compiled as plain Rust with its contracts taken out, agrees with those vectors | 163,804 checks, 0 wrong |
+| Planted bugs are noticed | 28 of 30 in the code, 4 of 4 in the laws |
 
 The two planted bugs that were not noticed show only for rare numbers: one in the quotient of two limbs by one, for one remainder in 2^64, and one in Lehmer's step, for one value of a coefficient. Vectors drawn at random do not find such a bug. A proof does.
 
@@ -25,30 +25,32 @@ The plain-Rust build is a test of the algorithms, not of Rattle code: it shows t
 |---|---|---|
 | `bigspec` | 464 with `limbs/specs` | What limbs mean, what each routine claims, the laws of `value`, and the identities behind Karatsuba, Toom-3, division by correction and the square root |
 | `limbs` | 343 | The kernels, in plain Rattle with contracts: sums, differences, products by a limb, shifts, comparison, the schoolbook product and square |
-| `mul` | 648 | Karatsuba, Toom-3, a transform modulo three primes, and the choice among them |
-| `div` | 396 | Division by a limb, Knuth's Algorithm D, divide and conquer, Newton's reciprocal with Barrett's division |
-| `bigint` | 585 | The signed integer, and its decimal and hexadecimal text, short and long |
-| `numtheory` | 1,001 | Modular powers, primality, the next prime, common divisors and their coefficients, rational reconstruction, roots, factorials, binomial coefficients, the Chinese remainder theorem |
+| `mul` | 885 | Karatsuba, Toom-3, a transform modulo three primes with its truncated, matrix and threaded forms, and the choice among them |
+| `div` | 591 | Division by a limb, Knuth's Algorithm D, divide and conquer, Newton's reciprocal with Barrett's division, Hensel's exact division, and a divisor kept for many divisions |
+| `bigint` | 868 | The signed integer, held in itself up to four limbs, its operators, bytes, and decimal and hexadecimal text, short and long |
+| `numtheory` | 1,185 | Modular powers, primality, the next prime, common divisors and their coefficients, rational reconstruction, roots, factorials, binomial coefficients, the Chinese remainder theorem |
 | `bigdecimal` | 318 | Decimals with a scale and seven ways to round |
-| `expression`, `calculator` | 441 | The expression evaluator and the program around it |
-| `drive` | 496 | The program that runs every routine over the vectors |
+| `expression`, `calculator` | 493 | The expression evaluator and the program around it |
+| `drive` | 560 | The program that runs every routine over the vectors |
+| `bench` | 154 | The program that `tools/bench.py` times |
 
 `limbs` is plain Rattle, where each operator is a goal to prove. The other crates are in Rattle's Rust dialect, where arithmetic that overflows panics, and have contracts on the entries of `mul` and `div` only.
 
 ## What was left out of the C++ library
 
-- The layout with 32 bits in a 64-bit limb, the thread pool, and assembly kernels.
+- The layout with 32 bits in a 64-bit limb, and assembly kernels.
+- The thread pool. A long product starts three threads of its own, and nothing else uses threads.
 - Toom-4 and the higher Toom splits, which the C++ library's own dispatch does not use.
-- The truncated, wide and overlapping forms of the transform, and the Fermat transform. One transform of a power-of-two length serves every product that fits in memory.
-- The half-GCD. Common divisors use Lehmer's method at every size.
-- The calculator's `:time`, `:load` and `:save`.
-- Hensel's exact division. `div` on the signed integer serves.
+- The wide and overlapping forms of the transform, and the Fermat transform. One transform of a power-of-two length serves every product that fits in memory.
+- The half-GCD in rational reconstruction. `gcd` and `extended_gcd` have it.
+- The conversion from `long double`. `from_f64` takes 64 bits.
+- An `Ord` on the integers, which would have to be proved lawful. `compare` serves.
 
 Where the C++ library throws, this panics, but for `BigDecimal::parse` and `reconstruct_rational`, which return `None`.
 
 `is_probable_prime` draws its bases from a generator seeded by the number, so a number has one answer. The C++ library draws them at random.
 
-The thresholds are the C++ library's, measured on an Apple M1, or guesses where the algorithm differs. Nothing here has been timed.
+The thresholds of the transform and of division were set from times on an Apple M1 Max, through rustc. The others are the C++ library's. `BENCHMARK.md` has the times: the port takes about two to four times as long as the C++ library and GNU MP on most operations. All are to be measured again under Rattle.
 
 ## To go on from here
 
@@ -64,6 +66,7 @@ git submodule update --init
 tools/toolchain.sh      # fetches Rattle, and builds AnTT and a Rust compiler under .toolchain/
 tools/test.sh           # every check above
 tools/plant.sh FILE OLD NEW VECTORS   # plants one bug and says whether the vectors notice
+tools/bench.py          # times the port, the C++ library and GNU MP
 tools/twin.py run calculator          # the calculator, compiled as plain Rust
 ```
 

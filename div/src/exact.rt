@@ -9,7 +9,7 @@
 use limbs::{copy, decrement, increment, sub_assign, submul_1};
 
 /// With a shorter divisor or quotient than this, the quotient comes a limb at a time.
-const BLOCK_THRESHOLD: usize = 48;
+const BLOCK_THRESHOLD: usize = 400;
 
 /// The inverse of an odd limb modulo 2^64.
 fn inverse_limb(d: u64) -> u64 {
@@ -38,8 +38,10 @@ fn schoolbook(q: &mut [u64], work: &mut [u64], d: &[u64]) {
     }
 }
 
-/// The inverse of an odd number modulo `n` limbs. Newton's step, `v · (2 - d · v)`, doubles the limbs
-/// that are right.
+/// The inverse of an odd number modulo `n` limbs, by Newton's step.
+///
+/// Where `v` is right in `have` limbs, `d · v` is 1 there with some `h` above, and the next limbs of
+/// the inverse are those of `-v · h`.
 fn inverse(d: &[u64], n: usize) -> Vec<u64> {
     let mut v = vec![0; n];
     v[0] = inverse_limb(d[0]);
@@ -47,16 +49,15 @@ fn inverse(d: &[u64], n: usize) -> Vec<u64> {
     while have < n {
         let next = (2 * have).min(n);
         let mut error = mul::mul(&d[..d.len().min(next)], &v[..have]);
-        error.resize(next, 0);
-        // `2 - error` modulo `next` limbs: every bit turned, and 3 more.
+        error.resize(next.max(error.len()), 0);
+        let product = mul::mul(&v[..next - have], &error[have..next]);
         let mut i = 0;
-        while i < next {
-            error[i] = !error[i];
+        while i < next - have {
+            v[have + i] = !product[i];
             i += 1;
         }
-        increment(&mut error, 3);
-        let product = mul::mul(&v[..have], &error);
-        copy(&mut v[..next], &product[..next]);
+        // Every bit turned and one more is the number with its sign turned.
+        increment(&mut v[have..next], 1);
         have = next;
     }
     v
@@ -66,7 +67,8 @@ fn inverse(d: &[u64], n: usize) -> Vec<u64> {
 /// inverse, and one product with the divisor takes it off what is left.
 fn blockwise(q: &mut [u64], work: &mut [u64], d: &[u64]) {
     let n = q.len();
-    let block = d.len().min(n);
+    // Half of a short quotient, so that the inverse is of half its length.
+    let block = d.len().min((n + 1) / 2);
     let v = inverse(d, block);
     let mut at = 0;
     while at < n {
@@ -74,7 +76,7 @@ fn blockwise(q: &mut [u64], work: &mut [u64], d: &[u64]) {
         let product = mul::mul(&work[at..at + size], &v[..size]);
         copy(&mut q[at..at + size], &product[..size]);
         if at + size < n {
-            let product = mul::mul(&q[at..at + size], d);
+            let product = mul::mul(&q[at..at + size], &d[..d.len().min(n - at)]);
             let reach = (n - at).min(product.len());
             sub_assign(&mut work[at..], &product[..reach]);
         }

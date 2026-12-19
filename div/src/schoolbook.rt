@@ -6,21 +6,8 @@ use limbs::{add_assign, submul_1};
 
 /// `(2^128 - 1) / d - 2^64`, for a `d` whose top bit is set: what turns a division by `d` into products.
 fn reciprocal(d: u64) -> u64 {
-    // The long division of the two limbs `!d` and all ones by `d`, a bit at a time.
-    let mut remainder = !d;
-    let mut quotient = 0u64;
-    let mut bit = 0;
-    while bit < 64 {
-        let top = remainder >> 63;
-        remainder = (remainder << 1) | 1;
-        quotient <<= 1;
-        if top == 1 || remainder >= d {
-            remainder = remainder.wrapping_sub(d);
-            quotient |= 1;
-        }
-        bit += 1;
-    }
-    quotient
+    // The two limbs `!d` and all ones are the dividend less `d · 2^64`, and their quotient fits a limb.
+    ((((!d) as u128) << 64 | u64::MAX as u128) / d as u128) as u64
 }
 
 /// The quotient and the remainder of the two limbs `high` and `low` by `d`, where `high` is below `d`,

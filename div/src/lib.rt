@@ -23,8 +23,9 @@ pub use schoolbook::divide_1;
 
 /// With fewer limbs than this in the divisor or the quotient, the schoolbook division is used.
 pub const RECURSIVE_THRESHOLD: usize = 64;
-/// From this many limbs in the divisor and the quotient, the reciprocal is used.
-pub const NEWTON_THRESHOLD: usize = 1536;
+/// From this many limbs in the divisor and the quotient, the reciprocal is used. For a single division
+/// it was slower at every length timed, up to 65,536 limbs. A divisor that is kept has it from the next.
+pub const NEWTON_THRESHOLD: usize = 100000;
 /// From this many limbs, a divisor that is kept for many divisions keeps its reciprocal.
 pub const KEPT_RECIPROCAL_THRESHOLD: usize = 96;
 

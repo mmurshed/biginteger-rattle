@@ -32,6 +32,11 @@ pub fn line(tally: &mut Tally, words: &[&str]) -> bool {
             tally.that("extended_gcd's divisor", result.gcd == g);
             tally.that("extended_gcd's identity", a.mul(&result.x).add(&b.mul(&result.y)) == g);
             tally.that("extended_gcd's coefficients", result.x == x && result.y == y);
+            for (threshold, base) in [(2, 2), (6, 3), (usize::MAX, 0)] {
+                let result = numtheory::extended_gcd_with(&a, &b, threshold, base);
+                tally.that("extended_gcd at other lengths, the divisor", result.gcd == g);
+                tally.that("extended_gcd at other lengths, the identity", a.mul(&result.x).add(&b.mul(&result.y)) == g);
+            }
         }
         ("prime", 3) => {
             let n = number(tally, words[1]);

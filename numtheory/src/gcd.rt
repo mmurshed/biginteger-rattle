@@ -264,6 +264,11 @@ pub struct ExtendedGcd {
 /// The greatest common divisor and Euclid's coefficients for it. Either number may be negative, and
 /// for 0 and 0 all three results are 0.
 pub fn extended_gcd(a: &BigInt, b: &BigInt) -> ExtendedGcd {
+    extended_gcd_with(a, b, HALF_GCD_THRESHOLD, HALF_GCD_BASE)
+}
+
+/// `extended_gcd` with the two lengths that `gcd_with` has, for tests and timing.
+pub fn extended_gcd_with(a: &BigInt, b: &BigInt, threshold: usize, base: usize) -> ExtendedGcd {
     if b.is_zero() {
         return ExtendedGcd { gcd: a.abs(), x: BigInt::from_i64(a.sign() as i64), y: BigInt::zero() };
     }
@@ -279,7 +284,19 @@ pub fn extended_gcd(a: &BigInt, b: &BigInt) -> ExtendedGcd {
         x = BigInt::zero();
         next_x = BigInt::one();
     }
+    let mut halved = false;
     while !right.is_zero() {
+        if right.limbs().len() >= threshold && right.bit_len() > left.bit_len() / 2 + 1 {
+            let state = half(left, right, true, base);
+            let first = state.matrix.a.mul(&x).add(&state.matrix.b.mul(&next_x));
+            let second = state.matrix.c.mul(&x).add(&state.matrix.d.mul(&next_x));
+            left = state.x;
+            right = state.y;
+            x = first;
+            next_x = second;
+            halved = true;
+            continue;
+        }
         let steps = if right.limbs().len() >= 2 {
             simulate(&left, &right)
         } else {
@@ -299,6 +316,14 @@ pub fn extended_gcd(a: &BigInt, b: &BigInt) -> ExtendedGcd {
             let updated = x.sub(&quotient.mul(&next_x));
             x = next_x;
             next_x = updated;
+        }
+    }
+    if halved {
+        // The half-GCD's steps may not be Euclid's. Euclid's coefficient is the one nearest to zero.
+        let period = b.abs().div_exact(&left);
+        x = x.modulo(&period);
+        if x.shl(1).compare(&period) == Ordering::Greater {
+            x = x.sub(&period);
         }
     }
     // The other coefficient is what is left: `(gcd - |a| · x) / |b|`.
