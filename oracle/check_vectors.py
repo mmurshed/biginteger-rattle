@@ -19,6 +19,9 @@ def right(words):
     if operation == "mul":
         a, b, r = numbers
         return a * b == r
+    if operation == "sqr":
+        a, r = numbers
+        return a * a == r
     if operation == "div":
         a, b, q, r = numbers
         return b > 0 and (q, r) == divmod(a, b)

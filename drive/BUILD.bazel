@@ -1,14 +1,15 @@
 load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 # Tests and times the kernels before they are proved, so it checks no index or overflow of theirs.
-#   build/oracle/vectors | bazel run //limbs_check
+#   build/oracle/vectors | bazel run //drive
 rattle_binary(
-    name = "limbs_check",
+    name = "drive",
     o3 = True,
     proved = False,
     whole_program = True,
     deps = [
         "//limbs",
+        "//mul",
         "@rattle//library/std",
     ],
 )

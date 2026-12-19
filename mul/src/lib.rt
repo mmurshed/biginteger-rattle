@@ -1,0 +1,157 @@
+//! Products of any length: schoolbook, Karatsuba, Toom-3 and a transform, behind one entry.
+//!
+//! Every routine here is to meet `Multiplies` or `Squares` of `bigspec`, so the thresholds only choose
+//! among routines with one contract. They are the C++ library's, measured on another machine, and are
+//! to be measured again where this runs.
+//!
+//! NOT YET CHECKED: no Rattle compiler has run on this crate.
+
+#![dialect(Rust)]
+
+mod karatsuba;
+mod ntt;
+mod toom3;
+
+use limbs::{mul_basecase, sqr_basecase};
+
+ghost { from Rattle.bigspec.specs use Multiplies, Squares };
+
+/// Below this many limbs in the shorter operand, the schoolbook product is used.
+pub const KARATSUBA_THRESHOLD: usize = 24;
+/// From this many limbs in the shorter operand, a level that is near balanced splits three ways.
+pub const TOOM3_THRESHOLD: usize = 168;
+/// Below this many limbs, the schoolbook square is used.
+pub const SQR_KARATSUBA_THRESHOLD: usize = 40;
+/// From this many limbs, a square splits three ways.
+pub const SQR_TOOM3_THRESHOLD: usize = 160;
+/// The transform takes a product whose shorter operand has at least this many limbs.
+pub const NTT_MIN_THRESHOLD: usize = 1400;
+/// The transform takes a square of at least this many limbs.
+pub const SQR_NTT_THRESHOLD: usize = 1400;
+
+/// Which algorithm a caller asks for. `Auto` is the one to use, and the others are for tests and timing.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Algorithm {
+    Auto,
+    Basecase,
+    Karatsuba,
+    Toom3,
+    Ntt,
+}
+
+/// How much scratch the recursion needs for operands of at most `n` limbs.
+pub fn scratch_len(n: usize) -> usize {
+    let mut total = 64;
+    let mut size = n;
+    while size >= 2 {
+        let half = (size + 1) / 2;
+        total += 4 * half;
+        size = half;
+    }
+    total
+}
+
+/// `r = a · b`, by the recursion. The scratch is at least `scratch_len` of the longer operand.
+pub(crate) fn mul_rec(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
+    let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    if b.len() < KARATSUBA_THRESHOLD {
+        mul_basecase(r, a, b);
+    } else if b.len() >= NTT_MIN_THRESHOLD {
+        ntt::mul(r, a, b);
+    } else if b.len() <= (a.len() + 1) / 2 {
+        karatsuba::unbalanced(r, a, b, scratch);
+    } else if b.len() >= TOOM3_THRESHOLD && b.len() > 2 * ((a.len() + 2) / 3) {
+        toom3::mul(r, a, b, false, scratch);
+    } else {
+        karatsuba::mul(r, a, b, scratch);
+    }
+}
+
+/// `r = a · a`, by the recursion.
+pub(crate) fn sqr_rec(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
+    if a.len() < SQR_KARATSUBA_THRESHOLD {
+        sqr_basecase(r, a);
+    } else if a.len() >= SQR_NTT_THRESHOLD {
+        ntt::sqr(r, a);
+    } else if a.len() >= SQR_TOOM3_THRESHOLD {
+        toom3::mul(r, a, a, true, scratch);
+    } else {
+        karatsuba::sqr(r, a, scratch);
+    }
+}
+
+/// `r = a · b`, where `r` has as many limbs as `a` and `b` together.
+pub fn mul_into(r: &mut [u64], a: &[u64], b: &[u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
+    let mut scratch = vec![0; scratch_len(a.len().max(b.len()))];
+    mul_rec(r, a, b, &mut scratch);
+}
+
+/// `r = a · a`, where `r` has twice as many limbs as `a`.
+pub fn sqr_into(r: &mut [u64], a: &[u64])
+    requires room { length r.old ≡ length a.now + length a.now }
+    ensures square { Squares a.now r.new }
+{
+    let mut scratch = vec![0; scratch_len(a.len())];
+    sqr_rec(r, a, &mut scratch);
+}
+
+/// The product, with as many limbs as `a` and `b` together.
+pub fn mul(a: &[u64], b: &[u64]) -> Vec<u64>
+    ensures product { Multiplies a.now b.now result }
+{
+    let mut r = vec![0; a.len() + b.len()];
+    mul_into(&mut r, a, b);
+    r
+}
+
+/// The square, with twice as many limbs as `a`.
+pub fn sqr(a: &[u64]) -> Vec<u64>
+    ensures square { Squares a.now result }
+{
+    let mut r = vec![0; 2 * a.len()];
+    sqr_into(&mut r, a);
+    r
+}
+
+/// The product by one named algorithm at its top level, for tests and timing. Both operands have at
+/// least two limbs, and for `Toom3` the shorter has more than two thirds of the longer.
+pub fn mul_by(algorithm: Algorithm, a: &[u64], b: &[u64]) -> Vec<u64>
+    ensures product { Multiplies a.now b.now result }
+{
+    let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    let mut r = vec![0; a.len() + b.len()];
+    let mut scratch = vec![0; scratch_len(a.len())];
+    match algorithm {
+        Algorithm::Auto => mul_rec(&mut r, a, b, &mut scratch),
+        Algorithm::Basecase => mul_basecase(&mut r, a, b),
+        Algorithm::Karatsuba => {
+            if b.len() <= (a.len() + 1) / 2 {
+                karatsuba::unbalanced(&mut r, a, b, &mut scratch)
+            } else {
+                karatsuba::mul(&mut r, a, b, &mut scratch)
+            }
+        }
+        Algorithm::Toom3 => toom3::mul(&mut r, a, b, false, &mut scratch),
+        Algorithm::Ntt => ntt::mul(&mut r, a, b),
+    }
+    r
+}
+
+/// The square by one named algorithm at its top level, for tests and timing. `a` has at least three limbs.
+pub fn sqr_by(algorithm: Algorithm, a: &[u64]) -> Vec<u64>
+    ensures square { Squares a.now result }
+{
+    let mut r = vec![0; 2 * a.len()];
+    let mut scratch = vec![0; scratch_len(a.len())];
+    match algorithm {
+        Algorithm::Auto => sqr_rec(&mut r, a, &mut scratch),
+        Algorithm::Basecase => sqr_basecase(&mut r, a),
+        Algorithm::Karatsuba => karatsuba::sqr(&mut r, a, &mut scratch),
+        Algorithm::Toom3 => toom3::mul(&mut r, a, a, true, &mut scratch),
+        Algorithm::Ntt => ntt::sqr(&mut r, a),
+    }
+    r
+}

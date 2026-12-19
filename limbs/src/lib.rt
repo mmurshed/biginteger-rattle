@@ -7,7 +7,9 @@
 #![targets("x86_64-linux")]
 #![total]
 
-ghost { from Rattle.bigspec.specs use Adds, AddsScaled, Scales, Subtracts, SubtractsScaled };
+use core::cmp::Ordering;
+
+ghost { from Rattle.bigspec.specs use Adds, AddsScaled, AddsTo, Multiplies, Scales, ShiftsRight, Squares, Subtracts, SubtractsFrom, SubtractsScaled, value };
 
 /// `r = a + b`. Returns the carry, which is 0 or 1.
 pub fn add_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
@@ -91,4 +93,251 @@ pub fn submul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
         i += 1;
     }
     borrow
+}
+
+/// `r = r + a`, where `a` is no longer than `r`. Returns the carry, which is 0 or 1.
+pub fn add_assign(r: &mut [u64], a: &[u64]) -> u64
+    requires shorter { length a.now ≤ length r.old }
+    ensures sum { AddsTo r.old a.now r.new result }
+    ensures bit { result ≤ 1 }
+{
+    let mut carry = false;
+    let mut i = 0;
+    'limbs: while i < a.len() {
+        let (sum, out) = r[i].carrying_add(a[i], carry);
+        r[i] = sum;
+        carry = out;
+        i += 1;
+    }
+    'rest: while carry && i < r.len() {
+        let (sum, out) = r[i].carrying_add(0, true);
+        r[i] = sum;
+        carry = out;
+        i += 1;
+    }
+    carry as u64
+}
+
+/// `r = r - a`, where `a` is no longer than `r`. Returns the borrow, which is 0 or 1.
+pub fn sub_assign(r: &mut [u64], a: &[u64]) -> u64
+    requires shorter { length a.now ≤ length r.old }
+    ensures difference { SubtractsFrom r.old a.now r.new result }
+    ensures bit { result ≤ 1 }
+{
+    let mut borrow = false;
+    let mut i = 0;
+    'limbs: while i < a.len() {
+        let (difference, out) = r[i].borrowing_sub(a[i], borrow);
+        r[i] = difference;
+        borrow = out;
+        i += 1;
+    }
+    'rest: while borrow && i < r.len() {
+        let (difference, out) = r[i].borrowing_sub(0, true);
+        r[i] = difference;
+        borrow = out;
+        i += 1;
+    }
+    borrow as u64
+}
+
+/// `r = r + limb`. Returns the carry, which is 0 or 1.
+pub fn increment(r: &mut [u64], limb: u64) -> u64
+    ensures sum { AddsTo r.old [ limb ] r.new result }
+    ensures bit { result ≤ 1 }
+{
+    let mut carry = limb;
+    let mut i = 0;
+    'limbs: while carry != 0 && i < r.len() {
+        let (sum, out) = r[i].carrying_add(carry, false);
+        r[i] = sum;
+        carry = out as u64;
+        i += 1;
+    }
+    carry
+}
+
+/// `r = r - limb`. Returns the borrow, which is 0 or 1.
+pub fn decrement(r: &mut [u64], limb: u64) -> u64
+    ensures difference { SubtractsFrom r.old [ limb ] r.new result }
+    ensures bit { result ≤ 1 }
+{
+    let mut borrow = limb;
+    let mut i = 0;
+    'limbs: while borrow != 0 && i < r.len() {
+        let (difference, out) = r[i].borrowing_sub(borrow, false);
+        r[i] = difference;
+        borrow = out as u64;
+        i += 1;
+    }
+    borrow
+}
+
+/// `r = a · 2^count`, for a count from 1 to 63. Returns the bits that leave the top limb.
+pub fn shl(r: &mut [u64], a: &[u64], count: u32) -> u64
+    requires lengths { length a.now ≡ length r.old }
+    requires count { (0 < count) × (count < 64) }
+    ensures product { Scales a.now (2 ^ count) r.new result }
+{
+    let mut carry = 0;
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        let limb = a[i];
+        r[i] = (limb << count) | carry;
+        carry = limb >> (64 - count);
+        i += 1;
+    }
+    carry
+}
+
+/// `r = r · 2^count`, for a count from 1 to 63. Returns the bits that leave the top limb.
+pub fn shl_assign(r: &mut [u64], count: u32) -> u64
+    requires count { (0 < count) × (count < 64) }
+    ensures product { Scales r.old (2 ^ count) r.new result }
+{
+    let mut carry = 0;
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        let limb = r[i];
+        r[i] = (limb << count) | carry;
+        carry = limb >> (64 - count);
+        i += 1;
+    }
+    carry
+}
+
+/// `r = a / 2^count`, for a count from 1 to 63. Returns the bits that leave the lowest limb.
+pub fn shr(r: &mut [u64], a: &[u64], count: u32) -> u64
+    requires lengths { length a.now ≡ length r.old }
+    requires count { (0 < count) × (count < 64) }
+    ensures quotient { ShiftsRight a.now count r.new result }
+{
+    let mut carry = 0;
+    let mut i = r.len();
+    'limbs: while i > 0 {
+        i -= 1;
+        let limb = a[i];
+        r[i] = (limb >> count) | carry;
+        carry = limb << (64 - count);
+    }
+    carry >> (64 - count)
+}
+
+/// `r = r / 2^count`, for a count from 1 to 63. Returns the bits that leave the lowest limb.
+pub fn shr_assign(r: &mut [u64], count: u32) -> u64
+    requires count { (0 < count) × (count < 64) }
+    ensures quotient { ShiftsRight r.old count r.new result }
+{
+    let mut carry = 0;
+    let mut i = r.len();
+    'limbs: while i > 0 {
+        i -= 1;
+        let limb = r[i];
+        r[i] = (limb >> count) | carry;
+        carry = limb << (64 - count);
+    }
+    carry >> (64 - count)
+}
+
+/// Which of two numbers of one length is the larger. `Claims.Compares` is what this is to meet.
+pub fn compare(a: &[u64], b: &[u64]) -> Ordering
+    requires lengths { length a.now ≡ length b.now }
+{
+    let mut i = a.len();
+    'limbs: while i > 0 {
+        i -= 1;
+        if a[i] < b[i] {
+            return Ordering::Less;
+        }
+        if a[i] > b[i] {
+            return Ordering::Greater;
+        }
+    }
+    Ordering::Equal
+}
+
+/// How many limbs are left without the zero limbs on top.
+pub fn significant(a: &[u64]) -> usize
+    ensures bound { result ≤ length a.now }
+{
+    let mut length = a.len();
+    'limbs: while length > 0 && a[length - 1] == 0 {
+        length -= 1;
+    }
+    length
+}
+
+/// `r = a · b`, one row for each limb of `b`. This is the plain product that the fast ones are compared with.
+pub fn mul_basecase(r: &mut [u64], a: &[u64], b: &[u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
+    let mut i = 0;
+    'clear: while i < r.len() {
+        r[i] = 0;
+        i += 1;
+    }
+    let mut j = 0;
+    'rows: while j < b.len() {
+        let carry = addmul_1(&mut r[j..j + a.len()], a, b[j]);
+        r[j + a.len()] = carry;
+        j += 1;
+    }
+}
+
+/// `r = a · a`. The products of two different limbs are computed once and doubled.
+pub fn sqr_basecase(r: &mut [u64], a: &[u64])
+    requires room { length r.old ≡ length a.now + length a.now }
+    ensures square { Squares a.now r.new }
+{
+    let n = a.len();
+    let mut i = 0;
+    'clear: while i < r.len() {
+        r[i] = 0;
+        i += 1;
+    }
+    // Limb `i` times the limbs above it, at the place of limb `2i + 1`.
+    i = 0;
+    'rows: while i + 1 < n {
+        let carry = addmul_1(&mut r[2 * i + 1..i + n], &a[i + 1..n], a[i]);
+        r[i + n] = carry;
+        i += 1;
+    }
+    if n > 0 {
+        shl_assign(r, 1);
+    }
+    let mut carry = false;
+    i = 0;
+    'squares: while i < n {
+        let (low, high) = a[i].carrying_mul(a[i], 0);
+        let (even, middle) = r[2 * i].carrying_add(low, carry);
+        let (odd, out) = r[2 * i + 1].carrying_add(high, middle);
+        r[2 * i] = even;
+        r[2 * i + 1] = odd;
+        carry = out;
+        i += 1;
+    }
+}
+
+/// Sets every limb to zero.
+pub fn clear(r: &mut [u64])
+    ensures zero { value r.new ≡ 0 }
+{
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        r[i] = 0;
+        i += 1;
+    }
+}
+
+/// `r = a`, limb for limb.
+pub fn copy(r: &mut [u64], a: &[u64])
+    requires lengths { length a.now ≡ length r.old }
+    ensures same { r.new ≡ a.now }
+{
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        r[i] = a[i];
+        i += 1;
+    }
 }

@@ -2,11 +2,12 @@
 # Builds the C++ library under oracle/, prints its test vectors to build/vectors/, and checks each
 # line against Python's integers.
 #
-#   tools/vectors.sh [MOST]    MOST is the largest length in limbs, 400 by default
+#   tools/vectors.sh [GROUP [MOST]]    GROUP is `core` by default, and MOST the largest length in limbs, 1024
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MOST="${1:-400}"
+GROUP="${1:-core}"
+MOST="${2:-1024}"
 
 git -C "$ROOT" submodule update --init oracle/biginteger
 
@@ -19,6 +20,6 @@ cmake -S "$ROOT/oracle" -B "$ROOT/build/oracle" -DCMAKE_BUILD_TYPE=Release > /de
 cmake --build "$ROOT/build/oracle" --target vectors -j > /dev/null
 
 mkdir -p "$ROOT/build/vectors"
-"$ROOT/build/oracle/vectors" "$MOST" > "$ROOT/build/vectors/$MOST.txt"
-python3 "$ROOT/oracle/check_vectors.py" "$ROOT/build/vectors/$MOST.txt"
-echo "build/vectors/$MOST.txt"
+"$ROOT/build/oracle/vectors" "$GROUP" "$MOST" > "$ROOT/build/vectors/$GROUP-$MOST.txt"
+python3 "$ROOT/oracle/check_vectors.py" "$ROOT/build/vectors/$GROUP-$MOST.txt"
+echo "build/vectors/$GROUP-$MOST.txt"

@@ -1,0 +1,265 @@
+//! The product by three number-theoretic transforms.
+//!
+//! The limbs of each operand are the coefficients of a polynomial, and the product's coefficients are
+//! below `n · 2^128` for `n` terms. They are computed modulo three primes whose product is above that,
+//! each by a transform, a product of the values term by term and the transform back, and put together
+//! by the Chinese remainder theorem.
+
+#![dialect(Rust)]
+
+use limbs::clear;
+
+/// The primes, each `c · 2^k + 1` and below 2^63 so that a sum of two residues fits a limb, with a
+/// generator of each one's multiplicative group. They are in rising order, which the last step uses.
+const PRIMES: [(u64, u64); 3] = [
+    (180143985094819841, 6),  // 5 · 2^55 + 1
+    (1945555039024054273, 5), // 27 · 2^56 + 1
+    (4179340454199820289, 3), // 29 · 2^57 + 1
+];
+
+/// The numbers modulo a prime, with what Montgomery's product needs. A residue `a` in Montgomery's form
+/// is `a · 2^64`, and the product of two forms is the form of the product.
+#[derive(Clone, Copy)]
+struct Field {
+    prime: u64,
+    /// `-1 / prime` modulo 2^64.
+    negated_inverse: u64,
+    /// `2^128` modulo the prime, which carries a number into the form.
+    square: u64,
+    /// The generator, in the form.
+    generator: u64,
+}
+
+impl Field {
+    fn new(prime: u64, generator: u64) -> Field {
+        // The prime is its own inverse to three bits, and each step doubles the bits that are right.
+        let mut inverse = prime;
+        let mut step = 0;
+        while step < 5 {
+            inverse = inverse.wrapping_mul(2u64.wrapping_sub(prime.wrapping_mul(inverse)));
+            step += 1;
+        }
+        let mut field = Field { prime, negated_inverse: inverse.wrapping_neg(), square: 0, generator: 0 };
+        // 2^64 modulo the prime, doubled 64 times.
+        let mut square = 0u64.wrapping_sub(prime) % prime;
+        let mut bit = 0;
+        while bit < 64 {
+            square = field.add(square, square);
+            bit += 1;
+        }
+        field.square = square;
+        field.generator = field.enter(generator);
+        field
+    }
+
+    fn add(&self, a: u64, b: u64) -> u64 {
+        let sum = a + b;
+        if sum >= self.prime { sum - self.prime } else { sum }
+    }
+
+    fn sub(&self, a: u64, b: u64) -> u64 {
+        if a >= b { a - b } else { a + self.prime - b }
+    }
+
+    /// `a · b / 2^64` modulo the prime, where `b` is below the prime and `a` is any limb.
+    fn mul(&self, a: u64, b: u64) -> u64 {
+        let (low, high) = a.carrying_mul(b, 0);
+        let factor = low.wrapping_mul(self.negated_inverse);
+        // `factor · prime + low` is a multiple of 2^64, and this is its other limb.
+        let (_, reduced) = factor.carrying_mul(self.prime, low);
+        let sum = high + reduced;
+        if sum >= self.prime { sum - self.prime } else { sum }
+    }
+
+    fn enter(&self, a: u64) -> u64 {
+        self.mul(a, self.square)
+    }
+
+    fn leave(&self, a: u64) -> u64 {
+        self.mul(a, 1)
+    }
+
+    /// A power of a residue in the form, in the form.
+    fn power(&self, base: u64, exponent: u64) -> u64 {
+        let mut result = self.enter(1);
+        let mut factor = base;
+        let mut left = exponent;
+        while left != 0 {
+            if left & 1 == 1 {
+                result = self.mul(result, factor);
+            }
+            factor = self.mul(factor, factor);
+            left >>= 1;
+        }
+        result
+    }
+
+    fn inverse(&self, a: u64) -> u64 {
+        self.power(a, self.prime - 2)
+    }
+
+    /// The first `n / 2` powers of a root of unity of order `n`, or of its inverse, in the form.
+    fn roots(&self, n: usize, inverted: bool) -> Vec<u64> {
+        let mut root = self.power(self.generator, (self.prime - 1) / n as u64);
+        if inverted {
+            root = self.inverse(root);
+        }
+        let mut powers = Vec::with_capacity(n / 2);
+        let mut power = self.enter(1);
+        let mut i = 0;
+        while i < n / 2 {
+            powers.push(power);
+            power = self.mul(power, root);
+            i += 1;
+        }
+        powers
+    }
+
+    /// The transform, which leaves the values in bit-reversed order.
+    fn forward(&self, x: &mut [u64], roots: &[u64]) {
+        let n = x.len();
+        let mut half = n / 2;
+        let mut stride = 1;
+        while half >= 1 {
+            let mut start = 0;
+            while start < n {
+                let mut j = 0;
+                while j < half {
+                    let u = x[start + j];
+                    let v = x[start + j + half];
+                    x[start + j] = self.add(u, v);
+                    x[start + j + half] = self.mul(self.sub(u, v), roots[j * stride]);
+                    j += 1;
+                }
+                start += 2 * half;
+            }
+            half /= 2;
+            stride *= 2;
+        }
+    }
+
+    /// The transform back, from bit-reversed order, but for the division by the length.
+    fn backward(&self, x: &mut [u64], roots: &[u64]) {
+        let n = x.len();
+        let mut half = 1;
+        let mut stride = n / 2;
+        while half < n {
+            let mut start = 0;
+            while start < n {
+                let mut j = 0;
+                while j < half {
+                    let u = x[start + j];
+                    let v = self.mul(x[start + j + half], roots[j * stride]);
+                    x[start + j] = self.add(u, v);
+                    x[start + j + half] = self.sub(u, v);
+                    j += 1;
+                }
+                start += 2 * half;
+            }
+            half *= 2;
+            stride /= 2;
+        }
+    }
+
+    /// The limbs in the form, with zeros up to the length `n`, transformed.
+    fn transformed(&self, a: &[u64], n: usize, roots: &[u64]) -> Vec<u64> {
+        let mut x = vec![0; n];
+        let mut i = 0;
+        while i < a.len() {
+            x[i] = self.enter(a[i]);
+            i += 1;
+        }
+        self.forward(&mut x, roots);
+        x
+    }
+
+    /// The coefficients of the product of two polynomials modulo the prime, or of a square without `b`.
+    fn convolve(&self, a: &[u64], b: Option<&[u64]>, n: usize) -> Vec<u64> {
+        let roots = self.roots(n, false);
+        let mut x = self.transformed(a, n, &roots);
+        match b {
+            Some(b) => {
+                let y = self.transformed(b, n, &roots);
+                let mut i = 0;
+                while i < n {
+                    x[i] = self.mul(x[i], y[i]);
+                    i += 1;
+                }
+            }
+            None => {
+                let mut i = 0;
+                while i < n {
+                    x[i] = self.mul(x[i], x[i]);
+                    i += 1;
+                }
+            }
+        }
+        let roots = self.roots(n, true);
+        self.backward(&mut x, &roots);
+        // A product with `1 / n`, not in the form, divides by the length and leaves the form at once.
+        let scale = self.leave(self.inverse(self.enter(n as u64)));
+        let mut i = 0;
+        while i < n {
+            x[i] = self.mul(x[i], scale);
+            i += 1;
+        }
+        x
+    }
+}
+
+fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
+    let other = match b {
+        Some(b) => b.len(),
+        None => a.len(),
+    };
+    if a.len() == 0 || other == 0 {
+        clear(r);
+        return;
+    }
+    let terms = a.len() + other - 1;
+    let mut n = 2;
+    while n < terms {
+        n *= 2;
+    }
+    let first = Field::new(PRIMES[0].0, PRIMES[0].1);
+    let second = Field::new(PRIMES[1].0, PRIMES[1].1);
+    let third = Field::new(PRIMES[2].0, PRIMES[2].1);
+    let x1 = first.convolve(a, b, n);
+    let x2 = second.convolve(a, b, n);
+    let x3 = third.convolve(a, b, n);
+
+    // Garner's form of the Chinese remainder theorem: a coefficient is `v1 + p1·v2 + p1·p2·v3`, with
+    // each `v` below its prime.
+    let inverse_12 = second.inverse(second.enter(first.prime));
+    let inverse_13 = third.inverse(third.enter(first.prime));
+    let inverse_23 = third.inverse(third.enter(second.prime));
+    let (p12_low, p12_high) = first.prime.carrying_mul(second.prime, 0);
+    let mut carry = [0u64; 3];
+    let mut i = 0;
+    while i < terms {
+        let v1 = x1[i];
+        let v2 = second.mul(second.sub(x2[i], v1), inverse_12);
+        let v3 = third.mul(third.sub(third.mul(third.sub(x3[i], v1), inverse_13), v2), inverse_23);
+        let (t0, t1) = first.prime.carrying_mul(v2, v1);
+        let (u0, middle) = p12_low.carrying_mul(v3, t0);
+        let (u1, u2) = p12_high.carrying_mul_add(v3, t1, middle);
+        let (s0, k0) = carry[0].carrying_add(u0, false);
+        let (s1, k1) = carry[1].carrying_add(u1, k0);
+        let (s2, k2) = carry[2].carrying_add(u2, k1);
+        r[i] = s0;
+        carry = [s1, s2, k2 as u64];
+        i += 1;
+    }
+    r[terms] = carry[0];
+    assert!(carry[1] == 0 && carry[2] == 0);
+}
+
+/// `r = a · b`, where `r` has as many limbs as `a` and `b` together.
+pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64]) {
+    product(r, a, Some(b));
+}
+
+/// `r = a · a`, where `r` has twice as many limbs as `a`.
+pub(crate) fn sqr(r: &mut [u64], a: &[u64]) {
+    product(r, a, None);
+}
