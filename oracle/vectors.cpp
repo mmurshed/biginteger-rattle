@@ -8,6 +8,18 @@
 //   sqr A SQUARE
 //   div A B QUOTIENT REMAINDER   (B > 0)
 //
+// and with signs, where a negative number has `-` before it:
+//
+//   sadd A B SUM
+//   ssub A B DIFFERENCE
+//   smul A B PRODUCT
+//   sdiv A B QUOTIENT REMAINDER   (B != 0, the quotient rounded toward zero)
+//   cmp A B ORDER                 (-1, 0 or 1)
+//   shl A COUNT RESULT            (COUNT in decimal; the magnitude times 2^COUNT)
+//   shr A COUNT RESULT            (the magnitude divided by 2^COUNT, rounded down)
+//   pow A EXPONENT RESULT         (EXPONENT in decimal)
+//   dec A TEXT                    (TEXT is A in decimal)
+//
 // The first argument names a group of operations and the second the largest length in limbs. The numbers
 // come from a fixed seed, so two runs print the same text. Lengths follow the library's dispatch
 // thresholds, so that each algorithm computes some of the lines.
@@ -141,6 +153,128 @@ namespace
                 Core(random, 7 * la + 3, la);
         }
     }
+
+    std::string Text(BigInteger const &number)
+    {
+        const std::string text = Hex(number);
+        return number.IsNegative() && text != "0" ? "-" + text : text;
+    }
+
+    BigInteger Signed(Random &random, std::size_t limbs)
+    {
+        const BigInteger magnitude = Number(random, limbs);
+        const auto data = magnitude.Limbs();
+        return BigInteger(std::vector<DataT>(data.begin(), data.end()), limbs > 0 && random.Below(2) == 1);
+    }
+
+    BigInteger Small(DataT value) { return BigInteger(std::vector<DataT>{value}, false); }
+
+    BigInteger PowerOfTwo(std::size_t exponent)
+    {
+        std::vector<DataT> data(exponent / 64 + 1, 0);
+        data.back() = DataT{1} << (exponent % 64);
+        return BigInteger(std::move(data), false);
+    }
+
+    void SignedPair(Random &random, std::size_t la, std::size_t lb)
+    {
+        const BigInteger a = Signed(random, la);
+        const BigInteger b = Signed(random, lb);
+        const std::string ta = Text(a), tb = Text(b);
+        std::printf("sadd %s %s %s\n", ta.c_str(), tb.c_str(), Text(BigMath::Add(a, b)).c_str());
+        std::printf("ssub %s %s %s\n", ta.c_str(), tb.c_str(), Text(BigMath::Subtract(a, b)).c_str());
+        std::printf("smul %s %s %s\n", ta.c_str(), tb.c_str(), Text(BigMath::Multiply(a, b)).c_str());
+        if (lb > 0)
+        {
+            const auto [quotient, remainder] = BigMath::DivideAndRemainder(a, b);
+            std::printf("sdiv %s %s %s %s\n", ta.c_str(), tb.c_str(), Text(quotient).c_str(), Text(remainder).c_str());
+        }
+        const int order = a.CompareTo(b);
+        std::printf("cmp %s %s %d\n", ta.c_str(), tb.c_str(), order < 0 ? -1 : order > 0 ? 1 : 0);
+        std::printf("cmp %s %s 0\n", ta.c_str(), ta.c_str());
+    }
+
+    void Shifts(Random &random, std::size_t la)
+    {
+        const BigInteger a = Signed(random, la);
+        const std::size_t counts[] = {0, 1, 7, 63, 64, 65, 127, 128, 200, random.Below(64 * la + 70)};
+        for (std::size_t count : counts)
+        {
+            const BigInteger power = PowerOfTwo(count);
+            std::printf("shl %s %zu %s\n", Text(a).c_str(), count, Text(BigMath::Multiply(a, power)).c_str());
+            std::printf("shr %s %zu %s\n", Text(a).c_str(), count, Text(BigMath::Divide(a, power)).c_str());
+        }
+    }
+
+    void Powers(Random &random, std::size_t la)
+    {
+        const BigInteger a = Signed(random, la);
+        const unsigned exponents[] = {0, 1, 2, 3, 5, 10, 17, 64, 100};
+        BigInteger power = Small(1);
+        unsigned reached = 0;
+        for (unsigned exponent : exponents)
+        {
+            for (; reached < exponent; ++reached)
+                power = BigMath::Multiply(power, a);
+            std::printf("pow %s %u %s\n", Text(a).c_str(), exponent, Text(power).c_str());
+        }
+    }
+
+    void Decimal(BigInteger const &a)
+    {
+        std::printf("dec %s %s\n", Text(a).c_str(), BigMath::ToString(a).c_str());
+    }
+
+    // Numbers with signs: arithmetic, comparison, shifts, powers and decimal text.
+    void SignedGroup(Random &random, std::size_t most)
+    {
+        for (std::size_t la = 0; la <= 5; ++la)
+            for (std::size_t lb = 0; lb <= 5; ++lb)
+                for (int repeat = 0; repeat < 6; ++repeat)
+                    SignedPair(random, la, lb);
+        const std::size_t pairs[][2] = {{10, 3}, {3, 10}, {40, 40}, {100, 37}, {300, 300}, {700, 200},
+                                        {200, 700}, {2000, 1000}, {4000, 1600}, {6000, 6000}};
+        for (auto const &pair : pairs)
+            if (pair[0] <= most && pair[1] <= most)
+                for (int repeat = 0; repeat < 4; ++repeat)
+                    SignedPair(random, pair[0], pair[1]);
+
+        for (std::size_t la = 0; la <= 6; ++la)
+            for (int repeat = 0; repeat < 3; ++repeat)
+                Shifts(random, la);
+        Shifts(random, 100);
+
+        for (std::size_t la = 0; la <= 3; ++la)
+            for (int repeat = 0; repeat < 3; ++repeat)
+                Powers(random, la);
+
+        // Lengths on each side of where the text is split in two, and where it is split again.
+        for (std::size_t la = 0; la <= 70; ++la)
+            for (int repeat = 0; repeat < 3; ++repeat)
+                Decimal(Signed(random, la));
+        const std::size_t lengths[] = {100, 127, 128, 129, 200, 333, 500, 1000, 2000, 3000, 5000, 8000};
+        for (std::size_t la : lengths)
+            if (la <= most)
+                for (int repeat = 0; repeat < 2; ++repeat)
+                    Decimal(Signed(random, la));
+
+        // Powers of ten and their neighbours, whose text is one digit and then zeros, or all nines.
+        const std::size_t places[] = {1, 2, 18, 19, 20, 37, 38, 39, 57, 76, 77, 95, 152, 300, 570, 589, 607,
+                                      608, 609, 627, 1216, 1217, 2432, 5000, 9728, 9729, 20000};
+        BigInteger power = Small(1);
+        std::size_t reached = 0;
+        for (std::size_t place : places)
+        {
+            if (place > 19 * most)
+                break;
+            for (; reached < place; ++reached)
+                power = BigMath::Multiply(power, Small(10));
+            Decimal(power);
+            Decimal(BigMath::Subtract(power, Small(1)));
+            Decimal(BigMath::Add(power, Small(1)));
+            Decimal(BigMath::Subtract(Small(0), power));
+        }
+    }
 }
 
 int main(int argc, char **argv)
@@ -152,9 +286,11 @@ int main(int argc, char **argv)
 
     if (group == "core")
         CoreGroup(random, most);
+    else if (group == "signed")
+        SignedGroup(random, most);
     else
     {
-        std::fprintf(stderr, "usage: vectors core [MOST]\n");
+        std::fprintf(stderr, "usage: vectors core|signed [MOST]\n");
         return 2;
     }
     return 0;

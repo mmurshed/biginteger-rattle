@@ -7,9 +7,53 @@ Reads the lines that `vectors` prints, from standard input or the files named, a
 import fileinput
 import sys
 
+# The longest text here has far more digits than the limit Python sets for conversions by default.
+sys.set_int_max_str_digits(0)
+
+
+def truncated(a, b):
+    """The quotient rounded toward zero, and the remainder, which has the sign of `a`."""
+    quotient = abs(a) // abs(b)
+    if (a < 0) != (b < 0):
+        quotient = -quotient
+    return quotient, a - quotient * b
+
+
+def shifted(a, count):
+    """The magnitude divided by a power of two and rounded down, with the sign of `a`."""
+    return -(-a >> count) if a < 0 else a >> count
+
 
 def right(words):
-    operation, numbers = words[0], [int(word, 16) for word in words[1:]]
+    operation = words[0]
+    if operation in ("shl", "shr", "pow"):
+        a, count, r = int(words[1], 16), int(words[2]), int(words[3], 16)
+        if operation == "shl":
+            return a << count == r
+        if operation == "shr":
+            return shifted(a, count) == r
+        return a**count == r
+    if operation == "dec":
+        a = int(words[1], 16)
+        return str(a) == words[2]
+    if operation == "cmp":
+        a, b, order = int(words[1], 16), int(words[2], 16), int(words[3])
+        return order == (a > b) - (a < b)
+    numbers = [int(word, 16) for word in words[1:]]
+    if operation == "sadd":
+        a, b, r = numbers
+        return a + b == r
+    if operation == "ssub":
+        a, b, r = numbers
+        return a - b == r
+    if operation == "smul":
+        a, b, r = numbers
+        return a * b == r
+    if operation == "sdiv":
+        a, b, q, r = numbers
+        return b != 0 and (q, r) == truncated(a, b)
+    if any(number < 0 for number in numbers):
+        return False
     if operation == "add":
         a, b, r = numbers
         return a + b == r

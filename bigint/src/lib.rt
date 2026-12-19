@@ -1,0 +1,333 @@
+//! Whole numbers of any size, with a sign.
+//!
+//! A number is a sign and a magnitude, and the magnitude is limbs with the lowest first and no zero
+//! limb on top. Zero has no limbs and is not negative, so a number has one representation and two
+//! numbers are equal when their fields are.
+//!
+//! Division rounds toward zero, and the remainder has the sign of the dividend, as in the C++ library
+//! and in Rust's own integers.
+//!
+//! NOT YET CHECKED: no Rattle compiler has run on this crate.
+
+#![dialect(Rust)]
+
+mod text;
+
+use core::cmp::Ordering;
+use limbs::{add_assign, compare, copy, decrement, increment, significant, sub_assign};
+
+/// A whole number of any size.
+#[derive(Clone, PartialEq)]
+pub struct BigInt {
+    negative: bool,
+    limbs: Vec<u64>,
+}
+
+/// Which of two magnitudes without zero limbs on top is the larger.
+fn compare_magnitudes(a: &[u64], b: &[u64]) -> Ordering {
+    if a.len() != b.len() {
+        if a.len() < b.len() { Ordering::Less } else { Ordering::Greater }
+    } else {
+        compare(a, b)
+    }
+}
+
+/// The sum of two magnitudes.
+fn add_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    let mut sum = vec![0; long.len() + 1];
+    copy(&mut sum[..long.len()], long);
+    add_assign(&mut sum, short);
+    sum
+}
+
+/// The difference of two magnitudes, where the first is not the smaller.
+fn sub_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut difference = a.to_vec();
+    sub_assign(&mut difference, b);
+    difference
+}
+
+impl BigInt {
+    /// The number with this sign and these limbs, lowest first. Zero limbs on top are allowed.
+    pub fn from_limbs(negative: bool, mut limbs: Vec<u64>) -> BigInt {
+        let length = significant(&limbs);
+        limbs.truncate(length);
+        BigInt { negative: negative && length != 0, limbs }
+    }
+
+    pub fn zero() -> BigInt {
+        BigInt { negative: false, limbs: Vec::new() }
+    }
+
+    pub fn one() -> BigInt {
+        BigInt::from_u64(1)
+    }
+
+    pub fn from_u64(value: u64) -> BigInt {
+        BigInt::from_limbs(false, vec![value])
+    }
+
+    pub fn from_i64(value: i64) -> BigInt {
+        BigInt::from_limbs(value < 0, vec![value.unsigned_abs()])
+    }
+
+    /// The limbs of the magnitude, lowest first, with no zero limb on top.
+    pub fn limbs(&self) -> &[u64] {
+        &self.limbs
+    }
+
+    pub fn is_negative(&self) -> bool {
+        self.negative
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.limbs.is_empty()
+    }
+
+    pub fn is_one(&self) -> bool {
+        !self.negative && self.limbs.len() == 1 && self.limbs[0] == 1
+    }
+
+    pub fn is_even(&self) -> bool {
+        self.limbs.is_empty() || self.limbs[0] & 1 == 0
+    }
+
+    /// -1, 0 or 1.
+    pub fn sign(&self) -> i32 {
+        if self.negative {
+            -1
+        } else if self.limbs.is_empty() {
+            0
+        } else {
+            1
+        }
+    }
+
+    /// The value, if it is not negative and fits a limb.
+    pub fn to_u64(&self) -> Option<u64> {
+        if self.negative || self.limbs.len() > 1 {
+            None
+        } else if self.limbs.is_empty() {
+            Some(0)
+        } else {
+            Some(self.limbs[0])
+        }
+    }
+
+    /// How many bits the magnitude has: 0 for zero, and otherwise one more than the place of its top bit.
+    pub fn bit_len(&self) -> u64 {
+        match self.limbs.last() {
+            None => 0,
+            Some(top) => 64 * self.limbs.len() as u64 - top.leading_zeros() as u64,
+        }
+    }
+
+    /// Bit `place` of the magnitude.
+    pub fn bit(&self, place: u64) -> bool {
+        let limb = (place / 64) as usize;
+        limb < self.limbs.len() && (self.limbs[limb] >> (place % 64)) & 1 == 1
+    }
+
+    /// How many zero bits the magnitude ends with, and 0 for zero.
+    pub fn trailing_zeros(&self) -> u64 {
+        let mut i = 0;
+        while i < self.limbs.len() {
+            if self.limbs[i] != 0 {
+                return 64 * i as u64 + self.limbs[i].trailing_zeros() as u64;
+            }
+            i += 1;
+        }
+        0
+    }
+
+    pub fn compare_magnitude(&self, other: &BigInt) -> Ordering {
+        compare_magnitudes(&self.limbs, &other.limbs)
+    }
+
+    pub fn compare(&self, other: &BigInt) -> Ordering {
+        if self.negative != other.negative {
+            if self.negative { Ordering::Less } else { Ordering::Greater }
+        } else if self.negative {
+            compare_magnitudes(&other.limbs, &self.limbs)
+        } else {
+            compare_magnitudes(&self.limbs, &other.limbs)
+        }
+    }
+
+    pub fn negated(&self) -> BigInt {
+        BigInt { negative: !self.negative && !self.limbs.is_empty(), limbs: self.limbs.clone() }
+    }
+
+    pub fn abs(&self) -> BigInt {
+        BigInt { negative: false, limbs: self.limbs.clone() }
+    }
+
+    /// The sum of this and a number with the limbs of `other` and the sign given.
+    fn add_signed(&self, other: &BigInt, other_negative: bool) -> BigInt {
+        if self.negative == other_negative {
+            return BigInt::from_limbs(self.negative, add_magnitudes(&self.limbs, &other.limbs));
+        }
+        match compare_magnitudes(&self.limbs, &other.limbs) {
+            Ordering::Equal => BigInt::zero(),
+            Ordering::Greater => BigInt::from_limbs(self.negative, sub_magnitudes(&self.limbs, &other.limbs)),
+            Ordering::Less => BigInt::from_limbs(other_negative, sub_magnitudes(&other.limbs, &self.limbs)),
+        }
+    }
+
+    pub fn add(&self, other: &BigInt) -> BigInt {
+        self.add_signed(other, other.negative)
+    }
+
+    pub fn sub(&self, other: &BigInt) -> BigInt {
+        self.add_signed(other, !other.negative)
+    }
+
+    pub fn mul(&self, other: &BigInt) -> BigInt {
+        BigInt::from_limbs(self.negative != other.negative, mul::mul(&self.limbs, &other.limbs))
+    }
+
+    pub fn sqr(&self) -> BigInt {
+        BigInt::from_limbs(false, mul::sqr(&self.limbs))
+    }
+
+    /// The product with a limb.
+    pub fn mul_u64(&self, factor: u64) -> BigInt {
+        let mut product = vec![0; self.limbs.len() + 1];
+        let carry = limbs::mul_1(&mut product[..self.limbs.len()], &self.limbs, factor);
+        product[self.limbs.len()] = carry;
+        BigInt::from_limbs(self.negative, product)
+    }
+
+    /// The quotient rounded toward zero, and the remainder, which has the sign of this number.
+    /// Panics if `other` is zero.
+    pub fn divrem(&self, other: &BigInt) -> (BigInt, BigInt) {
+        assert!(!other.limbs.is_empty(), "division by zero");
+        let (quotient, remainder) = div::divrem(&self.limbs, &other.limbs);
+        (BigInt::from_limbs(self.negative != other.negative, quotient), BigInt::from_limbs(self.negative, remainder))
+    }
+
+    pub fn div(&self, other: &BigInt) -> BigInt {
+        self.divrem(other).0
+    }
+
+    pub fn rem(&self, other: &BigInt) -> BigInt {
+        self.divrem(other).1
+    }
+
+    /// The remainder that is not negative and is below the magnitude of `other`.
+    pub fn modulo(&self, other: &BigInt) -> BigInt {
+        let remainder = self.rem(other);
+        if remainder.negative {
+            BigInt::from_limbs(false, sub_magnitudes(&other.limbs, &remainder.limbs))
+        } else {
+            remainder
+        }
+    }
+
+    /// The quotient of the magnitude by a limb, with this number's sign, and the remainder of the
+    /// magnitude. Panics if `divisor` is zero.
+    pub fn divrem_u64(&self, divisor: u64) -> (BigInt, u64) {
+        assert!(divisor != 0, "division by zero");
+        let mut quotient = vec![0; self.limbs.len()];
+        let remainder = div::divide_1(&mut quotient, &self.limbs, divisor);
+        (BigInt::from_limbs(self.negative, quotient), remainder)
+    }
+
+    /// The sum with a limb added to the magnitude, for a number that is not negative.
+    pub fn add_u64(&self, term: u64) -> BigInt {
+        if self.negative {
+            return self.add(&BigInt::from_u64(term));
+        }
+        let mut sum = vec![0; self.limbs.len() + 1];
+        copy(&mut sum[..self.limbs.len()], &self.limbs);
+        increment(&mut sum, term);
+        BigInt::from_limbs(false, sum)
+    }
+
+    /// The difference with a limb, for a number that is not negative.
+    pub fn sub_u64(&self, term: u64) -> BigInt {
+        if self.negative || self.limbs.len() < 2 {
+            return self.sub(&BigInt::from_u64(term));
+        }
+        let mut difference = self.limbs.clone();
+        decrement(&mut difference, term);
+        BigInt::from_limbs(false, difference)
+    }
+
+    /// The magnitude times `2^count`, with this number's sign.
+    pub fn shl(&self, count: u64) -> BigInt {
+        if self.limbs.is_empty() {
+            return BigInt::zero();
+        }
+        let whole = (count / 64) as usize;
+        let bits = (count % 64) as u32;
+        let n = self.limbs.len();
+        let mut shifted = vec![0; whole + n + 1];
+        if bits == 0 {
+            copy(&mut shifted[whole..whole + n], &self.limbs);
+        } else {
+            shifted[whole + n] = limbs::shl(&mut shifted[whole..whole + n], &self.limbs, bits);
+        }
+        BigInt::from_limbs(self.negative, shifted)
+    }
+
+    /// The magnitude divided by `2^count` and rounded down, with this number's sign. So a negative
+    /// number rounds toward zero, as its quotient by `2^count` does.
+    pub fn shr(&self, count: u64) -> BigInt {
+        let n = self.limbs.len() as u64;
+        if count / 64 >= n {
+            return BigInt::zero();
+        }
+        let whole = (count / 64) as usize;
+        let bits = (count % 64) as u32;
+        let mut shifted = vec![0; self.limbs.len() - whole];
+        if bits == 0 {
+            copy(&mut shifted, &self.limbs[whole..]);
+        } else {
+            limbs::shr(&mut shifted, &self.limbs[whole..], bits);
+        }
+        BigInt::from_limbs(self.negative, shifted)
+    }
+
+    /// This number to a power. Any number to the power 0 is 1.
+    pub fn pow(&self, exponent: u64) -> BigInt {
+        let mut result = BigInt::one();
+        if exponent == 0 {
+            return result;
+        }
+        // From the top bit of the exponent down: a square for each bit, and a product for each one.
+        let mut place = 64 - exponent.leading_zeros();
+        while place > 0 {
+            place -= 1;
+            result = result.sqr();
+            if (exponent >> place) & 1 == 1 {
+                result = result.mul(self);
+            }
+        }
+        result
+    }
+
+    /// The number written in decimal, with `-` before a negative one.
+    pub fn to_decimal(&self) -> String {
+        text::to_decimal(self.negative, &self.limbs)
+    }
+
+    /// The number that a decimal text names: digits, with or without one `+` or `-` before them.
+    pub fn parse_decimal(text: &str) -> Option<BigInt> {
+        let (negative, limbs) = text::parse_decimal(text.as_bytes())?;
+        Some(BigInt::from_limbs(negative, limbs))
+    }
+
+    /// The number written in hexadecimal with small letters, with `-` before a negative one.
+    pub fn to_hex(&self) -> String {
+        text::to_hex(self.negative, &self.limbs)
+    }
+
+    /// The number that a hexadecimal text names: digits in either case, with or without one `+` or `-`
+    /// before them.
+    pub fn parse_hex(text: &str) -> Option<BigInt> {
+        let (negative, limbs) = text::parse_hex(text.as_bytes())?;
+        Some(BigInt::from_limbs(negative, limbs))
+    }
+}
