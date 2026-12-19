@@ -1,0 +1,114 @@
+-- Laws of `radix`, `value` and `Limbs`.
+--
+-- None of these cites a goal of a function, so AnTT checks them without the Rattle compiler.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.bigspec.specs.Number use Limbs, radix, value
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
+from native.Nat use mul-suc, pow-add, suc-add, zero-add
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- `radix`
+
+pub radix-pos : (n : ℕ) → 0 < radix n
+radix-pos zero = omega
+radix-pos (suc n) = omega (radix-pos n)
+
+pub radix-add : (m n : ℕ) → radix (m + n) ≡ radix m * radix n
+radix-add zero n = ap radix (zero-add n) ∙ omega
+radix-add (suc m) n = ap radix (suc-add m n) ∙ omega (radix-add m n)
+
+pub radix-pow : (n : ℕ) → radix n ≡ 2 ^ (64 * n)
+radix-pow zero = refl
+radix-pow (suc n) =
+    omega (radix-pow n)
+    ∙ sym (pow-add 2 (64 * n) 64)
+    ∙ ap (λ (k : ℕ). 2 ^ k) (sym (mul-suc 64 n))
+
+-- ---- `value`
+
+pub value-append : (xs ys : List ℕ) → value (xs ++ ys) ≡ value xs + radix (length xs) * value ys
+value-append [] ys = omega
+value-append (x ∷ xs) ys = omega (value-append xs ys)
+
+-- Limbs that fit stand for a number below the next weight.
+pub value-bound : (xs : List ℕ) → Limbs xs → value xs < radix (length xs)
+unfolding Limbs
+value-bound [] h = omega
+value-bound (x ∷ xs) h = omega (h.0, value-bound xs h.1)
+
+-- One more limb of a prefix. Loops over an index go by this.
+pub value-take-suc :
+    (xs : List ℕ) (i : ℕ) → i < length xs → value (take (suc i) xs) ≡ value (take i xs) + radix i * get_or xs i 0
+value-take-suc [] i h = absurd omega
+value-take-suc (x ∷ xs) zero h = omega
+value-take-suc (x ∷ xs) (suc i) h = omega (value-take-suc xs i omega)
+
+-- A prefix after a write to its last limb.
+pub value-take-set :
+    (xs : List ℕ) (i v : ℕ) → i < length xs → value (take (suc i) (set xs i v)) ≡ value (take i xs) + radix i * v
+value-take-set [] i v h = absurd omega
+value-take-set (x ∷ xs) zero v h = omega
+value-take-set (x ∷ xs) (suc i) v h = omega (value-take-set xs i v omega)
+
+-- A write below a prefix's end changes one term.
+pub value-set :
+    (xs : List ℕ) (i v : ℕ) → i < length xs → value (set xs i v) + radix i * get_or xs i 0 ≡ value xs + radix i * v
+value-set [] i v h = absurd omega
+value-set (x ∷ xs) zero v h = omega
+value-set (x ∷ xs) (suc i) v h = omega (value-set xs i v omega)
+
+pub value-replicate-zero : (n : ℕ) → value (replicate n 0) ≡ 0
+unfolding replicate
+value-replicate-zero zero = refl
+value-replicate-zero (suc n) = omega (value-replicate-zero n)
+
+-- Lists of one length that fit and stand for one number are one list.
+pub value-injective :
+    (xs ys : List ℕ) → Limbs xs → Limbs ys → length xs ≡ length ys → value xs ≡ value ys → xs ≡ ys
+unfolding Limbs
+value-injective [] [] hx hy e v = refl
+value-injective [] (y ∷ ys) hx hy e v = absurd omega
+value-injective (x ∷ xs) [] hx hy e v = absurd omega
+value-injective (x ∷ xs) (y ∷ ys) hx hy e v =
+    let head : x ≡ y = omega (hx.0, hy.0) in
+    let rest : value xs ≡ value ys = omega (hx.0, hy.0) in
+    ap₂ (λ (a : ℕ) (l : List ℕ). a ∷ l) head (value-injective xs ys hx.1 hy.1 omega rest)
+
+-- ---- `Limbs`
+
+-- What a slice of `u64` gives: each limb that it holds fits.
+pub Limbs_of : (xs : List ℕ) → ((i x : ℕ) → get_elem? xs i ≡ some x → x < 2 ^ 64) → Limbs xs
+unfolding Limbs
+Limbs_of [] h = tt
+Limbs_of (x ∷ xs) h = (h zero x refl, Limbs_of xs λ i. h (suc i))
+
+pub Limbs-take : (n : ℕ) (xs : List ℕ) → Limbs xs → Limbs (take n xs)
+unfolding Limbs
+Limbs-take zero xs h = tt
+Limbs-take (suc n) [] h = tt
+Limbs-take (suc n) (x ∷ xs) h = (h.0, Limbs-take n xs h.1)
+
+pub Limbs-drop : (n : ℕ) (xs : List ℕ) → Limbs xs → Limbs (drop n xs)
+unfolding Limbs
+Limbs-drop zero xs h = h
+Limbs-drop (suc n) [] h = tt
+Limbs-drop (suc n) (x ∷ xs) h = Limbs-drop n xs h.1
+
+pub Limbs-append : (xs ys : List ℕ) → Limbs xs → Limbs ys → Limbs (xs ++ ys)
+unfolding Limbs
+Limbs-append [] ys hx hy = hy
+Limbs-append (x ∷ xs) ys hx hy = (hx.0, Limbs-append xs ys hx.1 hy)
+
+pub Limbs-set : (xs : List ℕ) (i v : ℕ) → Limbs xs → v < 2 ^ 64 → Limbs (set xs i v)
+unfolding Limbs
+Limbs-set [] i v h hv = tt
+Limbs-set (x ∷ xs) zero v h hv = (hv, h.1)
+Limbs-set (x ∷ xs) (suc i) v h hv = (h.0, Limbs-set xs i v h.1 hv)
+
+pub Limbs-replicate-zero : (n : ℕ) → Limbs (replicate n 0)
+unfolding Limbs replicate
+Limbs-replicate-zero zero = tt
+Limbs-replicate-zero (suc n) = (omega, Limbs-replicate-zero n)

@@ -1,0 +1,9 @@
+"""A verified port of the BigMath multi-precision library to Rattle."""
+
+module(name = "biginteger_rattle")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = ".toolchain/rattle/rattle",  # tools/toolchain.sh puts the pinned checkout here.
+)

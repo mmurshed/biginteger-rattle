@@ -1,0 +1,10 @@
+{
+  "name": "LimbsCheck",
+  "mounts": {
+    "Rattle.limbs.specs": ".",
+    "Rattle.bigspec.specs": "../bigspec",
+    "std": "../../.toolchain/rattle/antt/lib",
+    "native": "../../.toolchain/rattle/antt/lib/native"
+  },
+  "native-extensions": ["nat"]
+}

@@ -1,0 +1,43 @@
+-- What each routine of the library claims.
+--
+-- Every claim is a statement about `value`, so it says nothing of how a result is computed. Schoolbook,
+-- Karatsuba, Toom-3 and the transforms all meet the same `Multiplies`, and every division meets the same
+-- `Divides`.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.bigspec.specs.Number use radix, value
+from native.List use length
+from std.List use List
+from std.Path use ◌≡◌
+
+-- ---- The limb kernels. `a` and the result have the same length, and the word that is returned carries the rest.
+
+-- `add_n`: r = a + b, with a carry of 0 or 1.
+abbrev pub Adds : (a b r : List ℕ) (carry : ℕ) → Type 0
+Adds a b r carry = value r + carry * radix (length a) ≡ value a + value b
+
+-- `sub_n`: r = a - b, with a borrow of 0 or 1. Subtraction on ℕ stops at 0, so the borrow stands on the right.
+abbrev pub Subtracts : (a b r : List ℕ) (borrow : ℕ) → Type 0
+Subtracts a b r borrow = value r + value b ≡ value a + borrow * radix (length a)
+
+-- `mul_1`: r = a · m.
+abbrev pub Scales : (a : List ℕ) (m : ℕ) (r : List ℕ) (carry : ℕ) → Type 0
+Scales a m r carry = value r + carry * radix (length a) ≡ value a * m
+
+-- `addmul_1`: r = old + a · m.
+abbrev pub AddsScaled : (old a : List ℕ) (m : ℕ) (r : List ℕ) (carry : ℕ) → Type 0
+AddsScaled old a m r carry = value r + carry * radix (length a) ≡ value old + value a * m
+
+-- `submul_1`: r = old - a · m.
+abbrev pub SubtractsScaled : (old a : List ℕ) (m : ℕ) (r : List ℕ) (borrow : ℕ) → Type 0
+SubtractsScaled old a m r borrow = value r + value a * m ≡ value old + borrow * radix (length a)
+
+-- ---- Whole operations.
+
+-- Every multiplication, whatever its algorithm.
+abbrev pub Multiplies : (a b r : List ℕ) → Type 0
+Multiplies a b r = value r ≡ value a * value b
+
+-- Every division with remainder. The caller rules out a zero divisor.
+abbrev pub Divides : (a b q r : List ℕ) → Type 0
+Divides a b q r = (value a ≡ value q * value b + value r) × (value r < value b)

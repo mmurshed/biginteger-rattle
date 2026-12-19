@@ -1,0 +1,5 @@
+//! The specification of the library, which is all in `specs/`: what limbs mean, what each routine
+//! claims, and the laws of `value` that proofs cite. This crate has no code.
+
+#![targets("x86_64-linux")]
+#![total]

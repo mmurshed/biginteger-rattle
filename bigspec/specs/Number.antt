@@ -1,0 +1,28 @@
+-- What a list of limbs means.
+--
+-- A magnitude is a list of 64-bit limbs, the lowest first, and `value` is the number that it stands for.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from native.List use get_or, length
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- The weight of limb `n`, which is 2^(64·n). See `Laws.radix-pow`.
+abbrev pub radix : ℕ → ℕ
+radix zero = 1
+radix (suc n) = 2 ^ 64 * radix n
+
+-- The number that the limbs stand for.
+abbrev pub value : List ℕ → ℕ
+value [] = 0
+value (limb ∷ rest) = limb + 2 ^ 64 * value rest
+
+-- Every limb fits in 64 bits. A `&[u64]` always meets this, and `Laws.Limbs_of` says so.
+unfoldable pub Limbs : List ℕ → Type 0
+Limbs [] = Unit {0}
+Limbs (limb ∷ rest) = (limb < 2 ^ 64) × Limbs rest
+
+-- The top limb is not zero, so that a number has one list. Zero is the empty list.
+abbrev pub Trimmed : List ℕ → Type 0
+Trimmed limbs = (n : ℕ) → length limbs ≡ suc n → get_or limbs n 0 ≢ 0

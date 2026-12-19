@@ -1,0 +1,94 @@
+//! The limb kernels: one pass over slices of 64-bit limbs, the lowest limb first.
+//!
+//! Each returns the word that carries out of the top limb, and `bigspec` says what each claims. They
+//! follow `AddN`, `SubN`, `Mul1`, `AddMul1` and `SubMul1` of the C++ library's `LimbKernels.h`, on slices
+//! and indices in place of raw pointers, so that no proof is by hand.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from Rattle.bigspec.specs use Adds, AddsScaled, Scales, Subtracts, SubtractsScaled };
+
+/// `r = a + b`. Returns the carry, which is 0 or 1.
+pub fn add_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
+    requires lengths { (length a.now ≡ length r.old) × (length b.now ≡ length r.old) }
+    ensures sum { Adds a.now b.now r.new result }
+    ensures bit { result ≤ 1 }
+{
+    let mut carry = false;
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        let (sum, out) = a[i].carrying_add(b[i], carry);
+        r[i] = sum;
+        carry = out;
+        i += 1;
+    }
+    carry as u64
+}
+
+/// `r = a - b`. Returns the borrow, which is 0 or 1.
+pub fn sub_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
+    requires lengths { (length a.now ≡ length r.old) × (length b.now ≡ length r.old) }
+    ensures difference { Subtracts a.now b.now r.new result }
+    ensures bit { result ≤ 1 }
+{
+    let mut borrow = false;
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        let (difference, out) = a[i].borrowing_sub(b[i], borrow);
+        r[i] = difference;
+        borrow = out;
+        i += 1;
+    }
+    borrow as u64
+}
+
+/// `r = a · m`. Returns the limb that carries out.
+pub fn mul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
+    requires lengths { length a.now ≡ length r.old }
+    ensures product { Scales a.now m r.new result }
+{
+    let mut carry = 0;
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        let (low, high) = a[i].carrying_mul(m, carry);
+        r[i] = low;
+        carry = high;
+        i += 1;
+    }
+    carry
+}
+
+/// `r = r + a · m`. Returns the limb that carries out.
+pub fn addmul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
+    requires lengths { length a.now ≡ length r.old }
+    ensures sum { AddsScaled r.old a.now m r.new result }
+{
+    let mut carry = 0;
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        let (low, high) = a[i].carrying_mul_add(m, carry, r[i]);
+        r[i] = low;
+        carry = high;
+        i += 1;
+    }
+    carry
+}
+
+/// `r = r - a · m`. Returns the limb that is borrowed.
+pub fn submul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
+    requires lengths { length a.now ≡ length r.old }
+    ensures difference { SubtractsScaled r.old a.now m r.new result }
+{
+    let mut borrow = 0;
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        let (low, high) = a[i].carrying_mul(m, borrow);
+        let (difference, under) = r[i].borrowing_sub(low, false);
+        r[i] = difference;
+        // `Steps.submul-fits` is why this sum fits.
+        borrow = high + under as u64;
+        i += 1;
+    }
+    borrow
+}

@@ -1,0 +1,9 @@
+{
+  "name": "BigspecCheck",
+  "mounts": {
+    "Rattle.bigspec.specs": ".",
+    "std": "../../.toolchain/rattle/antt/lib",
+    "native": "../../.toolchain/rattle/antt/lib/native"
+  },
+  "native-extensions": ["nat"]
+}

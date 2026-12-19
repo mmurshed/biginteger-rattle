@@ -1,0 +1,7 @@
+-- NOT YET CHECKED: see `Invariants.antt`. The default tactic takes each goal first, and the goals that
+-- it leaves get one-line answers from `specs/Steps.antt` once a build has printed their names.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

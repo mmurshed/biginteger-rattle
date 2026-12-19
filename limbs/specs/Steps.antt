@@ -1,0 +1,150 @@
+-- The step of each kernel's loop, as a law of `value`.
+--
+-- A loop keeps "the limbs below `i` are right, with this carry", and each law carries that to `suc i` from
+-- what one call of `carrying_add`, `borrowing_sub`, `carrying_mul` or `carrying_mul_add` ensures. None
+-- cites a goal, so AnTT checks them without the Rattle compiler.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use value-take-set, value-take-suc
+from Rattle.bigspec.specs.Number use radix, value
+from native.List use drop, drop-set_of_lt, get_or, length, set, take
+from native.Nat use mul-le-mul
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- `add_n`: limb `i` of the sum, and the carry out of it.
+pub add-step :
+    (a b r : List ℕ) (i carry sum out : ℕ)
+    → i < length a
+    → i < length b
+    → i < length r
+    → value (take i r) + carry * radix i ≡ value (take i a) + value (take i b)
+    → sum + out * 2 ^ 64 ≡ get_or a i 0 + get_or b i 0 + carry
+    → value (take (suc i) (set r i sum)) + out * radix (suc i) ≡ value (take (suc i) a) + value (take (suc i) b)
+add-step a b r i carry sum out ha hb hr kept limb =
+    omega (value-take-suc a i ha, value-take-suc b i hb, value-take-set r i sum hr, kept, ap (λ (t : ℕ). t * radix i) limb)
+
+-- `sub_n`: limb `i` of the difference, and the borrow out of it.
+pub sub-step :
+    (a b r : List ℕ) (i borrow difference out : ℕ)
+    → i < length a
+    → i < length b
+    → i < length r
+    → value (take i r) + value (take i b) ≡ value (take i a) + borrow * radix i
+    → difference + get_or b i 0 + borrow ≡ get_or a i 0 + out * 2 ^ 64
+    → value (take (suc i) (set r i difference)) + value (take (suc i) b) ≡ value (take (suc i) a) + out * radix (suc i)
+sub-step a b r i borrow difference out ha hb hr kept limb =
+    omega (value-take-suc a i ha, value-take-suc b i hb, value-take-set r i difference hr, kept, ap (λ (t : ℕ). t * radix i) limb)
+
+-- A flag as a number, at the weight of the next limb. `carrying_add` and `borrowing_sub` state their flags so.
+flag-weight : (flag : Bool) → cond flag 1 0 * 2 ^ 64 ≡ cond flag (2 ^ 64) 0
+flag-weight true = refl
+flag-weight false = refl
+
+-- `add-step`, with the carries as the flags that `carrying_add` takes and gives.
+pub add-step-flags :
+    (a b r : List ℕ) (i sum : ℕ) (carry out : Bool)
+    → i < length a
+    → i < length b
+    → i < length r
+    → value (take i r) + cond carry 1 0 * radix i ≡ value (take i a) + value (take i b)
+    → sum + cond out (2 ^ 64) 0 ≡ get_or a i 0 + get_or b i 0 + cond carry 1 0
+    → value (take (suc i) (set r i sum)) + cond out 1 0 * radix (suc i) ≡ value (take (suc i) a) + value (take (suc i) b)
+add-step-flags a b r i sum carry out ha hb hr kept limb =
+    add-step a b r i (cond carry 1 0) sum (cond out 1 0) ha hb hr kept
+        (ap (λ (t : ℕ). sum + t) (flag-weight out) ∙ limb)
+
+-- `sub-step`, with the borrows as the flags that `borrowing_sub` takes and gives.
+pub sub-step-flags :
+    (a b r : List ℕ) (i difference : ℕ) (borrow out : Bool)
+    → i < length a
+    → i < length b
+    → i < length r
+    → value (take i r) + value (take i b) ≡ value (take i a) + cond borrow 1 0 * radix i
+    → difference + get_or b i 0 + cond borrow 1 0 ≡ get_or a i 0 + cond out (2 ^ 64) 0
+    → value (take (suc i) (set r i difference)) + value (take (suc i) b) ≡ value (take (suc i) a) + cond out 1 0 * radix (suc i)
+sub-step-flags a b r i difference borrow out ha hb hr kept limb =
+    sub-step a b r i (cond borrow 1 0) difference (cond out 1 0) ha hb hr kept
+        (limb ∙ ap (λ (t : ℕ). get_or a i 0 + t) (sym (flag-weight out)))
+
+-- A flag is a bit, which is what `add_n` and `sub_n` return.
+pub flag-bit : (flag : Bool) → cond flag 1 0 ≤ 1
+flag-bit true = omega
+flag-bit false = omega
+
+-- `mul_1`: limb `i` of the product, and the limb that carries out of it.
+pub mul-step :
+    (a r : List ℕ) (m i carry low high : ℕ)
+    → i < length a
+    → i < length r
+    → value (take i r) + carry * radix i ≡ value (take i a) * m
+    → low + high * 2 ^ 64 ≡ get_or a i 0 * m + carry
+    → value (take (suc i) (set r i low)) + high * radix (suc i) ≡ value (take (suc i) a) * m
+mul-step a r m i carry low high ha hr kept limb =
+    omega (ap (λ (t : ℕ). t * m) (value-take-suc a i ha), value-take-set r i low hr, kept, ap (λ (t : ℕ). t * radix i) limb)
+
+-- `addmul_1`: the same, on top of what `r` held. `old` is `r` on entry, which the loop has not yet touched at `i`.
+pub addmul-step :
+    (old a r : List ℕ) (m i carry low high : ℕ)
+    → i < length old
+    → i < length a
+    → i < length r
+    → value (take i r) + carry * radix i ≡ value (take i old) + value (take i a) * m
+    → low + high * 2 ^ 64 ≡ get_or a i 0 * m + carry + get_or old i 0
+    → value (take (suc i) (set r i low)) + high * radix (suc i) ≡ value (take (suc i) old) + value (take (suc i) a) * m
+addmul-step old a r m i carry low high ho ha hr kept limb =
+    omega (value-take-suc old i ho, ap (λ (t : ℕ). t * m) (value-take-suc a i ha), value-take-set r i low hr, kept, ap (λ (t : ℕ). t * radix i) limb)
+
+-- `submul_1`: the product's limb is taken from `r`, and the borrow joins the limb that carries.
+pub submul-step :
+    (old a r : List ℕ) (m i borrow low high difference under : ℕ)
+    → i < length old
+    → i < length a
+    → i < length r
+    → value (take i r) + value (take i a) * m ≡ value (take i old) + borrow * radix i
+    → low + high * 2 ^ 64 ≡ get_or a i 0 * m + borrow
+    → difference + low ≡ get_or old i 0 + under * 2 ^ 64
+    → value (take (suc i) (set r i difference)) + value (take (suc i) a) * m ≡ value (take (suc i) old) + (high + under) * radix (suc i)
+submul-step old a r m i borrow low high difference under ho ha hr kept limb taken =
+    omega (value-take-suc old i ho, ap (λ (t : ℕ). t * m) (value-take-suc a i ha), value-take-set r i difference hr, kept, ap (λ (t : ℕ). t * radix i) limb, ap (λ (t : ℕ). t * radix i) taken)
+
+-- `submul_1`: that sum of the high limb and the borrow fits a limb, so `high + under` needs no check.
+pub submul-fits :
+    (x m borrow low high difference old under : ℕ)
+    → x < 2 ^ 64
+    → m < 2 ^ 64
+    → borrow < 2 ^ 64
+    → difference < 2 ^ 64
+    → under ≤ 1
+    → low + high * 2 ^ 64 ≡ x * m + borrow
+    → difference + low ≡ old + under * 2 ^ 64
+    → high + under < 2 ^ 64
+submul-fits x m borrow low high difference old under hx hm hb hd hu limb taken =
+    let product : x * m ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) = mul-le-mul {n₂ = 2 ^ 64 - 1} {m₂ = 2 ^ 64 - 1} omega omega in
+    omega (product, hx, hm, hb, hd, hu, limb, taken)
+
+-- ---- What a loop in place has not yet written
+
+drop-one-more : (i : ℕ) (l : List ℕ) → drop (suc i) l ≡ drop (suc zero) (drop i l)
+drop-one-more zero l = refl
+drop-one-more (suc i) [] = refl
+drop-one-more (suc i) (x ∷ xs) = drop-one-more i xs
+
+head-of-drop : (i : ℕ) (l : List ℕ) → get_or (drop i l) zero 0 ≡ get_or l i 0
+head-of-drop zero l = refl
+head-of-drop (suc i) [] = refl
+head-of-drop (suc i) (x ∷ xs) = head-of-drop i xs
+
+-- The limb at `i` is still the one that came in.
+pub tail-head : (r old : List ℕ) (i : ℕ) → drop i r ≡ drop i old → get_or r i 0 ≡ get_or old i 0
+tail-head r old i same =
+    sym (head-of-drop i r) ∙ ap (λ (l : List ℕ). get_or l zero 0) same ∙ head-of-drop i old
+
+-- A write at `i` leaves the limbs above it as they came in.
+pub tail-step : (r old : List ℕ) (i v : ℕ) → drop i r ≡ drop i old → drop (suc i) (set r i v) ≡ drop (suc i) old
+tail-step r old i v same =
+    drop-set_of_lt (suc i) r i v omega
+    ∙ drop-one-more i r
+    ∙ ap (λ (l : List ℕ). drop (suc zero) l) same
+    ∙ sym (drop-one-more i old)

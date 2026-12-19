@@ -1,0 +1,6 @@
+.toolchain/
+/bazel-*
+/MODULE.bazel.lock
+/user.bazelrc
+build/
+.antt-cache/

@@ -1,0 +1,4 @@
+The `rattle` and `antt` skills in this folder are copied unchanged from https://github.com/anthropics/rattle
+at commit 3237c1496bb7566637d2bacf51c67d8c984d4e56 (the `skills/` folder).
+
+Copyright 2026 Anthropic PBC. Licensed under the Apache License 2.0, a copy of which is in `LICENSE` beside this file.

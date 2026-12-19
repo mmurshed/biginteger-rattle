@@ -1,0 +1,3 @@
+[submodule "oracle/biginteger"]
+	path = oracle/biginteger
+	url = https://github.com/mmurshed/biginteger.git
