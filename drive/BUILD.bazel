@@ -8,8 +8,10 @@ rattle_binary(
     proved = False,
     whole_program = True,
     deps = [
+        "//bigdecimal",
         "//bigint",
         "//div",
+        "//expression",
         "//limbs",
         "//mul",
         "//numtheory",

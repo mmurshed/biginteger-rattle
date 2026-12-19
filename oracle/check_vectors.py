@@ -7,6 +7,7 @@ Reads the lines that `vectors` prints, from standard input or the files named, a
 import fileinput
 import math
 import sys
+from fractions import Fraction
 
 # The longest text here has far more digits than the limit Python sets for conversions by default.
 sys.set_int_max_str_digits(0)
@@ -128,9 +129,146 @@ def theory(words):
     return None
 
 
+def decimal_value(unscaled, scale):
+    return Fraction(int(unscaled, 16)) / Fraction(10) ** int(scale)
+
+
+def rounded(y, mode):
+    """A fraction to a whole number, in the seven ways of the library, numbered from 0."""
+    floor = y.numerator // y.denominator
+    part = y - floor
+    if part == 0:
+        return floor
+    toward_zero, away = (floor, floor + 1) if y > 0 else (floor + 1, floor)
+    if mode <= 3:
+        return (away, toward_zero, floor + 1, floor)[mode]
+    if part != Fraction(1, 2):
+        return floor + 1 if part > Fraction(1, 2) else floor
+    return (away, toward_zero, floor if floor % 2 == 0 else floor + 1)[mode - 4]
+
+
+class Calculator:
+    """The grammar of the calculator, written again here."""
+
+    def __init__(self, text):
+        self.text, self.at = text.split("#")[0], 0
+
+    def peek(self):
+        while self.at < len(self.text) and self.text[self.at].isspace():
+            self.at += 1
+        return self.text[self.at] if self.at < len(self.text) else ""
+
+    def take(self):
+        self.at += 1
+
+    def value(self):
+        result = self.total()
+        if self.peek():
+            raise ValueError
+        return result
+
+    def total(self):
+        result = self.product()
+        while self.peek() in ("+", "-") and self.peek():
+            operator = self.peek()
+            self.take()
+            right = self.product()
+            result = result + right if operator == "+" else result - right
+        return result
+
+    def product(self):
+        result = self.power()
+        while self.peek() in ("*", "/", "%") and self.peek():
+            operator = self.peek()
+            self.take()
+            right = self.power()
+            if operator == "*":
+                result *= right
+            else:
+                result = truncated(result, right)[0 if operator == "/" else 1]
+        return result
+
+    def power(self):
+        base = self.unary()
+        if self.peek() != "^":
+            return base
+        self.take()
+        exponent = self.power()
+        if exponent < 0:
+            raise ValueError
+        return base**exponent
+
+    def unary(self):
+        if self.peek() == "+":
+            self.take()
+            return self.unary()
+        if self.peek() == "-":
+            self.take()
+            return -self.unary()
+        if self.peek() == "(":
+            self.take()
+            result = self.total()
+            if self.peek() != ")":
+                raise ValueError
+            self.take()
+            return result
+        start = self.at
+        while self.at < len(self.text) and (self.text[self.at].isalnum() or self.text[self.at] == "_"):
+            self.at += 1
+        return int(self.text[start : self.at], 0) if self.text[start : self.at][:1].isdigit() else int("")
+
+
+def evaluated(text):
+    try:
+        return Calculator(text).value()
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def decimals(words):
+    operation = words[0]
+    if operation == "dstr":
+        text, scale = words[3], int(words[2])
+        digits_after = len(text.split(".")[1]) if "." in text else 0
+        return Fraction(text) == decimal_value(words[1], words[2]) and digits_after == max(scale, 0)
+    if operation == "dparse":
+        text = words[1].lower()
+        mantissa, _, exponent = text.partition("e")
+        scale = (len(mantissa.split(".")[1]) if "." in mantissa else 0) - int(exponent or 0)
+        return Fraction(text) == decimal_value(words[2], words[3]) and scale == int(words[3])
+    if operation in ("dadd", "dsub", "dmul"):
+        a, b, r = decimal_value(words[1], words[2]), decimal_value(words[3], words[4]), decimal_value(words[5], words[6])
+        s1, s2, scale = int(words[2]), int(words[4]), int(words[6])
+        if operation == "dmul":
+            return a * b == r and scale == s1 + s2
+        return (a + b if operation == "dadd" else a - b) == r and scale == max(s1, s2)
+    if operation == "ddiv":
+        a, b = decimal_value(words[1], words[2]), decimal_value(words[3], words[4])
+        return b != 0 and rounded(a / b * Fraction(10) ** int(words[5]), int(words[6])) == int(words[7], 16)
+    if operation == "dscale":
+        a = decimal_value(words[1], words[2])
+        return rounded(a * Fraction(10) ** int(words[3]), int(words[4])) == int(words[5], 16)
+    if operation == "dstrip":
+        a, r = decimal_value(words[1], words[2]), decimal_value(words[3], words[4])
+        unscaled, scale, before = int(words[3], 16), int(words[4]), int(words[2])
+        if a == 0:
+            return (unscaled, scale) == (0, 0)
+        stripped = scale == 0 or unscaled % 10 != 0 if before > 0 else scale == before
+        return a == r and scale <= max(before, 0) + (before < 0) * 0 and stripped and (before <= 0 or scale >= 0)
+    if operation == "dcmp":
+        a, b = decimal_value(words[1], words[2]), decimal_value(words[3], words[4])
+        return int(words[5]) == (a > b) - (a < b)
+    if operation == "eval":
+        expected = evaluated(" ".join(words[2:]))
+        return words[1] == "error" if expected is None else words[1] != "error" and int(words[1], 16) == expected
+    return None
+
+
 def right(words):
     operation = words[0]
     answer = theory(words)
+    if answer is None:
+        answer = decimals(words)
     if answer is not None:
         return answer
     if operation in ("shl", "shr", "pow"):

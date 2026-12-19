@@ -35,6 +35,17 @@
 //   crtx MODULI RESIDUES RESULT        (any residues, some above their moduli)
 //   ratrec RESIDUE MODULUS NBOUND DBOUND NUMERATOR DENOMINATOR   (or `none` for the last two)
 //
+// and decimals, each a whole number U and a scale S in decimal, and expressions:
+//
+//   dstr U S TEXT                 (TEXT is the number written out)
+//   dparse TEXT U S
+//   dadd U1 S1 U2 S2 U S          (and dsub, dmul)
+//   ddiv U1 S1 U2 S2 SCALE MODE U (MODE from 0: up, down, ceiling, floor, half up, half down, half even)
+//   dscale U S SCALE MODE U
+//   dstrip U S U S
+//   dcmp U1 S1 U2 S2 ORDER
+//   eval RESULT EXPRESSION        (RESULT is `error` where there is no value)
+//
 // The first argument names a group of operations and the second the largest length in limbs. The numbers
 // come from a fixed seed, so two runs print the same text. Lengths follow the library's dispatch
 // thresholds, so that each algorithm computes some of the lines.
@@ -42,6 +53,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -50,6 +62,8 @@
 
 #include "biginteger/BigInteger.h"
 #include "biginteger/ops/Operations.h"
+#include "bigdecimal/BigDecimal.h"
+#include "biginteger/calculator/ExpressionEvaluator.h"
 
 using BigMath::BigInteger;
 using BigMath::DataT;
@@ -584,6 +598,113 @@ namespace
                 Rational(Unsigned(random, limbs), modulus, Small(0), dBound);
             }
     }
+
+    using BigMath::BigDecimal;
+    using BigMath::RoundingMode;
+
+    std::string Fields(BigDecimal const &d)
+    {
+        return Text(d.UnscaledValue()) + " " + std::to_string(d.Scale());
+    }
+
+    BigDecimal Decimal(Random &random, std::size_t limbs)
+    {
+        return BigDecimal(Signed(random, limbs), static_cast<int>(random.Below(46)) - 5);
+    }
+
+    void Evaluate(std::string const &expression)
+    {
+        std::string result;
+        try
+        {
+            result = Text(BigMath::ExpressionEvaluator().Eval(expression.c_str()));
+        }
+        catch (std::exception const &)
+        {
+            result = "error";
+        }
+        std::printf("eval %s %s\n", result.c_str(), expression.c_str());
+    }
+
+    std::string Expression(Random &random, int depth)
+    {
+        if (depth == 0 || random.Below(4) == 0)
+        {
+            const std::uint64_t kind = random.Below(5);
+            if (kind == 0)
+                return std::to_string(random.Below(10));
+            if (kind == 1)
+                return BigMath::ToString(Number(random, 1 + random.Below(3)));
+            return std::to_string(random.Below(100000));
+        }
+        const char operators[] = {'+', '-', '*', '/', '%', '^', '+', '-', '*'};
+        const char op = operators[random.Below(sizeof operators)];
+        std::string left = Expression(random, depth - 1);
+        std::string right = op == '^' ? std::to_string(random.Below(7)) : Expression(random, depth - 1);
+        if (random.Below(3) == 0)
+            left = "(" + left + ")";
+        if (random.Below(3) == 0)
+            right = "(" + right + ")";
+        std::string text = left + (random.Below(2) ? " " : "") + op + (random.Below(2) ? " " : "") + right;
+        if (random.Below(6) == 0)
+            text = "-(" + text + ")";
+        return text;
+    }
+
+    void DecimalGroup(Random &random)
+    {
+        for (std::size_t limbs = 0; limbs <= 4; ++limbs)
+            for (int repeat = 0; repeat < 12; ++repeat)
+            {
+                const BigDecimal a = Decimal(random, limbs);
+                const BigDecimal b = Decimal(random, random.Below(4));
+                std::printf("dstr %s %s\n", Fields(a).c_str(), a.ToPlainString().c_str());
+                std::printf("dparse %s %s\n", a.ToPlainString().c_str(), Fields(BigDecimal::FromString(a.ToPlainString())).c_str());
+                std::printf("dadd %s %s %s\n", Fields(a).c_str(), Fields(b).c_str(), Fields(a.Add(b)).c_str());
+                std::printf("dsub %s %s %s\n", Fields(a).c_str(), Fields(b).c_str(), Fields(a.Subtract(b)).c_str());
+                std::printf("dmul %s %s %s\n", Fields(a).c_str(), Fields(b).c_str(), Fields(a.Multiply(b)).c_str());
+                std::printf("dcmp %s %s %d\n", Fields(a).c_str(), Fields(b).c_str(), a.CompareTo(b) < 0 ? -1 : a.CompareTo(b) > 0 ? 1 : 0);
+                std::printf("dcmp %s %s %d\n", Fields(a).c_str(), Fields(a.SetScale(a.Scale() + 3, RoundingMode::DOWN)).c_str(), 0);
+                std::printf("dstrip %s %s\n", Fields(a).c_str(), Fields(a.StripTrailingZeros()).c_str());
+                const BigDecimal padded = a.SetScale(a.Scale() + static_cast<int>(random.Below(4)), RoundingMode::DOWN);
+                std::printf("dstrip %s %s\n", Fields(padded).c_str(), Fields(padded.StripTrailingZeros()).c_str());
+                for (int mode = 0; mode < 7; ++mode)
+                {
+                    const int scale = static_cast<int>(random.Below(34)) - 3;
+                    if (!b.IsZero())
+                        std::printf("ddiv %s %s %d %d %s\n", Fields(a).c_str(), Fields(b).c_str(), scale, mode,
+                                    Text(a.Divide(b, scale, static_cast<RoundingMode>(mode)).UnscaledValue()).c_str());
+                    const int newScale = a.Scale() - static_cast<int>(random.Below(8)) + 2;
+                    std::printf("dscale %s %d %d %s\n", Fields(a).c_str(), newScale, mode,
+                                Text(a.SetScale(newScale, static_cast<RoundingMode>(mode)).UnscaledValue()).c_str());
+                }
+            }
+        // Halves, where the ways to round part.
+        for (int repeat = 0; repeat < 40; ++repeat)
+        {
+            const BigInteger whole = Signed(random, random.Below(3));
+            const BigDecimal half(BigMath::Add(BigMath::Multiply(whole, Small(10)), whole.IsNegative() ? BigMath::Subtract(Small(0), Small(5)) : Small(5)), 3);
+            const BigDecimal odd(BigMath::Add(BigMath::Multiply(whole, Small(2)), Small(1)), 0);
+            for (int mode = 0; mode < 7; ++mode)
+            {
+                std::printf("dscale %s %d %d %s\n", Fields(half).c_str(), 2, mode,
+                            Text(half.SetScale(2, static_cast<RoundingMode>(mode)).UnscaledValue()).c_str());
+                std::printf("ddiv %s %s %d %d %s\n", Fields(odd).c_str(), Fields(BigDecimal(Small(2), 0)).c_str(), 0, mode,
+                            Text(odd.Divide(BigDecimal(Small(2), 0), 0, static_cast<RoundingMode>(mode)).UnscaledValue()).c_str());
+            }
+        }
+        for (char const *text : {"0", "-0", "+1", "1.5", "-.5", "5.", "0012.3400", "1e3", "1E-3", "-1.25e+2", "123.456e-2",
+                                 "0.000", "0e5", "1e0", "9999999999999999999999.9999999999"})
+            std::printf("dparse %s %s\n", text, Fields(BigDecimal::FromString(text)).c_str());
+
+        for (char const *text : {"1+2*3", "(1+2)*3", "2^10", "2^3^2", "-2^2", "-(2^2)", "7/2", "-7/2", "7/-2", "7%3", "-7%3",
+                                 "7%-3", "1_000_000*3", "0xff+1", "0b1011*2", "10 - 4 - 3", "100/10/5", "2*3^2", "+5",
+                                 "--5", "((((1))))", "2^0", "0^0", "12345678901234567890123456789*98765432109876543210",
+                                 "1/0", "5%0", "2^-1", "(1+2", "1+", "", "1 2", "abc", "1+*2", ")", "3 # a comment"})
+            Evaluate(text);
+        for (int repeat = 0; repeat < 400; ++repeat)
+            Evaluate(Expression(random, 1 + static_cast<int>(random.Below(4))));
+    }
 }
 
 int main(int argc, char **argv)
@@ -599,9 +720,11 @@ int main(int argc, char **argv)
         SignedGroup(random, most);
     else if (group == "theory")
         TheoryGroup(random, most);
+    else if (group == "decimal")
+        DecimalGroup(random);
     else
     {
-        std::fprintf(stderr, "usage: vectors core|signed|theory [MOST]\n");
+        std::fprintf(stderr, "usage: vectors core|signed|theory|decimal [MOST]\n");
         return 2;
     }
     return 0;

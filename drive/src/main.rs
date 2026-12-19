@@ -6,6 +6,7 @@
 //!
 //! NOT YET COMPILED: no Rattle compiler has run on this file.
 
+mod decimals;
 mod magnitudes;
 mod signed;
 mod theory;
@@ -94,7 +95,11 @@ fn main() {
                 }
                 true
             }
-            _ => signed::line(&mut tally, &words) || theory::line(&mut tally, &words),
+            _ => {
+                signed::line(&mut tally, &words)
+                    || theory::line(&mut tally, &words)
+                    || decimals::line(&mut tally, &words)
+            }
         };
         if !known {
             tally.wrong += 1;

@@ -1,0 +1,284 @@
+//! Arithmetic expressions over whole numbers, by recursive descent:
+//!
+//! ```text
+//! sum     := product ( ( '+' | '-' ) product )*
+//! product := power ( ( '*' | '/' | '%' ) power )*
+//! power   := unary ( '^' power )?
+//! unary   := ( '+' | '-' ) unary | atom
+//! atom    := number | name | '(' sum ')'
+//! ```
+//!
+//! So `^` takes what is on its right first, and `-2^2` is 4. A number is decimal digits, or `0x` and
+//! hexadecimal digits, or `0b` and binary digits, with `_` allowed between digits. Spaces are skipped,
+//! and `#` starts a comment that runs to the end.
+//!
+//! NOT YET CHECKED: no Rattle compiler has run on this crate.
+
+#![dialect(Rust)]
+
+use bigint::BigInt;
+
+/// The names that an expression may use, with their values.
+pub struct Variables {
+    names: Vec<String>,
+    values: Vec<BigInt>,
+}
+
+impl Variables {
+    pub fn new() -> Variables {
+        Variables { names: Vec::new(), values: Vec::new() }
+    }
+
+    fn find(&self, name: &str) -> Option<usize> {
+        let mut i = 0;
+        while i < self.names.len() {
+            if self.names[i] == name {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn get(&self, name: &str) -> Option<&BigInt> {
+        match self.find(name) {
+            Some(i) => Some(&self.values[i]),
+            None => None,
+        }
+    }
+
+    pub fn set(&mut self, name: &str, value: BigInt) {
+        match self.find(name) {
+            Some(i) => self.values[i] = value,
+            None => {
+                self.names.push(String::from(name));
+                self.values.push(value);
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.names.clear();
+        self.values.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    /// The name and the value at a place below `len`, in the order they were first set.
+    pub fn at(&self, i: usize) -> (&str, &BigInt) {
+        (&self.names[i], &self.values[i])
+    }
+}
+
+/// What is wrong with an expression, and at which byte of it.
+pub struct EvalError {
+    pub message: String,
+    pub position: usize,
+}
+
+/// The largest exponent that `^` takes.
+const EXPONENT_MOST: u64 = 1 << 32;
+
+struct Parser<'a> {
+    text: &'a [u8],
+    at: usize,
+    variables: &'a Variables,
+}
+
+fn is_name_start(byte: u8) -> bool {
+    (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') || byte == b'_'
+}
+
+fn is_digit(byte: u8) -> bool {
+    byte >= b'0' && byte <= b'9'
+}
+
+impl<'a> Parser<'a> {
+    fn fail<T>(&self, message: &str) -> Result<T, EvalError> {
+        Err(EvalError { message: String::from(message), position: self.at })
+    }
+
+    /// The next byte that is not a space or in a comment, or 0 at the end.
+    fn peek(&mut self) -> u8 {
+        while self.at < self.text.len() {
+            let byte = self.text[self.at];
+            if byte == b'#' {
+                self.at = self.text.len();
+            } else if byte == b' ' || byte == b'\t' || byte == b'\r' || byte == b'\n' {
+                self.at += 1;
+            } else {
+                return byte;
+            }
+        }
+        0
+    }
+
+    fn sum(&mut self) -> Result<BigInt, EvalError> {
+        let mut value = self.product()?;
+        loop {
+            let operator = self.peek();
+            if operator != b'+' && operator != b'-' {
+                return Ok(value);
+            }
+            self.at += 1;
+            let right = self.product()?;
+            value = if operator == b'+' { value.add(&right) } else { value.sub(&right) };
+        }
+    }
+
+    fn product(&mut self) -> Result<BigInt, EvalError> {
+        let mut value = self.power()?;
+        loop {
+            let operator = self.peek();
+            if operator != b'*' && operator != b'/' && operator != b'%' {
+                return Ok(value);
+            }
+            let place = self.at;
+            self.at += 1;
+            let right = self.power()?;
+            if operator == b'*' {
+                value = value.mul(&right);
+            } else if right.is_zero() {
+                self.at = place;
+                return self.fail("division by zero");
+            } else if operator == b'/' {
+                value = value.div(&right);
+            } else {
+                value = value.rem(&right);
+            }
+        }
+    }
+
+    fn power(&mut self) -> Result<BigInt, EvalError> {
+        let base = self.unary()?;
+        if self.peek() != b'^' {
+            return Ok(base);
+        }
+        let place = self.at;
+        self.at += 1;
+        let exponent = self.power()?;
+        match exponent.to_u64() {
+            Some(exponent) if exponent <= EXPONENT_MOST => Ok(base.pow(exponent)),
+            _ => {
+                self.at = place;
+                self.fail("the exponent is negative or too large")
+            }
+        }
+    }
+
+    fn unary(&mut self) -> Result<BigInt, EvalError> {
+        let operator = self.peek();
+        if operator == b'+' {
+            self.at += 1;
+            self.unary()
+        } else if operator == b'-' {
+            self.at += 1;
+            Ok(self.unary()?.negated())
+        } else {
+            self.atom()
+        }
+    }
+
+    fn atom(&mut self) -> Result<BigInt, EvalError> {
+        let byte = self.peek();
+        if byte == b'(' {
+            self.at += 1;
+            let value = self.sum()?;
+            if self.peek() != b')' {
+                return self.fail("expected )");
+            }
+            self.at += 1;
+            Ok(value)
+        } else if is_digit(byte) {
+            self.number()
+        } else if is_name_start(byte) {
+            let start = self.at;
+            while self.at < self.text.len() && (is_name_start(self.text[self.at]) || is_digit(self.text[self.at])) {
+                self.at += 1;
+            }
+            let name = core::str::from_utf8(&self.text[start..self.at]).unwrap();
+            match self.variables.get(name) {
+                Some(value) => Ok(value.clone()),
+                None => {
+                    self.at = start;
+                    self.fail("unknown name")
+                }
+            }
+        } else if byte == 0 {
+            self.fail("unexpected end")
+        } else {
+            self.fail("unexpected character")
+        }
+    }
+
+    fn number(&mut self) -> Result<BigInt, EvalError> {
+        let start = self.at;
+        let mut radix = 10;
+        if self.text[self.at] == b'0' && self.at + 1 < self.text.len() {
+            let mark = self.text[self.at + 1];
+            if mark == b'x' || mark == b'X' {
+                radix = 16;
+            } else if mark == b'b' || mark == b'B' {
+                radix = 2;
+            }
+        }
+        if radix != 10 {
+            self.at += 2;
+        }
+        let mut digits = Vec::new();
+        while self.at < self.text.len() {
+            let byte = self.text[self.at];
+            let fits = match radix {
+                10 => is_digit(byte),
+                2 => byte == b'0' || byte == b'1',
+                _ => is_digit(byte) || (byte >= b'a' && byte <= b'f') || (byte >= b'A' && byte <= b'F'),
+            };
+            if fits {
+                digits.push(byte);
+            } else if byte != b'_' {
+                break;
+            }
+            self.at += 1;
+        }
+        if digits.is_empty() {
+            return self.fail("expected digits");
+        }
+        if self.at < self.text.len() && (is_name_start(self.text[self.at]) || is_digit(self.text[self.at])) {
+            return self.fail("unexpected character in a number");
+        }
+        let text = core::str::from_utf8(&digits).unwrap();
+        let value = match radix {
+            10 => BigInt::parse_decimal(text),
+            16 => BigInt::parse_hex(text),
+            _ => {
+                // A bit at a time from the top.
+                let mut value = BigInt::zero();
+                let mut i = 0;
+                while i < digits.len() {
+                    value = value.shl(1).add_u64((digits[i] - b'0') as u64);
+                    i += 1;
+                }
+                Some(value)
+            }
+        };
+        match value {
+            Some(value) => Ok(value),
+            None => {
+                self.at = start;
+                self.fail("not a number")
+            }
+        }
+    }
+}
+
+/// The value of an expression, or what is wrong with it.
+pub fn evaluate(text: &str, variables: &Variables) -> Result<BigInt, EvalError> {
+    let mut parser = Parser { text: text.as_bytes(), at: 0, variables };
+    let value = parser.sum()?;
+    if parser.peek() != 0 {
+        return parser.fail("unexpected character");
+    }
+    Ok(value)
+}

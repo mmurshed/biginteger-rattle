@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A program that reads expressions and prints their values. It is run and not proved: what it
+# computes with is in the libraries.
+rattle_binary(
+    name = "calculator",
+    o3 = True,
+    proved = False,
+    whole_program = True,
+    deps = [
+        "//bigint",
+        "//expression",
+        "@rattle//library/std",
+    ],
+)
