@@ -1,0 +1,214 @@
+//! Greatest common divisors by Lehmer's method, the coefficients that go with them, and fractions
+//! recovered from residues.
+
+#![dialect(Rust)]
+
+use bigint::BigInt;
+use core::cmp::Ordering;
+
+/// What Euclid's steps on the top bits of two numbers say about the steps on the numbers themselves.
+/// After the steps, the two numbers are `u0·a - v0·b` and `v1·b - u1·a` when `even`, and those with
+/// their signs turned otherwise. With `v0` zero, no step could be told from the top bits.
+struct Steps {
+    u0: u64,
+    u1: u64,
+    v0: u64,
+    v1: u64,
+    even: bool,
+}
+
+/// Lehmer's simulation with Collins's condition to stop, for `a` at least `b`, both of two limbs or more.
+fn simulate(a: &BigInt, b: &BigInt) -> Steps {
+    let x = a.limbs();
+    let y = b.limbs();
+    let n = x.len();
+    // The top 64 bits of `a`, and the bits of `b` at the same places.
+    let shift = x[n - 1].leading_zeros();
+    let mut a1 = x[n - 1];
+    let mut a2 = if y.len() == n { y[n - 1] } else { 0 };
+    if shift != 0 {
+        a1 = (x[n - 1] << shift) | (x[n - 2] >> (64 - shift));
+        a2 = if y.len() == n {
+            (y[n - 1] << shift) | (y[n - 2] >> (64 - shift))
+        } else if y.len() == n - 1 {
+            y[n - 2] >> (64 - shift)
+        } else {
+            0
+        };
+    }
+    let mut steps = Steps { u0: 0, u1: 1, v0: 0, v1: 0, even: false };
+    let mut u2 = 0u64;
+    let mut v2 = 1u64;
+    while a2 >= v2 && a1 - a2 >= steps.v1 + v2 {
+        let quotient = a1 / a2;
+        let rest = a1 % a2;
+        a1 = a2;
+        a2 = rest;
+        let u = steps.u1 + quotient * u2;
+        let v = steps.v1 + quotient * v2;
+        steps.u0 = steps.u1;
+        steps.u1 = u2;
+        u2 = u;
+        steps.v0 = steps.v1;
+        steps.v1 = v2;
+        v2 = v;
+        steps.even = !steps.even;
+    }
+    steps
+}
+
+/// The two numbers after the steps. This serves the pair of remainders and the pair of coefficients alike.
+fn apply(steps: &Steps, a: &BigInt, b: &BigInt) -> (BigInt, BigInt) {
+    let first = a.mul_u64(steps.u0).sub(&b.mul_u64(steps.v0));
+    let second = b.mul_u64(steps.v1).sub(&a.mul_u64(steps.u1));
+    if steps.even { (first, second) } else { (first.negated(), second.negated()) }
+}
+
+fn gcd_word(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let rest = a % b;
+        a = b;
+        b = rest;
+    }
+    a
+}
+
+/// The greatest common divisor, which is not negative. That of 0 and 0 is 0.
+pub fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
+    let mut left = a.abs();
+    let mut right = b.abs();
+    if left.compare(&right) == Ordering::Less {
+        let smaller = left;
+        left = right;
+        right = smaller;
+    }
+    while !right.is_zero() {
+        if right.limbs().len() == 1 {
+            let divisor = right.limbs()[0];
+            return BigInt::from_u64(gcd_word(divisor, left.divrem_u64(divisor).1));
+        }
+        let steps = simulate(&left, &right);
+        if steps.v0 != 0 {
+            let (first, second) = apply(&steps, &left, &right);
+            left = first;
+            right = second;
+        } else {
+            let rest = left.rem(&right);
+            left = right;
+            right = rest;
+        }
+    }
+    left
+}
+
+/// A greatest common divisor with the coefficients that make it: `a · x + b · y = gcd`.
+pub struct ExtendedGcd {
+    pub gcd: BigInt,
+    pub x: BigInt,
+    pub y: BigInt,
+}
+
+/// The greatest common divisor and Euclid's coefficients for it. Either number may be negative, and
+/// for 0 and 0 all three results are 0.
+pub fn extended_gcd(a: &BigInt, b: &BigInt) -> ExtendedGcd {
+    if b.is_zero() {
+        return ExtendedGcd { gcd: a.abs(), x: BigInt::from_i64(a.sign() as i64), y: BigInt::zero() };
+    }
+    let mut left = a.abs();
+    let mut right = b.abs();
+    // `left` and `right` are these multiples of `|a|`, plus multiples of `|b|` that are not kept.
+    let mut x = BigInt::one();
+    let mut next_x = BigInt::zero();
+    if left.compare(&right) == Ordering::Less {
+        let smaller = left;
+        left = right;
+        right = smaller;
+        x = BigInt::zero();
+        next_x = BigInt::one();
+    }
+    while !right.is_zero() {
+        let steps = if right.limbs().len() >= 2 {
+            simulate(&left, &right)
+        } else {
+            Steps { u0: 0, u1: 1, v0: 0, v1: 0, even: false }
+        };
+        if steps.v0 != 0 {
+            let (first, second) = apply(&steps, &left, &right);
+            left = first;
+            right = second;
+            let (first, second) = apply(&steps, &x, &next_x);
+            x = first;
+            next_x = second;
+        } else {
+            let (quotient, rest) = left.divrem(&right);
+            left = right;
+            right = rest;
+            let updated = x.sub(&quotient.mul(&next_x));
+            x = next_x;
+            next_x = updated;
+        }
+    }
+    // The other coefficient is what is left: `(gcd - |a| · x) / |b|`.
+    let y = left.sub(&a.abs().mul(&x)).div(&b.abs());
+    ExtendedGcd {
+        gcd: left,
+        x: if a.is_negative() { x.negated() } else { x },
+        y: if b.is_negative() { y.negated() } else { y },
+    }
+}
+
+/// The fraction in lowest terms whose numerator is at most `numerator_bound` in magnitude, whose
+/// denominator is positive and at most `denominator_bound`, and whose numerator is `residue` times its
+/// denominator modulo `modulus`. There is at most one, and `None` says that there is none.
+///
+/// Panics if the modulus is below 2, a bound is out of range, or twice the product of the bounds is
+/// not below the modulus.
+pub fn reconstruct_rational(
+    residue: &BigInt,
+    modulus: &BigInt,
+    numerator_bound: &BigInt,
+    denominator_bound: &BigInt,
+) -> Option<(BigInt, BigInt)> {
+    assert!(
+        modulus.compare(&BigInt::one()) == Ordering::Greater && !numerator_bound.is_negative() && denominator_bound.sign() > 0,
+        "reconstruct_rational needs a modulus above 1 and bounds in range"
+    );
+    assert!(
+        numerator_bound.is_zero()
+            || (numerator_bound.compare(modulus) == Ordering::Less
+                && denominator_bound.compare(modulus) == Ordering::Less
+                && numerator_bound.mul(denominator_bound).shl(1).compare(modulus) == Ordering::Less),
+        "reconstruct_rational needs twice the product of the bounds to be below the modulus"
+    );
+    let mut right = residue.modulo(modulus);
+    if right.is_zero() {
+        return Some((BigInt::zero(), BigInt::one()));
+    }
+    if numerator_bound.is_zero() {
+        return None;
+    }
+    // Euclid's steps on the modulus and the residue, to the first remainder within the bound. Each
+    // remainder is the residue times its coefficient, modulo the modulus.
+    let mut left = modulus.clone();
+    let mut left_coefficient = BigInt::zero();
+    let mut right_coefficient = BigInt::one();
+    while right.compare(numerator_bound) == Ordering::Greater {
+        let (quotient, rest) = left.divrem(&right);
+        let coefficient = left_coefficient.sub(&quotient.mul(&right_coefficient));
+        left = right;
+        right = rest;
+        left_coefficient = right_coefficient;
+        right_coefficient = coefficient;
+    }
+    if right_coefficient.is_negative() {
+        right_coefficient = right_coefficient.negated();
+        right = right.negated();
+    }
+    if right_coefficient.is_zero()
+        || right_coefficient.compare(denominator_bound) == Ordering::Greater
+        || !gcd(&right, &right_coefficient).is_one()
+    {
+        return None;
+    }
+    Some((right, right_coefficient))
+}

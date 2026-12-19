@@ -1,0 +1,171 @@
+//! The Chinese remainder theorem for many moduli of one limb each, with a tree of their products so
+//! that both directions cost a few products and divisions of the whole length.
+
+#![dialect(Rust)]
+
+use bigint::BigInt;
+
+/// What is kept for a list of moduli, so that many numbers can be taken to residues and back.
+pub struct ChineseRemainderPlan {
+    moduli: Vec<u64>,
+    /// The moduli, then the products of pairs of them, and so on up to the product of all.
+    tree: Vec<Vec<BigInt>>,
+    /// For each modulus, the inverse modulo it of the product of the others.
+    weights: Vec<u64>,
+}
+
+/// The inverse of `a` modulo `m`, for an `a` below `m`, if they have no common factor.
+fn inverse(a: u64, m: u64) -> Option<u64> {
+    // Euclid's steps, with the magnitude of the coefficient of `a`. Its sign turns at every step.
+    let mut left = m;
+    let mut right = a;
+    let mut coefficient = 0u64;
+    let mut next = 1u64;
+    let mut positive = false;
+    while right != 0 {
+        let quotient = left / right;
+        let rest = left % right;
+        left = right;
+        right = rest;
+        let after = coefficient + quotient * next;
+        coefficient = next;
+        next = after;
+        positive = !positive;
+    }
+    if left != 1 {
+        return None;
+    }
+    Some(if positive { coefficient % m } else { (m - coefficient) % m })
+}
+
+/// `a · b` modulo `m`.
+fn mul_mod(a: u64, b: u64, m: u64) -> u64 {
+    let (low, high) = a.carrying_mul(b, 0);
+    let mut quotient = [0u64; 2];
+    div::divide_1(&mut quotient, &[low, high], m)
+}
+
+/// One level up: the products of the pairs, and a last entry without a partner as it is.
+fn level_up(level: &[BigInt]) -> Vec<BigInt> {
+    let mut up = Vec::with_capacity((level.len() + 1) / 2);
+    let mut i = 0;
+    while i + 1 < level.len() {
+        up.push(level[i].mul(&level[i + 1]));
+        i += 2;
+    }
+    if i < level.len() {
+        up.push(level[i].clone());
+    }
+    up
+}
+
+/// The remainders of a number by every entry of the lowest level of a tree.
+fn remainders(tree: &[Vec<BigInt>], value: &BigInt) -> Vec<BigInt> {
+    let mut level = tree.len() - 1;
+    let mut current = vec![value.modulo(&tree[level][0])];
+    while level > 0 {
+        level -= 1;
+        let mut below = Vec::with_capacity(tree[level].len());
+        let mut i = 0;
+        while i < tree[level].len() {
+            below.push(current[i / 2].modulo(&tree[level][i]));
+            i += 1;
+        }
+        current = below;
+    }
+    current
+}
+
+fn word(value: &BigInt) -> u64 {
+    if value.is_zero() { 0 } else { value.limbs()[0] }
+}
+
+impl ChineseRemainderPlan {
+    /// Panics if the list is empty, a modulus is below 2, or two moduli have a common factor.
+    pub fn new(moduli: &[u64]) -> ChineseRemainderPlan {
+        assert!(!moduli.is_empty(), "the Chinese remainder theorem needs a modulus");
+        let mut leaves = Vec::with_capacity(moduli.len());
+        let mut squares = Vec::with_capacity(moduli.len());
+        let mut i = 0;
+        while i < moduli.len() {
+            assert!(moduli[i] >= 2, "the Chinese remainder theorem needs moduli of at least 2");
+            let leaf = BigInt::from_u64(moduli[i]);
+            squares.push(leaf.sqr());
+            leaves.push(leaf);
+            i += 1;
+        }
+        let mut tree = vec![leaves];
+        let mut square_tree = vec![squares];
+        while tree[tree.len() - 1].len() > 1 {
+            let up = level_up(&tree[tree.len() - 1]);
+            tree.push(up);
+            let up = level_up(&square_tree[square_tree.len() - 1]);
+            square_tree.push(up);
+        }
+        // The product of all modulo the square of a modulus, divided by the modulus, is the product of
+        // the others modulo it.
+        let product = tree[tree.len() - 1][0].clone();
+        let residues = remainders(&square_tree, &product);
+        let mut weights = Vec::with_capacity(moduli.len());
+        let mut i = 0;
+        while i < moduli.len() {
+            let others = residues[i].divrem_u64(moduli[i]).0;
+            let weight = inverse(word(&others), moduli[i]);
+            assert!(weight.is_some(), "the Chinese remainder theorem needs moduli without common factors");
+            weights.push(weight.unwrap());
+            i += 1;
+        }
+        ChineseRemainderPlan { moduli: moduli.to_vec(), tree, weights }
+    }
+
+    pub fn moduli(&self) -> &[u64] {
+        &self.moduli
+    }
+
+    /// The product of the moduli.
+    pub fn modulus(&self) -> &BigInt {
+        &self.tree[self.tree.len() - 1][0]
+    }
+
+    /// The residue of a number at each modulus, in the order of the moduli, each at least 0.
+    pub fn reduce(&self, value: &BigInt) -> Vec<u64> {
+        let residues = remainders(&self.tree, value);
+        let mut words = Vec::with_capacity(residues.len());
+        let mut i = 0;
+        while i < residues.len() {
+            words.push(word(&residues[i]));
+            i += 1;
+        }
+        words
+    }
+
+    /// The one number that is at least 0, below the product of the moduli, and has these residues. A
+    /// residue may be above its modulus. Panics if there is not one residue for each modulus.
+    pub fn reconstruct(&self, residues: &[u64]) -> BigInt {
+        assert!(residues.len() == self.moduli.len(), "the Chinese remainder theorem needs a residue for each modulus");
+        // The sum over the moduli of residue times weight times the product of the others, a level at a time.
+        let mut current = Vec::with_capacity(residues.len());
+        let mut i = 0;
+        while i < residues.len() {
+            let modulus = self.moduli[i];
+            current.push(BigInt::from_u64(mul_mod(residues[i] % modulus, self.weights[i], modulus)));
+            i += 1;
+        }
+        let mut level = 0;
+        while current.len() > 1 {
+            let products = &self.tree[level];
+            let mut up = Vec::with_capacity((current.len() + 1) / 2);
+            let mut i = 0;
+            while i + 1 < current.len() {
+                up.push(current[i].mul(&products[i + 1]).add(&current[i + 1].mul(&products[i])));
+                i += 2;
+            }
+            if i < current.len() {
+                up.push(current[i].clone());
+            }
+            current = up;
+            level += 1;
+        }
+        current[0].modulo(self.modulus())
+    }
+}

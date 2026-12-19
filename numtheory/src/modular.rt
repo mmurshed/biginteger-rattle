@@ -1,0 +1,365 @@
+//! Powers modulo a number, by Montgomery's product, and the primality test built on them.
+
+#![dialect(Rust)]
+
+use bigint::BigInt;
+use core::cmp::Ordering;
+use limbs::{addmul_1, compare, copy, increment, sub_assign};
+
+/// `-1 / modulus` modulo 2^64, for an odd modulus.
+fn negated_inverse(modulus: u64) -> u64 {
+    // An odd number is its own inverse to three bits, and each step doubles the bits that are right.
+    let mut inverse = modulus;
+    let mut step = 0;
+    while step < 5 {
+        inverse = inverse.wrapping_mul(2u64.wrapping_sub(modulus.wrapping_mul(inverse)));
+        step += 1;
+    }
+    inverse.wrapping_neg()
+}
+
+/// The numbers modulo an odd number of `n` limbs. A residue `a` in Montgomery's form is `a · x`, where
+/// `x` is `2^(64n)`, and the product of two forms is the form of the product.
+struct Montgomery {
+    modulus: Vec<u64>,
+    negated_inverse: u64,
+    /// `x` modulo the modulus: the form of 1.
+    one: Vec<u64>,
+    /// `x^2` modulo the modulus, which carries a number into the form.
+    square: Vec<u64>,
+}
+
+impl Montgomery {
+    /// For an odd modulus above 1.
+    fn new(modulus: &BigInt) -> Montgomery {
+        let n = modulus.limbs().len();
+        let one = BigInt::one().shl(64 * n as u64).modulo(modulus);
+        let square = BigInt::one().shl(128 * n as u64).modulo(modulus);
+        let mut field = Montgomery {
+            modulus: modulus.limbs().to_vec(),
+            negated_inverse: negated_inverse(modulus.limbs()[0]),
+            one: Vec::new(),
+            square: Vec::new(),
+        };
+        field.one = field.padded(&one);
+        field.square = field.padded(&square);
+        field
+    }
+
+    /// The limbs of a number below the modulus, with zeros up to the modulus's length.
+    fn padded(&self, value: &BigInt) -> Vec<u64> {
+        let mut wide = vec![0; self.modulus.len()];
+        copy(&mut wide[..value.limbs().len()], value.limbs());
+        wide
+    }
+
+    /// `r = work / x` modulo the modulus, where `work` has `2n + 1` limbs and is below `x` times the
+    /// modulus. Each step adds the multiple of the modulus that clears one low limb.
+    fn reduce(&self, r: &mut [u64], work: &mut [u64]) {
+        let n = self.modulus.len();
+        let mut i = 0;
+        while i < n {
+            let factor = work[i].wrapping_mul(self.negated_inverse);
+            let carry = addmul_1(&mut work[i..i + n], &self.modulus, factor);
+            increment(&mut work[i + n..], carry);
+            i += 1;
+        }
+        if work[2 * n] != 0 || compare(&work[n..2 * n], &self.modulus) != Ordering::Less {
+            sub_assign(&mut work[n..], &self.modulus);
+        }
+        copy(r, &work[n..2 * n]);
+    }
+
+    fn mul(&self, r: &mut [u64], a: &[u64], b: &[u64], work: &mut [u64]) {
+        let n = self.modulus.len();
+        mul::mul_into(&mut work[..2 * n], a, b);
+        work[2 * n] = 0;
+        self.reduce(r, work);
+    }
+
+    fn sqr(&self, r: &mut [u64], a: &[u64], work: &mut [u64]) {
+        let n = self.modulus.len();
+        mul::sqr_into(&mut work[..2 * n], a);
+        work[2 * n] = 0;
+        self.reduce(r, work);
+    }
+
+    /// `base^exponent` modulo the modulus, for a base below it and an exponent that is not negative.
+    /// The exponent is read four bits at a time, from the top.
+    fn power(&self, base: &BigInt, exponent: &BigInt) -> BigInt {
+        let n = self.modulus.len();
+        let mut work = vec![0; 2 * n + 1];
+        let mut table: Vec<Vec<u64>> = Vec::with_capacity(16);
+        table.push(self.one.clone());
+        let mut entered = vec![0; n];
+        self.mul(&mut entered, &self.padded(base), &self.square, &mut work);
+        table.push(entered);
+        let mut i = 2;
+        while i < 16 {
+            let mut next = vec![0; n];
+            self.mul(&mut next, &table[i - 1], &table[1], &mut work);
+            table.push(next);
+            i += 1;
+        }
+        let mut result = self.one.clone();
+        let mut next = vec![0; n];
+        let mut place = (exponent.bit_len() + 3) / 4 * 4;
+        while place > 0 {
+            place -= 4;
+            let mut square = 0;
+            while square < 4 {
+                self.sqr(&mut next, &result, &mut work);
+                copy(&mut result, &next);
+                square += 1;
+            }
+            let mut window = 0;
+            let mut bit = 4;
+            while bit > 0 {
+                bit -= 1;
+                window = 2 * window + exponent.bit(place + bit) as usize;
+            }
+            if window != 0 {
+                self.mul(&mut next, &result, &table[window], &mut work);
+                copy(&mut result, &next);
+            }
+        }
+        // Leaving the form is a reduction of the number itself.
+        copy(&mut work[..n], &result);
+        limbs::clear(&mut work[n..]);
+        self.reduce(&mut next, &mut work);
+        BigInt::from_limbs(false, next)
+    }
+}
+
+/// `base^exponent` modulo `modulus`, at least 0 and below the modulus. Any base to the power 0 is 1,
+/// but for the modulus 1. Panics if the exponent is negative or the modulus is not positive.
+pub fn pow_mod(base: &BigInt, exponent: &BigInt, modulus: &BigInt) -> BigInt {
+    assert!(!exponent.is_negative() && modulus.sign() > 0, "pow_mod needs a positive modulus and an exponent that is not negative");
+    if modulus.is_one() {
+        return BigInt::zero();
+    }
+    if exponent.is_zero() {
+        return BigInt::one();
+    }
+    let base = base.modulo(modulus);
+    if !modulus.is_even() {
+        return Montgomery::new(modulus).power(&base, exponent);
+    }
+    // For an even modulus, a square and a division for each bit of the exponent.
+    let mut result = BigInt::one();
+    let mut place = exponent.bit_len();
+    while place > 0 {
+        place -= 1;
+        result = result.sqr().modulo(modulus);
+        if exponent.bit(place) {
+            result = result.mul(&base).modulo(modulus);
+        }
+    }
+    result
+}
+
+/// The numbers modulo an odd limb, in Montgomery's form.
+struct WordField {
+    modulus: u64,
+    negated_inverse: u64,
+    one: u64,
+    square: u64,
+}
+
+impl WordField {
+    fn new(modulus: u64) -> WordField {
+        let one = 0u64.wrapping_sub(modulus) % modulus;
+        let mut field = WordField { modulus, negated_inverse: negated_inverse(modulus), one, square: 0 };
+        let mut square = one;
+        let mut bit = 0;
+        while bit < 64 {
+            square = field.add(square, square);
+            bit += 1;
+        }
+        field.square = square;
+        field
+    }
+
+    fn add(&self, a: u64, b: u64) -> u64 {
+        let (sum, over) = a.overflowing_add(b);
+        if over || sum >= self.modulus { sum.wrapping_sub(self.modulus) } else { sum }
+    }
+
+    fn mul(&self, a: u64, b: u64) -> u64 {
+        let (low, high) = a.carrying_mul(b, 0);
+        let factor = low.wrapping_mul(self.negated_inverse);
+        let (_, reduced) = factor.carrying_mul(self.modulus, low);
+        self.add(high, reduced)
+    }
+
+    fn power(&self, base: u64, exponent: u64) -> u64 {
+        let mut result = self.one;
+        let mut place = 64 - exponent.leading_zeros();
+        while place > 0 {
+            place -= 1;
+            result = self.mul(result, result);
+            if (exponent >> place) & 1 == 1 {
+                result = self.mul(result, base);
+            }
+        }
+        result
+    }
+}
+
+/// Whether a limb is prime. These seven bases leave no composite below 2^64 untold.
+fn prime_word(n: u64) -> bool {
+    let small = [2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    let mut i = 0;
+    while i < small.len() {
+        if n % small[i] == 0 {
+            return n == small[i];
+        }
+        i += 1;
+    }
+    if n < 41 * 41 {
+        return n >= 2;
+    }
+    let field = WordField::new(n);
+    let twos = (n - 1).trailing_zeros();
+    let odd = (n - 1) >> twos;
+    let minus_one = n - field.one;
+    let bases = [2u64, 325, 9375, 28178, 450775, 9780504, 1795265022];
+    let mut b = 0;
+    while b < bases.len() {
+        let base = bases[b] % n;
+        b += 1;
+        if base == 0 {
+            continue;
+        }
+        let mut x = field.power(field.mul(base, field.square), odd);
+        if x == field.one || x == minus_one {
+            continue;
+        }
+        let mut passes = false;
+        let mut step = 1;
+        while step < twos && !passes {
+            x = field.mul(x, x);
+            passes = x == minus_one;
+            step += 1;
+        }
+        if !passes {
+            return false;
+        }
+    }
+    true
+}
+
+fn gcd_word(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let rest = a % b;
+        a = b;
+        b = rest;
+    }
+    a
+}
+
+/// Whether an odd `n` passes Miller and Rabin's test to one base that is above 1 and below `n - 1`.
+fn passes(field: &Montgomery, n: &BigInt, odd: &BigInt, twos: u64, base: &BigInt) -> bool {
+    let minus_one = n.sub_u64(1);
+    let mut x = field.power(base, odd);
+    if x.is_one() || x == minus_one {
+        return true;
+    }
+    let mut step = 1;
+    while step < twos {
+        x = x.sqr().modulo(n);
+        if x == minus_one {
+            return true;
+        }
+        if x.is_one() {
+            return false;
+        }
+        step += 1;
+    }
+    false
+}
+
+/// SplitMix64: the bases of the test come from this, seeded by the number tested, so that a number
+/// has one answer however often it is asked.
+fn next_random(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e3779b97f4a7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    z ^ (z >> 31)
+}
+
+/// Whether `n` is prime: exact below 2^64, and above that whether `n` passes Miller and Rabin's test
+/// to the base 2 and to `rounds` more bases. A composite passes one such base with a chance below a
+/// quarter. Nothing below 2 is prime. Panics if `rounds` is 0.
+pub fn is_probable_prime(n: &BigInt, rounds: u32) -> bool {
+    assert!(rounds > 0, "is_probable_prime needs at least one round");
+    if n.sign() <= 0 {
+        return false;
+    }
+    if n.limbs().len() == 1 {
+        return prime_word(n.limbs()[0]);
+    }
+    if n.is_even() {
+        return false;
+    }
+    // One division for each group tells whether any of its primes divides `n`.
+    let group_1 = 3u64 * 5 * 7 * 11 * 13 * 17 * 19 * 23 * 29;
+    let group_2 = 31u64 * 37 * 41 * 43 * 47;
+    if gcd_word(n.divrem_u64(group_1).1, group_1) != 1 || gcd_word(n.divrem_u64(group_2).1, group_2) != 1 {
+        return false;
+    }
+    let field = Montgomery::new(n);
+    let less = n.sub_u64(1);
+    let twos = less.trailing_zeros();
+    let odd = less.shr(twos);
+    if !passes(&field, n, &odd, twos, &BigInt::from_u64(2)) {
+        return false;
+    }
+    let mut state = rounds as u64;
+    let mut i = 0;
+    while i < n.limbs().len() {
+        state = next_random(&mut state) ^ n.limbs()[i];
+        i += 1;
+    }
+    let length = n.limbs().len();
+    let spare = n.limbs()[length - 1].leading_zeros();
+    let mut round = 0;
+    while round < rounds {
+        // A number of as many bits as `n`, taken again until it is in range.
+        let mut limbs = Vec::with_capacity(length);
+        let mut i = 0;
+        while i < length {
+            limbs.push(next_random(&mut state));
+            i += 1;
+        }
+        limbs[length - 1] >>= spare;
+        let base = BigInt::from_limbs(false, limbs);
+        if base.limbs().len() < 2 && base.to_u64().unwrap() < 2 {
+            continue;
+        }
+        if base.compare(&less) != Ordering::Less {
+            continue;
+        }
+        if !passes(&field, n, &odd, twos, &base) {
+            return false;
+        }
+        round += 1;
+    }
+    true
+}
+
+/// The first number above `n` that `is_probable_prime` accepts, which is 2 for any `n` below 2.
+/// Panics if `rounds` is 0.
+pub fn next_probable_prime(n: &BigInt, rounds: u32) -> BigInt {
+    assert!(rounds > 0, "next_probable_prime needs at least one round");
+    if n.compare(&BigInt::from_u64(2)) == Ordering::Less {
+        return BigInt::from_u64(2);
+    }
+    // The odd numbers above `n`, in turn.
+    let mut candidate = if n.is_even() { n.add_u64(1) } else { n.add_u64(2) };
+    while !is_probable_prime(&candidate, rounds) {
+        candidate = candidate.add_u64(2);
+    }
+    candidate
+}

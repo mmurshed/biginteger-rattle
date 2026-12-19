@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 
 /// A number in hexadecimal with `-` before a negative one, read by this file and not by the library,
 /// which is then checked against it.
-fn number(tally: &mut Tally, word: &str) -> BigInt {
+pub fn number(tally: &mut Tally, word: &str) -> BigInt {
     let (negative, digits) = match word.strip_prefix('-') {
         Some(digits) => (true, digits),
         None => (false, word),

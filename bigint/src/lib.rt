@@ -290,6 +290,17 @@ impl BigInt {
         BigInt::from_limbs(self.negative, shifted)
     }
 
+    /// The magnitude modulo `2^count`, with this number's sign.
+    pub fn low_bits(&self, count: u64) -> BigInt {
+        if count / 64 >= self.limbs.len() as u64 {
+            return self.clone();
+        }
+        let whole = (count / 64) as usize;
+        let mut low = self.limbs[..whole + 1].to_vec();
+        low[whole] &= (1u64 << (count % 64)) - 1;
+        BigInt::from_limbs(self.negative, low)
+    }
+
     /// This number to a power. Any number to the power 0 is 1.
     pub fn pow(&self, exponent: u64) -> BigInt {
         let mut result = BigInt::one();

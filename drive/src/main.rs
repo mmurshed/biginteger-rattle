@@ -8,6 +8,7 @@
 
 mod magnitudes;
 mod signed;
+mod theory;
 
 use std::io::stdin;
 use std::process::exit;
@@ -93,7 +94,7 @@ fn main() {
                 }
                 true
             }
-            _ => signed::line(&mut tally, &words),
+            _ => signed::line(&mut tally, &words) || theory::line(&mut tally, &words),
         };
         if !known {
             tally.wrong += 1;

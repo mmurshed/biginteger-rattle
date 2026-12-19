@@ -12,6 +12,7 @@ rattle_binary(
         "//div",
         "//limbs",
         "//mul",
+        "//numtheory",
         "@rattle//library/std",
     ],
 )

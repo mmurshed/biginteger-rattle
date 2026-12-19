@@ -20,6 +20,21 @@
 //   pow A EXPONENT RESULT         (EXPONENT in decimal)
 //   dec A TEXT                    (TEXT is A in decimal)
 //
+// and number theory, where counts and small arguments are in decimal:
+//
+//   powmod BASE EXPONENT MODULUS RESULT
+//   gcd A B GCD
+//   xgcd A B GCD X Y              (A * X + B * Y = GCD)
+//   prime N 0|1
+//   nextprime N PRIME
+//   sqrt N ROOT REST
+//   root N DEGREE ROOT REST
+//   fact N RESULT
+//   binom N K RESULT
+//   crt MODULI VALUE RESIDUES RESULT   (lists with commas; RESIDUES are those of VALUE)
+//   crtx MODULI RESIDUES RESULT        (any residues, some above their moduli)
+//   ratrec RESIDUE MODULUS NBOUND DBOUND NUMERATOR DENOMINATOR   (or `none` for the last two)
+//
 // The first argument names a group of operations and the second the largest length in limbs. The numbers
 // come from a fixed seed, so two runs print the same text. Lengths follow the library's dispatch
 // thresholds, so that each algorithm computes some of the lines.
@@ -27,6 +42,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -275,6 +292,298 @@ namespace
             Decimal(BigMath::Subtract(Small(0), power));
         }
     }
+
+    BigInteger Unsigned(Random &random, std::size_t limbs) { return Number(random, limbs); }
+
+    BigInteger Words(std::initializer_list<DataT> limbs) { return BigInteger(std::vector<DataT>(limbs), false); }
+
+    void PowModLine(BigInteger const &base, BigInteger const &exponent, BigInteger const &modulus)
+    {
+        std::printf("powmod %s %s %s %s\n", Text(base).c_str(), Text(exponent).c_str(), Text(modulus).c_str(),
+                    Text(BigMath::PowMod(base, exponent, modulus)).c_str());
+    }
+
+    void Gcds(BigInteger const &a, BigInteger const &b)
+    {
+        std::printf("gcd %s %s %s\n", Text(a).c_str(), Text(b).c_str(), Text(BigMath::Gcd(a, b)).c_str());
+        const auto result = BigMath::ExtendedGcd(a, b);
+        std::printf("xgcd %s %s %s %s %s\n", Text(a).c_str(), Text(b).c_str(), Text(result.gcd).c_str(),
+                    Text(result.x).c_str(), Text(result.y).c_str());
+    }
+
+    void Prime(BigInteger const &n)
+    {
+        std::printf("prime %s %d\n", Text(n).c_str(), BigMath::IsProbablePrime(n) ? 1 : 0);
+    }
+
+    void NextPrime(BigInteger const &n)
+    {
+        std::printf("nextprime %s %s\n", Text(n).c_str(), Text(BigMath::NextProbablePrime(n)).c_str());
+    }
+
+    void Sqrt(BigInteger const &n)
+    {
+        const auto [root, rest] = BigMath::SqrtRem(n);
+        std::printf("sqrt %s %s %s\n", Text(n).c_str(), Text(root).c_str(), Text(rest).c_str());
+    }
+
+    void Root(BigInteger const &n, unsigned degree)
+    {
+        const auto [root, rest] = BigMath::RootRem(n, degree);
+        std::printf("root %s %u %s %s\n", Text(n).c_str(), degree, Text(root).c_str(), Text(rest).c_str());
+    }
+
+    BigInteger Power(BigInteger const &a, unsigned exponent)
+    {
+        BigInteger power = Small(1);
+        for (unsigned i = 0; i < exponent; ++i)
+            power = BigMath::Multiply(power, a);
+        return power;
+    }
+
+    std::uint64_t WordGcd(std::uint64_t a, std::uint64_t b)
+    {
+        while (b != 0)
+        {
+            const std::uint64_t rest = a % b;
+            a = b;
+            b = rest;
+        }
+        return a;
+    }
+
+    std::string List(std::vector<DataT> const &words)
+    {
+        std::string text;
+        char buffer[20];
+        for (std::size_t i = 0; i < words.size(); ++i)
+        {
+            std::snprintf(buffer, sizeof buffer, "%s%llx", i ? "," : "", static_cast<unsigned long long>(words[i]));
+            text += buffer;
+        }
+        return text;
+    }
+
+    void Crt(Random &random, std::size_t count, bool wide)
+    {
+        // Moduli without common factors, some of them not prime.
+        std::vector<DataT> moduli;
+        while (moduli.size() < count)
+        {
+            DataT candidate = wide ? random.Next() | 1 : 2 + random.Below(5000);
+            if (candidate < 2)
+                continue;
+            bool coprime = true;
+            for (DataT modulus : moduli)
+                coprime = coprime && WordGcd(candidate, modulus) == 1;
+            if (coprime)
+                moduli.push_back(candidate);
+        }
+        const BigMath::ChineseRemainderPlan plan{std::span<const DataT>(moduli)};
+        const std::size_t sizes[] = {0, 1, count / 2, count, count + 2};
+        for (std::size_t size : sizes)
+        {
+            const BigInteger value = Signed(random, size);
+            const std::vector<DataT> residues = plan.Reduce(value);
+            std::printf("crt %s %s %s %s\n", List(moduli).c_str(), Text(value).c_str(), List(residues).c_str(),
+                        Text(plan.Reconstruct(std::span<const DataT>(residues))).c_str());
+        }
+        std::vector<DataT> residues(count);
+        for (DataT &residue : residues)
+            residue = random.Next();
+        std::printf("crtx %s %s %s\n", List(moduli).c_str(), List(residues).c_str(),
+                    Text(plan.Reconstruct(std::span<const DataT>(residues))).c_str());
+    }
+
+    void Rational(BigInteger const &residue, BigInteger const &modulus, BigInteger const &nBound, BigInteger const &dBound)
+    {
+        const auto result = BigMath::ReconstructRational(residue, modulus, nBound, dBound);
+        std::printf("ratrec %s %s %s %s %s\n", Text(residue).c_str(), Text(modulus).c_str(), Text(nBound).c_str(),
+                    Text(dBound).c_str(),
+                    result ? (Text(result->numerator) + " " + Text(result->denominator)).c_str() : "none");
+    }
+
+    void TheoryGroup(Random &random, std::size_t most)
+    {
+        // Powers: odd and even moduli, the modulus 1, and the exponents 0, 1 and 2.
+        for (std::size_t lm = 1; lm <= 6; ++lm)
+            for (std::size_t le = 0; le <= 3; ++le)
+                for (int repeat = 0; repeat < 4; ++repeat)
+                {
+                    BigInteger modulus = Unsigned(random, lm);
+                    if (repeat % 2 == 0)
+                        modulus = BigMath::Add(BigMath::Multiply(modulus, Small(2)), Small(1));
+                    PowModLine(Signed(random, random.Below(8)), Unsigned(random, le), modulus);
+                }
+        for (DataT exponent : {0, 1, 2, 3, 15, 16, 17, 255})
+        {
+            PowModLine(Signed(random, 3), Small(exponent), Unsigned(random, 2));
+            PowModLine(Signed(random, 3), Small(exponent), Small(1));
+            PowModLine(Small(0), Small(exponent), BigMath::Add(Unsigned(random, 3), Unsigned(random, 3)));
+        }
+        if (most >= 40)
+        {
+            PowModLine(Signed(random, 40), Unsigned(random, 2), BigMath::Add(BigMath::Multiply(Unsigned(random, 40), Small(2)), Small(1)));
+            PowModLine(Signed(random, 20), Unsigned(random, 2), BigMath::Multiply(Unsigned(random, 20), Small(2)));
+            PowModLine(Signed(random, 70), Unsigned(random, 16), BigMath::Add(BigMath::Multiply(Unsigned(random, 32), Small(2)), Small(1)));
+        }
+
+        // Common divisors: all small lengths, a shared factor, a long run of steps, and one zero.
+        for (std::size_t la = 0; la <= 6; ++la)
+            for (std::size_t lb = 0; lb <= 6; ++lb)
+                for (int repeat = 0; repeat < 3; ++repeat)
+                    Gcds(Signed(random, la), Signed(random, lb));
+        const std::size_t pairs[][3] = {{10, 10, 3}, {40, 3, 2}, {3, 40, 2}, {60, 60, 20}, {100, 37, 5}, {200, 190, 0}, {400, 400, 100}};
+        for (auto const &pair : pairs)
+            if (pair[0] + pair[2] <= most)
+            {
+                const BigInteger shared = Unsigned(random, pair[2] == 0 ? 1 : pair[2]);
+                Gcds(BigMath::Multiply(Signed(random, pair[0]), shared), BigMath::Multiply(Signed(random, pair[1]), shared));
+            }
+        {
+            // Neighbours in Fibonacci's sequence take the most steps for their size.
+            BigInteger a = Small(1), b = Small(1);
+            for (int i = 0; i < 700; ++i)
+            {
+                BigInteger next = BigMath::Add(a, b);
+                a = b;
+                b = next;
+                if (i % 100 == 99)
+                {
+                    Gcds(b, a);
+                    Gcds(a, b);
+                }
+            }
+            Gcds(a, a);
+        }
+
+        // Primes: every small number, random limbs, known primes and known pretenders.
+        for (DataT n = 0; n < 300; ++n)
+            Prime(Small(n));
+        Prime(BigMath::Subtract(Small(0), Small(7)));
+        for (int repeat = 0; repeat < 60; ++repeat)
+            Prime(Small(random.Next() | 1));
+        for (DataT n : {DataT{561}, DataT{1729}, DataT{3215031751ULL}, DataT{3825123056546413051ULL}, DataT{18446744073709551557ULL},
+                        DataT{18446744073709551556ULL}, DataT{18446744073709551615ULL}, DataT{2305843009213693951ULL},
+                        DataT{4294967297ULL}, DataT{1000000007ULL}, DataT{999999999989ULL}, DataT{341550071728321ULL}})
+            Prime(Small(n));
+        const unsigned mersenne[] = {61, 67, 89, 107, 127, 257, 521, 607};
+        for (unsigned exponent : mersenne)
+            Prime(BigMath::Subtract(PowerOfTwo(exponent), Small(1)));
+        Prime(BigMath::Multiply(BigMath::Subtract(PowerOfTwo(89), Small(1)), BigMath::Subtract(PowerOfTwo(107), Small(1))));
+        Prime(BigMath::Multiply(Words({18446744073709551557ULL}), Words({18446744073709551533ULL})));
+        Prime(BigMath::Add(PowerOfTwo(64), Small(13)));
+        for (std::size_t limbs = 2; limbs <= 4; ++limbs)
+            for (int repeat = 0; repeat < 6; ++repeat)
+                Prime(BigMath::Add(BigMath::Multiply(Unsigned(random, limbs), Small(2)), Small(1)));
+
+        for (DataT n = 0; n < 40; ++n)
+            NextPrime(Small(n));
+        NextPrime(BigMath::Subtract(Small(0), Small(100)));
+        NextPrime(Small(18446744073709551556ULL));
+        NextPrime(Small(18446744073709551557ULL));
+        NextPrime(Small(18446744073709551615ULL));
+        for (std::size_t limbs = 1; limbs <= 4; ++limbs)
+            for (int repeat = 0; repeat < 4; ++repeat)
+                NextPrime(Unsigned(random, limbs));
+        NextPrime(Unsigned(random, 8));
+
+        // Roots: random numbers, and exact powers with their neighbours.
+        for (std::size_t limbs = 0; limbs <= 9; ++limbs)
+            for (int repeat = 0; repeat < 4; ++repeat)
+                Sqrt(Unsigned(random, limbs));
+        const std::size_t lengths[] = {1, 2, 3, 5, 10, 33, 50, 200, 1000};
+        for (std::size_t limbs : lengths)
+        {
+            if (2 * limbs > most)
+                break;
+            const BigInteger root = Unsigned(random, limbs);
+            const BigInteger square = BigMath::Multiply(root, root);
+            Sqrt(square);
+            Sqrt(BigMath::Subtract(square, Small(1)));
+            Sqrt(BigMath::Add(square, Small(1)));
+            Sqrt(BigMath::Add(square, BigMath::Multiply(root, Small(2))));
+            Sqrt(Unsigned(random, 2 * limbs - 1));
+        }
+        for (unsigned exponent : {0u, 1u, 2u, 63u, 64u, 65u, 126u, 127u, 128u, 129u, 130u, 255u, 256u, 257u, 1000u, 1001u})
+        {
+            Sqrt(PowerOfTwo(exponent));
+            Sqrt(BigMath::Subtract(PowerOfTwo(exponent), Small(1)));
+        }
+
+        const unsigned degrees[] = {1, 2, 3, 4, 5, 7, 10, 64, 100};
+        for (unsigned degree : degrees)
+        {
+            for (std::size_t limbs = 0; limbs <= 5; ++limbs)
+            {
+                BigInteger n = Signed(random, limbs);
+                if (n.IsNegative() && degree % 2 == 0)
+                    n = BigMath::Subtract(Small(0), n);
+                Root(n, degree);
+            }
+            if (degree >= 3 && 40 <= most)
+            {
+                Root(Unsigned(random, 40), degree);
+                const BigInteger root = Unsigned(random, 1 + random.Below(3));
+                const BigInteger power = Power(root, degree);
+                Root(power, degree);
+                Root(BigMath::Subtract(power, Small(1)), degree);
+                Root(BigMath::Add(power, Small(1)), degree);
+                if (degree % 2 == 1)
+                {
+                    Root(BigMath::Subtract(Small(0), power), degree);
+                    Root(BigMath::Subtract(Small(1), power), degree);
+                    Root(BigMath::Subtract(Small(0), BigMath::Add(power, Small(1))), degree);
+                }
+            }
+        }
+        if (300 <= most)
+            Root(Unsigned(random, 300), 3);
+
+        for (unsigned n = 0; n <= 30; ++n)
+            std::printf("fact %u %s\n", n, Text(BigMath::Factorial(n)).c_str());
+        for (unsigned n : {50u, 100u, 255u, 256u, 257u, 1000u, 5000u, 20000u})
+            std::printf("fact %u %s\n", n, Text(BigMath::Factorial(n)).c_str());
+
+        for (unsigned n = 0; n <= 12; ++n)
+            for (unsigned k = 0; k <= n + 1; ++k)
+                std::printf("binom %u %u %s\n", n, k, Text(BigMath::Binomial(n, k)).c_str());
+        const unsigned long long choices[][2] = {{50, 25}, {100, 3}, {64, 32}, {65, 32}, {1000, 500}, {5000, 31}, {5000, 32},
+                                                 {5000, 40}, {5000, 2500}, {100000, 31}, {100000, 33}, {100000, 99960},
+                                                 {100000, 50000}, {1ULL << 31, 5}, {4294967295ULL, 3}, {4294967295ULL, 2},
+                                                 {20000000, 2000}, {16777216, 100}, {16777217, 100}};
+        for (auto const &choice : choices)
+            std::printf("binom %llu %llu %s\n", choice[0], choice[1],
+                        Text(BigMath::Binomial(static_cast<BigMath::UInt>(choice[0]), static_cast<BigMath::UInt>(choice[1]))).c_str());
+
+        for (std::size_t count : {1, 2, 3, 4, 7, 8, 9, 33, 100})
+        {
+            Crt(random, count, false);
+            Crt(random, count, true);
+        }
+
+        // Fractions: ones that are there to be found, and residues at random.
+        for (std::size_t limbs = 1; limbs <= 6; ++limbs)
+            for (int repeat = 0; repeat < 8; ++repeat)
+            {
+                BigInteger modulus = BigMath::Add(Unsigned(random, limbs), Small(3));
+                const auto [half, ignored] = BigMath::DivideAndRemainder(BigMath::Subtract(modulus, Small(1)), Small(2));
+                const auto [dBoundRaw, ignored2] = BigMath::SqrtRem(half);
+                BigInteger dBound = repeat % 3 == 0 ? Small(1 + random.Below(1000)) : dBoundRaw;
+                if (dBound.Zero() || BigMath::Multiply(dBound, Small(2)).CompareTo(modulus) >= 0)
+                    dBound = Small(1);
+                const auto [nBound, ignored3] = BigMath::DivideAndRemainder(half, dBound);
+                // A fraction within the bounds, and its residue where the denominator has an inverse.
+                const BigInteger numerator = BigMath::DivideAndRemainder(Signed(random, limbs + 1), BigMath::Add(nBound, Small(1))).second;
+                const BigInteger denominator = BigMath::Add(BigMath::DivideAndRemainder(Unsigned(random, limbs + 1), dBound).second, Small(1));
+                const auto inverse = BigMath::ExtendedGcd(denominator, modulus);
+                if (inverse.gcd.CompareTo(Small(1)) == 0)
+                    Rational(BigMath::Multiply(numerator, inverse.x), modulus, nBound, dBound);
+                Rational(Signed(random, limbs), modulus, nBound, dBound);
+                Rational(Small(0), modulus, nBound, dBound);
+                Rational(Unsigned(random, limbs), modulus, Small(0), dBound);
+            }
+    }
 }
 
 int main(int argc, char **argv)
@@ -288,9 +597,11 @@ int main(int argc, char **argv)
         CoreGroup(random, most);
     else if (group == "signed")
         SignedGroup(random, most);
+    else if (group == "theory")
+        TheoryGroup(random, most);
     else
     {
-        std::fprintf(stderr, "usage: vectors core|signed [MOST]\n");
+        std::fprintf(stderr, "usage: vectors core|signed|theory [MOST]\n");
         return 2;
     }
     return 0;
