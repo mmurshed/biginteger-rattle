@@ -6,7 +6,7 @@ A port of the [BigMath](https://github.com/mmurshed/biginteger) C++ big-integer 
 
 The whole library is written. **None of it has been through the Rattle compiler**, which runs on x86-64 Linux alone and was not available where this was written. So no function here is proved, and the first file of every crate says `NOT YET CHECKED` or `NOT YET COMPILED` at its top. The machine code of seven kernels is a partial exception: see below.
 
-What has been checked, by `tools/test.sh` on an arm64 Mac:
+What has been checked, by `tools/test.sh` on an arm64 Mac, and on x86-64 Linux as well but for the planted bugs:
 
 | Check | Result |
 |---|---|
@@ -44,7 +44,7 @@ The plain-Rust build is a test of the algorithms, not of Rattle code: it shows t
 
 - **Proved:** for every input that the contract allows, the code returns what the contract says, touches only its arguments and its own frame, and restores the caller's registers. `limbs/specs/Machine/` has the proofs, which AnTT checks on any host against Rattle's model of the processor.
 - **Not yet checked:** the lines in `limbs/proofs/Lib.antt` that hand these proofs to the compiler.
-- **Never run:** this code has not run on a processor. Rattle uses it only in a build whose proofs pass. Any other build, and the plain-Rust build behind the tests and times here, runs the loops in Rattle.
+- **Run on a processor, but not by Rattle:** `tools/kernels.py` has the system's assembler encode the code and compares it with plain loops. On an Intel Xeon, 146,160 tests found nothing wrong, and at 1,024 limbs the code took 0.42 to 0.59 times as long as the C++ library's kernels. Rattle's own encoding has not run. Rattle uses the code only in a build whose proofs pass. Any other build, and the plain-Rust build behind the tests and other times here, runs the loops in Rattle.
 
 ## What was left out of the C++ library
 
@@ -61,7 +61,7 @@ Where the C++ library throws, this panics, but for `BigDecimal::parse`, `reconst
 
 `is_probable_prime` draws its bases from a generator seeded by the number, so a number has one answer. The C++ library draws them at random.
 
-The thresholds of the transform and of division were set from times on an Apple M1 Max, through rustc. The others are the C++ library's. `BENCHMARK.md` has the times: the port takes about two to four times as long as the C++ library and GNU MP on most operations. All are to be measured again under Rattle.
+The thresholds of the transform and of division were set from times on an Apple M1 Max, through rustc. The others are the C++ library's. `BENCHMARK.md` has the times: the port takes about two to four times as long as the C++ library and GNU MP on most operations on that Mac. On x86-64, products and quotients from about 32 limbs take about half as long to as long as the C++ library's, and 1.3 to 3.3 times as long as GNU MP's. All are to be measured again under Rattle.
 
 ## To go on from here
 

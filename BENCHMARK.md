@@ -1,12 +1,12 @@
 # Times against the C++ library and GNU MP
 
-`tools/bench.py` made these on an Apple M1 Max. **They are not times of Rattle.** The port was compiled by rustc from the same source, since the Rattle compiler needs x86-64 Linux. There, `bazel build //bench` and `tools/bench.py --rattle bazel-bin/bench/bench` time the real thing.
+`tools/bench.py` made these on an Apple M1 Max, but for [the last section](#on-x86-64), which is from x86-64. **They are not times of Rattle.** The port was compiled by rustc from the same source, since the Rattle compiler needs x86-64 Linux. There, `bazel build //bench` and `tools/bench.py --rattle bazel-bin/bench/bench` time the real thing.
 
 `port` has overflow checks on, as Rattle's Rust dialect has. `port, unchecked` has them off, as proved kernels would run. The C++ library is compiled for the CPU with `-O3`. GNU MP is Homebrew's, whose kernels are in assembly. All libraries compute on the same operands, and the script stops if any two results differ.
 
 What to keep in mind:
 
-- The C++ library draws on hand-tuned kernels for this CPU. The port's loops are portable here: its x86-64 kernels run only in a proved Rattle build, so no time below is theirs.
+- The C++ library draws on hand-tuned kernels for this CPU. The port's loops are portable here: its x86-64 kernels run only in a proved Rattle build, so only the table of kernels at the end has times of theirs.
 - `xgcd` makes both coefficients in every library.
 - With threads, the port keeps a pool and uses at most three quarters of the cores, here 8 of 10, of which 2 are slow. With all 10, the longest products took up to a fifth less time and the shorter ones more. Only long products use threads. The C++ library has a pool as well, and GNU MP has one thread.
 - The C++ library answers small factorials, and prints one-limb numbers, by a shorter path that the port does not have.
@@ -299,4 +299,124 @@ factorial (n)
             1000    19.2 us            19 us    5.95 us    2.94 us                   3.19                   6.45       2.02
            10000     649 us           659 us     191 us     149 us                   3.45                   4.41       1.28
           100000    16.2 ms          16.2 ms    2.68 ms    4.71 ms                   6.02                   3.43       0.57
+```
+
+## On x86-64
+
+These are from GitHub's shared runners, so the ratios say more than the times. They are still not times of Rattle.
+
+Products, squares and quotients, on an AMD EPYC 9V74. The port is built for `x86-64-v3`, which has AVX2 and BMI2, and runs its portable loops. The C++ library is built by GCC for the CPU. GNU MP is Ubuntu's package.
+
+```
+x86_64 Linux, one thread, median of 3 rounds, all results equal. A ratio above 1 is slower.
+
+mul (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           1 x 1      34 ns          31.6 ns    20.2 ns    21.1 ns                   1.56                   1.50       0.96
+           2 x 2    33.1 ns          32.1 ns    20.5 ns    20.8 ns                   1.57                   1.54       0.99
+           4 x 4    39.4 ns          38.5 ns    44.1 ns    25.2 ns                   0.87                   1.53       1.75
+           8 x 8    83.1 ns          75.2 ns     109 ns    52.1 ns                   0.69                   1.44       2.09
+         16 x 16     216 ns           215 ns     381 ns     168 ns                   0.56                   1.28       2.27
+         32 x 32     718 ns           748 ns    1.22 us     519 ns                   0.62                   1.44       2.34
+         64 x 64    2.18 us          2.17 us    3.92 us    1.59 us                   0.55                   1.37       2.47
+       128 x 128     6.7 us          6.75 us    12.2 us     5.1 us                   0.55                   1.32       2.40
+       256 x 256    20.3 us          20.4 us    36.8 us    13.7 us                   0.55                   1.48       2.68
+       512 x 512    58.5 us          58.7 us     101 us    36.7 us                   0.58                   1.60       2.76
+     1024 x 1024     167 us           167 us     307 us     101 us                   0.54                   1.66       3.04
+     2048 x 2048     686 us           684 us     838 us     258 us                   0.82                   2.65       3.25
+     4096 x 4096    1.48 ms           1.5 ms    2.57 ms     670 us                   0.58                   2.24       3.84
+     1200 x 1200     210 us           211 us     378 us     133 us                   0.56                   1.58       2.83
+     2500 x 2500    1.17 ms          1.16 ms    1.13 ms     353 us                   1.02                   3.28       3.21
+       1024 x 16    16.3 us          16.3 us      20 us    10.9 us                   0.81                   1.50       1.84
+      4096 x 256     333 us           333 us     594 us     194 us                   0.56                   1.72       3.07
+
+sqr (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+               1    33.5 ns          34.2 ns    17.9 ns    18.6 ns                   1.91                   1.84       0.96
+               2    31.7 ns          33.5 ns    20.9 ns    18.6 ns                   1.60                   1.80       1.13
+               4    40.3 ns          39.1 ns    36.4 ns    20.7 ns                   1.08                   1.89       1.76
+               8    80.8 ns          69.1 ns    83.6 ns    42.5 ns                   0.83                   1.63       1.97
+              16     177 ns           175 ns     233 ns     108 ns                   0.75                   1.61       2.15
+              32     630 ns           630 ns     806 ns     366 ns                   0.78                   1.72       2.20
+              64     1.8 us          1.79 us    2.58 us    1.13 us                   0.70                   1.58       2.28
+             128    5.48 us          5.42 us    8.19 us    3.17 us                   0.66                   1.71       2.58
+             256    16.3 us          16.2 us    24.7 us    9.27 us                   0.65                   1.74       2.67
+             512    49.4 us          49.3 us     102 us      27 us                   0.48                   1.82       3.76
+            1024     137 us           137 us     298 us    66.7 us                   0.46                   2.05       4.47
+            2048     433 us           433 us     844 us     180 us                   0.51                   2.41       4.69
+            4096    1.03 ms          1.04 ms    1.84 ms     491 us                   0.56                   2.11       3.75
+
+div (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           2 x 1      44 ns          45.4 ns    31.9 ns    37.2 ns                   1.42                   1.22       0.86
+           4 x 2     104 ns           105 ns    63.3 ns      49 ns                   1.66                   2.14       1.29
+           8 x 4     132 ns           130 ns     102 ns    83.6 ns                   1.28                   1.56       1.22
+          16 x 8     244 ns           235 ns     201 ns     154 ns                   1.17                   1.52       1.30
+         32 x 16     551 ns           503 ns     577 ns     319 ns                   0.87                   1.58       1.81
+         64 x 32    1.56 us          1.45 us    1.79 us    1.02 us                   0.81                   1.41       1.75
+        128 x 64    4.57 us          4.29 us    6.76 us    3.18 us                   0.63                   1.35       2.13
+       256 x 128    13.4 us          12.9 us    19.9 us    9.34 us                   0.65                   1.38       2.13
+       512 x 256    40.8 us          39.9 us    64.9 us    29.5 us                   0.62                   1.35       2.20
+      1024 x 512     123 us           121 us     204 us    85.8 us                   0.59                   1.41       2.38
+     2048 x 1024     369 us           363 us     620 us     250 us                   0.59                   1.45       2.48
+     4096 x 2048    1.09 ms          1.07 ms    3.99 ms     697 us                   0.27                   1.54       5.72
+        1024 x 1     3.9 us          4.65 us     4.9 us     3.4 us                   0.95                   1.37       1.44
+     1024 x 1000    29.4 us          26.1 us    35.7 us    16.4 us                   0.73                   1.59       2.17
+```
+
+Without AVX2 and BMI2, the port takes about a tenth longer at 2048 x 2048 and a sixth longer at 1024 x 1024.
+
+The machine code of the kernels, on an Intel Xeon Platinum 8573C. `tools/kernels.py` takes it from `limbs/specs/Code.antt` and has the system's assembler encode it. `loop` is a plain loop on 128-bit integers. Times are nanoseconds for one call, the best of 12 runs.
+
+```
+kernel      limbs      code      loop       C++       GMP  code / C++  code / GMP
+add_n           1      3.01      2.26      3.69      5.02        0.82        0.60
+add_n           4      3.80      5.13      5.20      4.78        0.73        0.80
+add_n           7      4.70      7.08      7.40      6.70        0.63        0.70
+add_n          16      7.72     13.01     13.08      6.38        0.59        1.21
+add_n          64     23.47     45.26     45.29     18.45        0.52        1.27
+add_n         256     88.19    177.26    174.09     82.32        0.51        1.07
+add_n        1024    354.98    697.35    689.55    339.19        0.51        1.05
+sub_n           1      3.33      2.54      3.83      4.70        0.87        0.71
+sub_n           4      3.68      5.89      5.24      5.36        0.70        0.69
+sub_n           7      4.70      7.71      7.21      6.68        0.65        0.70
+sub_n          16      7.63     12.56     13.08      7.56        0.58        1.01
+sub_n          64     23.80     50.03     45.28     18.53        0.53        1.28
+sub_n         256     88.18    246.62    174.15     79.65        0.51        1.11
+sub_n        1024    357.57   1011.14    689.58    335.65        0.52        1.07
+add_same        1      2.76      2.69      3.83      5.03        0.72        0.55
+add_same        4      3.68      4.51      5.23      4.88        0.70        0.75
+add_same        7      4.37      6.09      7.06      6.39        0.62        0.68
+add_same       16      7.46     12.13     13.08      6.37        0.57        1.17
+add_same       64     23.46     45.04     45.30     18.51        0.52        1.27
+add_same      256     87.59    182.52    174.16     82.68        0.50        1.06
+add_same     1024    354.77    698.01    689.44    344.56        0.51        1.03
+sub_same        1      3.35      2.74      3.60      4.70        0.93        0.71
+sub_same        4      3.69      4.89      5.24      4.89        0.71        0.76
+sub_same        7      4.36      6.70      7.07      6.06        0.62        0.72
+sub_same       16      7.38     12.73     13.08      7.67        0.56        0.96
+sub_same       64     23.46     50.08     45.31     18.66        0.52        1.26
+sub_same      256     87.84    246.06    174.17     82.72        0.50        1.06
+sub_same     1024    358.01   1019.54    689.28    345.72        0.52        1.04
+mul_1           1      3.35      2.68      4.03      4.83        0.83        0.69
+mul_1           4      3.69      5.17      6.44      6.19        0.57        0.60
+mul_1           7      5.37      7.34      8.40      6.10        0.64        0.88
+mul_1          16      7.72     13.07     16.46     10.58        0.47        0.73
+mul_1          64     23.80     45.26     56.80     42.57        0.42        0.56
+mul_1         256     88.18    184.86    217.70    189.70        0.41        0.46
+mul_1        1024    357.98    724.77    861.14    811.29        0.42        0.44
+addmul_1        1      3.50      2.76      4.32      4.43        0.81        0.79
+addmul_1        4      4.70      6.03      7.72      5.18        0.61        0.91
+addmul_1        7      6.72      7.78     11.07      6.72        0.61        1.00
+addmul_1       16     11.73     15.45     20.14     11.95        0.58        0.98
+addmul_1       64     39.92     62.25     72.50     45.58        0.55        0.88
+addmul_1      256    156.12    284.97    281.96    191.32        0.55        0.82
+addmul_1     1024    620.79   1156.05   1120.39    781.65        0.55        0.79
+submul_1        1      3.23      3.02      4.08      4.50        0.79        0.72
+submul_1        4      4.70      6.37      7.94      5.88        0.59        0.80
+submul_1        7      6.70      8.39     11.40      6.37        0.59        1.05
+submul_1       16     10.73     15.58     21.79     11.83        0.49        0.91
+submul_1       64     41.16     69.07     78.16     45.57        0.53        0.90
+submul_1      256    173.73    301.42    303.52    191.41        0.57        0.91
+submul_1     1024    716.62   1210.32   1214.90    782.12        0.59        0.92
 ```
