@@ -7,11 +7,12 @@
 //!
 //! Three things make that cheaper, and none changes what is computed. A product a little longer than a
 //! power of two is taken modulo two shorter polynomials and put together. A long transform is done as
-//! a matrix, so that each pass stays in the cache. And the three primes run on three threads.
+//! a matrix, so that each pass stays in the cache. And with threads, `parallel` does the work instead.
 
 #![dialect(Rust)]
 
 use core::sync::atomic::{AtomicUsize, Ordering};
+use crate::parallel;
 use limbs::clear;
 
 /// From this length of the shorter transform, a product of at most one and a half times that many
@@ -19,38 +20,30 @@ use limbs::clear;
 const TRUNCATED_MIN: usize = 2048;
 /// From this length, a transform is done as a matrix of rows that fit the cache.
 const MATRIX_MIN: usize = 1 << 17;
-/// From this many terms, the three primes run on three threads, if there are that many.
-const THREADED_MIN: usize = 2048;
+/// From this many terms, a product runs on threads.
+const THREADED_MIN: usize = 5000;
+/// Each thread has at least this many terms of the product, so that its work outweighs its waking.
+const TERMS_PER_THREAD: usize = 1400;
 /// How many columns of a matrix are transformed together, so that reading them reads whole cache lines.
 const COLUMNS_TOGETHER: usize = 8;
 
-/// How many threads a product may use: 0 for as many as the machine has.
-static THREADS: AtomicUsize = AtomicUsize::new(0);
-/// The two lengths above, which tests set lower so that short products take every path.
+/// The three lengths above, which tests set lower so that short products take every path.
 static TRUNCATED_FROM: AtomicUsize = AtomicUsize::new(TRUNCATED_MIN);
 static MATRIX_FROM: AtomicUsize = AtomicUsize::new(MATRIX_MIN);
+static THREADED_FROM: AtomicUsize = AtomicUsize::new(THREADED_MIN);
 
-/// Sets the two lengths, each a power of two of at least 4, or 0 for what it starts as.
-pub(crate) fn set_lengths(truncated: usize, matrix: usize) {
+/// Sets the three lengths, the first two each a power of two of at least 4, or 0 for what it starts as.
+pub(crate) fn set_lengths(truncated: usize, matrix: usize, threaded: usize) {
+    THREADED_FROM.store(if threaded == 0 { THREADED_MIN } else { threaded }, Ordering::Relaxed);
     TRUNCATED_FROM.store(if truncated == 0 { TRUNCATED_MIN } else { truncated }, Ordering::Relaxed);
     MATRIX_FROM.store(if matrix == 0 { MATRIX_MIN } else { matrix }, Ordering::Relaxed);
 }
 
-/// Sets how many threads a product may use: 1 for none but the caller's, and 0 for as many as the
-/// machine has, which is how it starts.
-pub(crate) fn set_threads(count: usize) {
-    THREADS.store(count, Ordering::Relaxed);
-}
-
-fn threads() -> usize {
-    let set = THREADS.load(Ordering::Relaxed);
-    if set != 0 {
-        return set;
-    }
-    match std::thread::available_parallelism() {
-        Ok(count) => count.get(),
-        Err(_) => 1,
-    }
+/// Whether a product of `terms` terms, whose whole transform has length `n`, is taken modulo two
+/// shorter polynomials.
+pub(crate) fn truncated(n: usize, terms: usize) -> bool {
+    let half = n / 2;
+    half >= TRUNCATED_FROM.load(Ordering::Relaxed) && terms <= half + half / 2
 }
 
 /// The primes, each `c · 2^k + 1` and below 2^63 so that a sum of two residues fits a limb, with a
@@ -64,7 +57,7 @@ const PRIMES: [(u64, u64); 3] = [
 /// The numbers modulo a prime, with what Montgomery's product needs. A residue `a` in Montgomery's form
 /// is `a · 2^64`, and the product of two forms is the form of the product.
 #[derive(Clone, Copy)]
-struct Field {
+pub(crate) struct Field {
     prime: u64,
     /// `-1 / prime` modulo 2^64.
     negated_inverse: u64,
@@ -96,20 +89,20 @@ impl Field {
         field
     }
 
-    fn add(&self, a: u64, b: u64) -> u64 {
+    pub(crate) fn add(&self, a: u64, b: u64) -> u64 {
         // Both are below the prime, which is below 2^63, so none of the sums here overflows. They are
         // written as wrapping ones since a check on each keeps the loops from being vectorized.
         let sum = a.wrapping_add(b);
         if sum >= self.prime { sum.wrapping_sub(self.prime) } else { sum }
     }
 
-    fn sub(&self, a: u64, b: u64) -> u64 {
+    pub(crate) fn sub(&self, a: u64, b: u64) -> u64 {
         let difference = a.wrapping_sub(b);
         if a >= b { difference } else { difference.wrapping_add(self.prime) }
     }
 
     /// `a · b / 2^64` modulo the prime, where `b` is below the prime and `a` is any limb.
-    fn mul(&self, a: u64, b: u64) -> u64 {
+    pub(crate) fn mul(&self, a: u64, b: u64) -> u64 {
         let (low, high) = a.carrying_mul(b, 0);
         let factor = low.wrapping_mul(self.negated_inverse);
         // `factor · prime + low` is a multiple of 2^64, and this is its other limb.
@@ -118,16 +111,16 @@ impl Field {
         if sum >= self.prime { sum.wrapping_sub(self.prime) } else { sum }
     }
 
-    fn enter(&self, a: u64) -> u64 {
+    pub(crate) fn enter(&self, a: u64) -> u64 {
         self.mul(a, self.square)
     }
 
-    fn leave(&self, a: u64) -> u64 {
+    pub(crate) fn leave(&self, a: u64) -> u64 {
         self.mul(a, 1)
     }
 
     /// A power of a residue in the form, in the form.
-    fn power(&self, base: u64, exponent: u64) -> u64 {
+    pub(crate) fn power(&self, base: u64, exponent: u64) -> u64 {
         let mut result = self.enter(1);
         let mut factor = base;
         let mut left = exponent;
@@ -141,12 +134,31 @@ impl Field {
         result
     }
 
-    fn inverse(&self, a: u64) -> u64 {
+    pub(crate) fn inverse(&self, a: u64) -> u64 {
         self.power(a, self.prime - 2)
     }
 
+    /// A root of unity of order `n`, a power of two, in the form.
+    pub(crate) fn root(&self, n: usize) -> u64 {
+        self.power(self.generator, (self.prime - 1) / n as u64)
+    }
+
+    /// Half of a residue.
+    pub(crate) fn half(&self, a: u64) -> u64 {
+        if a % 2 == 0 { a / 2 } else { (a + self.prime) / 2 }
+    }
+
+    /// Each entry of `x` times that of `y`.
+    pub(crate) fn mul_each(&self, x: &mut [u64], y: &[u64]) {
+        let mut i = 0;
+        while i < x.len() && i < y.len() {
+            x[i] = self.mul(x[i], y[i]);
+            i += 1;
+        }
+    }
+
     /// The first `n / 2` powers of a root of unity of order `n`, or of its inverse, in the form.
-    fn roots(&self, n: usize, inverted: bool) -> Vec<u64> {
+    pub(crate) fn roots(&self, n: usize, inverted: bool) -> Vec<u64> {
         let mut root = self.power(self.generator, (self.prime - 1) / n as u64);
         if inverted {
             root = self.inverse(root);
@@ -163,7 +175,7 @@ impl Field {
     }
 
     /// The transform, which leaves the values in bit-reversed order.
-    fn forward(&self, x: &mut [u64], roots: &[u64]) {
+    pub(crate) fn forward(&self, x: &mut [u64], roots: &[u64]) {
         let n = x.len();
         let mut half = n / 2;
         let mut stride = 1;
@@ -189,7 +201,7 @@ impl Field {
     }
 
     /// The transform back, from bit-reversed order, but for the division by the length.
-    fn backward(&self, x: &mut [u64], roots: &[u64]) {
+    pub(crate) fn backward(&self, x: &mut [u64], roots: &[u64]) {
         let n = x.len();
         let mut half = 1;
         let mut stride = n / 2;
@@ -393,7 +405,7 @@ impl Field {
         }
         let half = n / 2;
         let quarter = half / 2;
-        if half < TRUNCATED_FROM.load(Ordering::Relaxed) || terms > half + quarter {
+        if !truncated(n, terms) {
             return self.cyclic(a, b, n, false);
         }
         // The product is `low + high · x^half`, with `high` of at most `quarter` terms. Modulo
@@ -405,7 +417,7 @@ impl Field {
         let mut i = 0;
         while i < quarter {
             let twice = self.sub(self.sub(folded[i], difference[i]), difference[i + quarter]);
-            let high = if twice % 2 == 0 { twice / 2 } else { (twice + self.prime) / 2 };
+            let high = self.half(twice);
             x[half + i] = high;
             x[i] = self.add(difference[i], high);
             x[quarter + i] = difference[quarter + i];
@@ -416,7 +428,7 @@ impl Field {
 }
 
 /// The lowest `bits` bits of a number, in the other order.
-fn reversed(value: usize, bits: u32) -> usize {
+pub(crate) fn reversed(value: usize, bits: u32) -> usize {
     let mut result = 0;
     let mut left = value;
     let mut bit = 0;
@@ -426,6 +438,54 @@ fn reversed(value: usize, bits: u32) -> usize {
         bit += 1;
     }
     result
+}
+
+/// Garner's form of the Chinese remainder theorem for the three primes: a coefficient is
+/// `v1 + p1·v2 + p1·p2·v3`, with each `v` below its prime.
+#[derive(Clone, Copy)]
+pub(crate) struct Garner {
+    fields: [Field; 3],
+    inverse_12: u64,
+    inverse_13: u64,
+    inverse_23: u64,
+    /// The two limbs of the product of the first two primes.
+    p12: (u64, u64),
+}
+
+impl Garner {
+    pub(crate) fn new(fields: &[Field; 3]) -> Garner {
+        let [first, second, third] = fields;
+        Garner {
+            fields: *fields,
+            inverse_12: second.inverse(second.enter(first.prime)),
+            inverse_13: third.inverse(third.enter(first.prime)),
+            inverse_23: third.inverse(third.enter(second.prime)),
+            p12: first.prime.carrying_mul(second.prime, 0),
+        }
+    }
+
+    /// The sum of the coefficients with these residues, each at its limb. `r` has the low limbs, one
+    /// for each coefficient, and what is above them is returned.
+    pub(crate) fn combine(&self, r: &mut [u64], x1: &[u64], x2: &[u64], x3: &[u64]) -> [u64; 3] {
+        let [first, second, third] = &self.fields;
+        let mut carry = [0u64; 3];
+        let mut i = 0;
+        while i < r.len() {
+            let v1 = x1[i];
+            let v2 = second.mul(second.sub(x2[i], v1), self.inverse_12);
+            let v3 = third.mul(third.sub(third.mul(third.sub(x3[i], v1), self.inverse_13), v2), self.inverse_23);
+            let (t0, t1) = first.prime.carrying_mul(v2, v1);
+            let (u0, middle) = self.p12.0.carrying_mul(v3, t0);
+            let (u1, u2) = self.p12.1.carrying_mul_add(v3, t1, middle);
+            let (s0, k0) = carry[0].carrying_add(u0, false);
+            let (s1, k1) = carry[1].carrying_add(u1, k0);
+            let (s2, k2) = carry[2].carrying_add(u2, k1);
+            r[i] = s0;
+            carry = [s1, s2, k2 as u64];
+            i += 1;
+        }
+        carry
+    }
 }
 
 fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
@@ -438,43 +498,21 @@ fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
         return;
     }
     let terms = a.len() + other - 1;
-    let first = Field::new(PRIMES[0].0, PRIMES[0].1);
-    let second = Field::new(PRIMES[1].0, PRIMES[1].1);
-    let third = Field::new(PRIMES[2].0, PRIMES[2].1);
-    // The three primes share nothing but the operands, which they only read.
-    let (x1, x2, x3) = if terms >= THREADED_MIN && threads() >= 3 {
-        std::thread::scope(|scope| {
-            let one = scope.spawn(|| first.product(a, b, terms));
-            let two = scope.spawn(|| second.product(a, b, terms));
-            let x3 = third.product(a, b, terms);
-            (one.join().unwrap(), two.join().unwrap(), x3)
-        })
-    } else {
-        (first.product(a, b, terms), second.product(a, b, terms), third.product(a, b, terms))
-    };
-
-    // Garner's form of the Chinese remainder theorem: a coefficient is `v1 + p1·v2 + p1·p2·v3`, with
-    // each `v` below its prime.
-    let inverse_12 = second.inverse(second.enter(first.prime));
-    let inverse_13 = third.inverse(third.enter(first.prime));
-    let inverse_23 = third.inverse(third.enter(second.prime));
-    let (p12_low, p12_high) = first.prime.carrying_mul(second.prime, 0);
-    let mut carry = [0u64; 3];
-    let mut i = 0;
-    while i < terms {
-        let v1 = x1[i];
-        let v2 = second.mul(second.sub(x2[i], v1), inverse_12);
-        let v3 = third.mul(third.sub(third.mul(third.sub(x3[i], v1), inverse_13), v2), inverse_23);
-        let (t0, t1) = first.prime.carrying_mul(v2, v1);
-        let (u0, middle) = p12_low.carrying_mul(v3, t0);
-        let (u1, u2) = p12_high.carrying_mul_add(v3, t1, middle);
-        let (s0, k0) = carry[0].carrying_add(u0, false);
-        let (s1, k1) = carry[1].carrying_add(u1, k0);
-        let (s2, k2) = carry[2].carrying_add(u2, k1);
-        r[i] = s0;
-        carry = [s1, s2, k2 as u64];
-        i += 1;
+    let fields = [
+        Field::new(PRIMES[0].0, PRIMES[0].1),
+        Field::new(PRIMES[1].0, PRIMES[1].1),
+        Field::new(PRIMES[2].0, PRIMES[2].1),
+    ];
+    let from = THREADED_FROM.load(Ordering::Relaxed);
+    let most = if from == THREADED_MIN { terms / TERMS_PER_THREAD } else { terms };
+    let threads = if terms >= from { pool::threads().min(most) } else { 1 };
+    if threads > 1 && parallel::product(r, a, b, &fields, terms, threads) {
+        return;
     }
+    let x1 = fields[0].product(a, b, terms);
+    let x2 = fields[1].product(a, b, terms);
+    let x3 = fields[2].product(a, b, terms);
+    let carry = Garner::new(&fields).combine(&mut r[..terms], &x1, &x2, &x3);
     r[terms] = carry[0];
     assert!(carry[1] == 0 && carry[2] == 0);
 }

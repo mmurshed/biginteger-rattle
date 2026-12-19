@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 "$ROOT/tools/check.sh"
-"$ROOT/tools/twin.py" build
+"$ROOT/tools/twin.py" test
 for GROUP in "core 3072" "signed 8000" "theory 6000" "decimal 0"; do
     set -- $GROUP
     "$ROOT/tools/vectors.sh" "$1" "$2"

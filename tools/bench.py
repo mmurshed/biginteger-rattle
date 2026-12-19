@@ -4,7 +4,7 @@
     tools/bench.py                     the whole table, with one thread each
     tools/bench.py --quick             fewer sizes and shorter runs
     tools/bench.py --only mul,div      some operations
-    tools/bench.py --threads all       the port and the C++ library with every core; GNU MP has one thread
+    tools/bench.py --threads all       the port and the C++ library with the threads they choose; GNU MP has one
     tools/bench.py --rattle PATH       time this build of //bench, such as bazel-bin/bench/bench
     tools/bench.py --csv FILE          write the medians to a file as well
 
@@ -30,7 +30,7 @@ BALANCED = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 16384, 6553
 CASES = {
     "add": [(n, n) for n in (1, 4, 16, 64, 1024, 16384, 262144)],
     "sub": [(n, n) for n in (1, 4, 16, 64, 1024, 16384, 262144)],
-    "mul": [(n, n) for n in BALANCED] + [(1200, 1200), (2500, 2500), (1024, 16), (4096, 256), (65536, 2048)],
+    "mul": [(n, n) for n in BALANCED] + [(1200, 1200), (2500, 2500), (1024, 16), (4096, 256), (65536, 2048), (100000, 100000)],
     "sqr": [(n, 0) for n in BALANCED],
     "div": [(2 * n, n) for n in BALANCED if n <= 65536] + [(1024, 1), (1024, 1000), (16384, 256)],
     "divexact": [(2 * n, n) for n in (2, 8, 32, 128, 512, 2048, 16384)],

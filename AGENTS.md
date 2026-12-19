@@ -17,6 +17,7 @@ Paths in the skills start at Rattle's repository. Here that is `.toolchain/rattl
 |---|---|
 | `bigspec/specs/` | The specification: `Number.antt` says what limbs mean, `Claims.antt` what each routine claims, `Laws.antt` the laws of `value`, `Algorithms.antt` the identities behind the fast algorithms |
 | `limbs/` | The limb kernels in plain Rattle, with the step of each loop as a law in `specs/Steps.antt` and drafts of invariants in `proofs/` |
+| `pool/` | The kept threads. A job owns what it uses, so a job never borrows |
 | `mul/`, `div/` | Products and quotients of any length, in the Rust dialect |
 | `bigint/`, `numtheory/`, `bigdecimal/`, `expression/` | The signed integer and what is built on it |
 | `calculator/`, `drive/`, `bench/` | Programs: the calculator, the driver that runs every routine over the test vectors, and the one that `tools/bench.py` times |

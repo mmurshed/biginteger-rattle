@@ -10,6 +10,7 @@
 
 mod karatsuba;
 mod ntt;
+mod parallel;
 mod toom3;
 
 use limbs::{mul_basecase, sqr_basecase};
@@ -80,16 +81,16 @@ pub(crate) fn sqr_rec(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
     }
 }
 
-/// Sets how many threads a long product may use: 1 for none but the caller's, and 0 for as many as
-/// the machine has, which is how it starts. This is one setting for the whole program.
+/// Sets how many threads a long product may use: 1 for none but the caller's, and 0 for
+/// three quarters of the machine's, which is how it starts. This is one setting for the whole program.
 pub fn set_threads(count: usize) {
-    ntt::set_threads(count);
+    pool::set_threads(count);
 }
 
-/// Sets the lengths from which the transform takes its two shortcuts, for tests and timing: each is a
-/// power of two of at least 4, or 0 for what it starts as. They change the time and not the product.
-pub fn set_transform_lengths(truncated: usize, matrix: usize) {
-    ntt::set_lengths(truncated, matrix);
+/// Sets the lengths from which the transform takes its two shortcuts and uses threads, for tests and
+/// timing: the first two are each a power of two of at least 4, and any may be 0 for what it starts as. They change the time and not the product.
+pub fn set_transform_lengths(truncated: usize, matrix: usize, threaded: usize) {
+    ntt::set_lengths(truncated, matrix, threaded);
 }
 
 /// `r = a · b`, where `r` has as many limbs as `a` and `b` together.

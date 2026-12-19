@@ -62,12 +62,12 @@ pub fn mul(tally: &mut Tally, a: &[u64], b: &[u64], want: &[u64]) {
     }
     tally.check("transform", mul::mul_by(Algorithm::Ntt, a, b), want);
     // The same with its shortcuts taken from the shortest lengths, and on one thread.
-    for (truncated, matrix, threads) in [(4, 0, 0), (0, 16, 1), (4, 16, 0), (8, 64, 1)] {
-        mul::set_transform_lengths(truncated, matrix);
+    for (truncated, matrix, threads) in [(4, 0, 1), (0, 16, 1), (4, 16, 1), (4, 0, 0), (0, 0, 7), (64, 0, 2)] {
+        mul::set_transform_lengths(truncated, matrix, if threads == 1 { 0 } else { 2 });
         mul::set_threads(threads);
         tally.check("transform, with its shortcuts", mul::mul_by(Algorithm::Ntt, a, b), want);
     }
-    mul::set_transform_lengths(0, 0);
+    mul::set_transform_lengths(0, 0, 0);
     mul::set_threads(0);
     tally.check("mul", mul::mul(a, b), want);
     tally.check("mul, turned", mul::mul(b, a), want);
@@ -84,12 +84,12 @@ pub fn sqr(tally: &mut Tally, a: &[u64], want: &[u64]) {
         tally.check("Toom-3's square", mul::sqr_by(Algorithm::Toom3, a), want);
     }
     tally.check("transform's square", mul::sqr_by(Algorithm::Ntt, a), want);
-    for (truncated, matrix, threads) in [(4, 0, 1), (0, 16, 0), (4, 16, 1)] {
-        mul::set_transform_lengths(truncated, matrix);
+    for (truncated, matrix, threads) in [(4, 0, 1), (0, 16, 1), (4, 16, 1), (4, 0, 0), (0, 0, 7)] {
+        mul::set_transform_lengths(truncated, matrix, if threads == 1 { 0 } else { 2 });
         mul::set_threads(threads);
         tally.check("transform's square, with its shortcuts", mul::sqr_by(Algorithm::Ntt, a), want);
     }
-    mul::set_transform_lengths(0, 0);
+    mul::set_transform_lengths(0, 0, 0);
     mul::set_threads(0);
     tally.check("sqr", mul::sqr(a), want);
 }

@@ -12,8 +12,8 @@ What has been checked, by `tools/test.sh` on an arm64 Mac:
 |---|---|
 | AnTT admits the specification and its laws | 59 declarations, none refused, no holes |
 | The C++ library's test vectors agree with Python's integers | 12,616 lines |
-| Every crate, compiled as plain Rust with its contracts taken out, agrees with those vectors | 163,804 checks, 0 wrong |
-| Planted bugs are noticed | 28 of 30 in the code, 4 of 4 in the laws |
+| Every crate, compiled as plain Rust with its contracts taken out, agrees with those vectors | 168,644 checks, 0 wrong |
+| Planted bugs are noticed | 31 of 33 in the code, 4 of 4 in the laws |
 
 The two planted bugs that were not noticed show only for rare numbers: one in the quotient of two limbs by one, for one remainder in 2^64, and one in Lehmer's step, for one value of a coefficient. Vectors drawn at random do not find such a bug. A proof does.
 
@@ -25,7 +25,8 @@ The plain-Rust build is a test of the algorithms, not of Rattle code: it shows t
 |---|---|---|
 | `bigspec` | 464 with `limbs/specs` | What limbs mean, what each routine claims, the laws of `value`, and the identities behind Karatsuba, Toom-3, division by correction and the square root |
 | `limbs` | 343 | The kernels, in plain Rattle with contracts: sums, differences, products by a limb, shifts, comparison, the schoolbook product and square |
-| `mul` | 885 | Karatsuba, Toom-3, a transform modulo three primes with its truncated, matrix and threaded forms, and the choice among them |
+| `pool` | 311 | Threads that are started once and kept, and share lists of jobs |
+| `mul` | 1,359 | Karatsuba, Toom-3, a transform modulo three primes with its truncated, matrix and threaded forms, and the choice among them |
 | `div` | 591 | Division by a limb, Knuth's Algorithm D, divide and conquer, Newton's reciprocal with Barrett's division, Hensel's exact division, and a divisor kept for many divisions |
 | `bigint` | 868 | The signed integer, held in itself up to four limbs, its operators, bytes, and decimal and hexadecimal text, short and long |
 | `numtheory` | 1,179 | Modular powers, primality, the next prime, common divisors and their coefficients, rational reconstruction, roots, factorials, binomial coefficients, the Chinese remainder theorem |
@@ -39,7 +40,7 @@ The plain-Rust build is a test of the algorithms, not of Rattle code: it shows t
 ## What was left out of the C++ library
 
 - The layout with 32 bits in a 64-bit limb, and assembly kernels.
-- The thread pool. A long product starts three threads of its own, and nothing else uses threads.
+- Threads outside the product. `pool` serves the transform only, and what is built on it gains through that. The C++ library also splits long sums, conversions and more.
 - Toom-4 and the higher Toom splits, which the C++ library's own dispatch does not use.
 - The wide and overlapping forms of the transform, and the Fermat transform. One transform of a power-of-two length serves every product that fits in memory.
 - The half-GCD in rational reconstruction. `gcd` and `extended_gcd` have it.

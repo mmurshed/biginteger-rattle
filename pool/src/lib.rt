@@ -1,0 +1,311 @@
+//! Threads that are started once and kept, so that a product of a few hundred microseconds can use them.
+//!
+//! `run` posts a list of jobs, works on them itself together with the threads that join, and waits for
+//! the last. A thread joins a list once and then claims its jobs by counting, so that short jobs do not
+//! queue for a lock. Nobody waits for a job that is not yet claimed, so no thread need be free: any
+//! number of callers may run at once, and a job may call `run` itself. A job owns all that it uses:
+//! what many jobs read is shared by `Arc`.
+//!
+//! NOT YET CHECKED: no Rattle compiler has run on this crate.
+
+#![dialect(Rust)]
+
+use core::sync::atomic::{AtomicUsize, Ordering};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Condvar, Mutex};
+
+/// A piece of work that gives a `T`.
+pub type Job<T> = Box<dyn FnOnce() -> T + Send>;
+
+/// How often a thread looks for a list, or for the end of one, before it sleeps: some tens of
+/// microseconds. The steps of one product, and products in a row, follow faster than a thread wakes.
+const LOOKS: usize = 20_000;
+
+/// A list of jobs, each of which puts its result where its caller finds it.
+struct Batch {
+    jobs: Vec<Mutex<Option<Job<()>>>>,
+    /// The first job that nobody has claimed.
+    next: AtomicUsize,
+    /// How many jobs are not done.
+    left: AtomicUsize,
+    /// How many more threads may join. This changes under the lock of the lists only.
+    seats: AtomicUsize,
+    lock: Mutex<()>,
+    done: Condvar,
+}
+
+impl Batch {
+    /// Claims jobs and does them until none is left to claim.
+    fn work(&self) {
+        loop {
+            let index = self.next.fetch_add(1, Ordering::Relaxed);
+            if index >= self.jobs.len() {
+                return;
+            }
+            let job = self.jobs[index].lock().unwrap().take();
+            if let Some(job) = job {
+                // A job that panics leaves no result, which tells its caller. The thread goes on.
+                let _ = catch_unwind(AssertUnwindSafe(job));
+            }
+            if self.left.fetch_sub(1, Ordering::AcqRel) == 1 {
+                // With the lock, so that the caller is either still looking or already asleep.
+                let _held = self.lock.lock().unwrap();
+                self.done.notify_all();
+            }
+        }
+    }
+
+    fn wait(&self) {
+        let mut look = 0;
+        while look < LOOKS {
+            if self.left.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            core::hint::spin_loop();
+            look += 1;
+        }
+        let mut held = self.lock.lock().unwrap();
+        while self.left.load(Ordering::Acquire) != 0 {
+            held = self.done.wait(held).unwrap();
+        }
+    }
+}
+
+struct Shared {
+    /// The lists that callers wait for.
+    lists: Mutex<Vec<Arc<Batch>>>,
+    /// How many lists were ever posted, to look at without the lock.
+    posted: AtomicUsize,
+    /// How many threads sleep. This changes under the lock only.
+    asleep: AtomicUsize,
+    /// Told when a list is posted.
+    wake: Condvar,
+    /// How many of the threads may join lists.
+    allowed: AtomicUsize,
+}
+
+struct Pool {
+    shared: Arc<Shared>,
+    started: usize,
+}
+
+static POOL: Mutex<Option<Pool>> = Mutex::new(None);
+/// What was set: 0 for three quarters of what the machine has.
+static THREADS: AtomicUsize = AtomicUsize::new(0);
+/// Three quarters of what the machine has, or 0 until that is asked.
+static MACHINE: AtomicUsize = AtomicUsize::new(0);
+
+/// Sets how many threads may work at once, the caller's among them: 1 for that one alone, and 0 for
+/// three quarters of the machine's, which is how it starts: a step waits for its slowest job, and some
+/// cores are slow ones or busy with something else. This is one setting for the whole program.
+pub fn set_threads(count: usize) {
+    THREADS.store(count, Ordering::Relaxed);
+}
+
+/// How many threads may work at once, at least 1.
+pub fn threads() -> usize {
+    let set = THREADS.load(Ordering::Relaxed);
+    if set != 0 {
+        return set;
+    }
+    let known = MACHINE.load(Ordering::Relaxed);
+    if known != 0 {
+        return known;
+    }
+    let count = match std::thread::available_parallelism() {
+        Ok(count) => (count.get() * 3).div_ceil(4),
+        Err(_) => 1,
+    };
+    MACHINE.store(count, Ordering::Relaxed);
+    count
+}
+
+/// A seat at one of the lists that has a free one and a job to claim.
+fn join(lists: &[Arc<Batch>]) -> Option<Arc<Batch>> {
+    let mut i = 0;
+    while i < lists.len() {
+        let batch = &lists[i];
+        let seats = batch.seats.load(Ordering::Relaxed);
+        if seats > 0 && batch.next.load(Ordering::Relaxed) < batch.jobs.len() {
+            batch.seats.store(seats - 1, Ordering::Relaxed);
+            return Some(batch.clone());
+        }
+        i += 1;
+    }
+    None
+}
+
+impl Shared {
+    /// What thread `index` does for ever.
+    fn serve(&self, index: usize) {
+        loop {
+            // A list posted after this is seen below as a change of the count.
+            let seen = self.posted.load(Ordering::Acquire);
+            let mut found = None;
+            if index < self.allowed.load(Ordering::Relaxed) {
+                found = join(&self.lists.lock().unwrap());
+            }
+            if found.is_none() {
+                let mut look = 0;
+                while look < LOOKS && self.posted.load(Ordering::Acquire) == seen {
+                    core::hint::spin_loop();
+                    look += 1;
+                }
+                if look < LOOKS {
+                    continue;
+                }
+                let mut lists = self.lists.lock().unwrap();
+                while found.is_none() {
+                    if index < self.allowed.load(Ordering::Relaxed) {
+                        found = join(&lists);
+                    }
+                    if found.is_none() {
+                        self.asleep.fetch_add(1, Ordering::Relaxed);
+                        lists = self.wake.wait(lists).unwrap();
+                        self.asleep.fetch_sub(1, Ordering::Relaxed);
+                    }
+                }
+            }
+            if let Some(batch) = found {
+                batch.work();
+            }
+        }
+    }
+}
+
+/// The pool with at least this many threads besides the caller's.
+fn pool(workers: usize) -> Arc<Shared> {
+    let mut pool = POOL.lock().unwrap();
+    if pool.is_none() {
+        let shared = Shared {
+            lists: Mutex::new(Vec::new()),
+            posted: AtomicUsize::new(0),
+            asleep: AtomicUsize::new(0),
+            wake: Condvar::new(),
+            allowed: AtomicUsize::new(0),
+        };
+        *pool = Some(Pool { shared: Arc::new(shared), started: 0 });
+    }
+    let pool = pool.as_mut().unwrap();
+    pool.shared.allowed.store(workers, Ordering::Relaxed);
+    while pool.started < workers {
+        let shared = pool.shared.clone();
+        let index = pool.started;
+        std::thread::spawn(move || shared.serve(index));
+        pool.started += 1;
+    }
+    pool.shared.clone()
+}
+
+/// The results of the jobs, in their order, with at most `most` threads at work on them. Panics if a
+/// job does.
+pub fn run<T: Send + 'static>(jobs: Vec<Job<T>>, most: usize) -> Vec<T> {
+    let threads = threads();
+    let count = jobs.len();
+    let helpers = most.min(threads).min(count);
+    if helpers < 2 {
+        let mut results = Vec::with_capacity(count);
+        for job in jobs {
+            results.push(job());
+        }
+        return results;
+    }
+    let mut places = Vec::with_capacity(count);
+    let mut owned: Vec<Mutex<Option<Job<()>>>> = Vec::with_capacity(count);
+    for job in jobs {
+        let place: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
+        places.push(place.clone());
+        let work: Job<()> = Box::new(move || {
+            let result = job();
+            *place.lock().unwrap() = Some(result);
+        });
+        owned.push(Mutex::new(Some(work)));
+    }
+    let batch = Arc::new(Batch {
+        jobs: owned,
+        next: AtomicUsize::new(0),
+        left: AtomicUsize::new(count),
+        seats: AtomicUsize::new(helpers - 1),
+        lock: Mutex::new(()),
+        done: Condvar::new(),
+    });
+    let shared = pool(threads - 1);
+    {
+        let mut lists = shared.lists.lock().unwrap();
+        lists.push(batch.clone());
+        shared.posted.fetch_add(1, Ordering::Release);
+        if shared.asleep.load(Ordering::Relaxed) > 0 {
+            shared.wake.notify_all();
+        }
+    }
+    batch.work();
+    {
+        // Every job is claimed, so nobody needs to find the list any more.
+        let mut lists = shared.lists.lock().unwrap();
+        let mut i = 0;
+        while i < lists.len() {
+            if Arc::ptr_eq(&lists[i], &batch) {
+                lists.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    batch.wait();
+    let mut results = Vec::with_capacity(count);
+    for place in places {
+        match place.lock().unwrap().take() {
+            Some(result) => results.push(result),
+            None => panic!("a job of the pool panicked"),
+        }
+    }
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn squares(from: u64, count: u64) -> Vec<Job<u64>> {
+        (from..from + count).map(|i| Box::new(move || i * i) as Job<u64>).collect()
+    }
+
+    /// One test, since the count of threads is one setting for the program.
+    #[test]
+    fn the_pool() {
+        for threads in [1, 2, 3, 8, 2, 0] {
+            set_threads(threads);
+            for count in [0, 1, 2, 5, 300] {
+                assert_eq!(run(squares(7, count), 99), (7..7 + count).map(|i| i * i).collect::<Vec<u64>>());
+            }
+        }
+        // Jobs that give jobs of their own, with fewer threads than jobs that wait.
+        set_threads(3);
+        let nested = (0..20u64).map(|i| Box::new(move || run(squares(i, 10), 3).iter().sum()) as Job<u64>).collect();
+        let want: Vec<u64> = (0..20u64).map(|i| (i..i + 10).map(|j| j * j).sum()).collect();
+        assert_eq!(run(nested, 99), want);
+        // Many callers at once.
+        std::thread::scope(|scope| {
+            for caller in 0..8u64 {
+                scope.spawn(move || {
+                    for round in 0..200 {
+                        assert_eq!(run(squares(caller + round, 9), 4)[8], (caller + round + 8).pow(2));
+                    }
+                });
+            }
+        });
+        // A job that panics tells its own caller, and the pool works on.
+        for _ in 0..20 {
+            let bad: Vec<Job<u64>> = (0..6u64).map(|i| Box::new(move || if i == 3 { panic!("on purpose") } else { i }) as Job<u64>).collect();
+            assert!(catch_unwind(AssertUnwindSafe(|| run(bad, 99))).is_err());
+        }
+        // After a sleep longer than the idle threads look for work.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(run(squares(0, 50), 99)[49], 49 * 49);
+        assert_eq!(POOL.lock().unwrap().as_ref().unwrap().started, threads_started_most());
+    }
+
+    fn threads_started_most() -> usize {
+        MACHINE.load(Ordering::Relaxed).max(8) - 1
+    }
+}

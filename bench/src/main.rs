@@ -2,7 +2,7 @@
 //!
 //!     bench THREADS MILLISECONDS
 //!
-//! THREADS is 1, or 0 for as many as the machine has. Each line of standard input is an operation and
+//! THREADS is 1, or 0 for what the library chooses. Each line of standard input is an operation and
 //! two sizes, and gives a line with those, the nanoseconds that one call took, and a checksum of its
 //! result. `oracle/bench.cpp` does the same for the other two libraries with the same operands, so
 //! equal checksums mean equal results. Keep the two files in step.
