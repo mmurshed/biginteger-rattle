@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "div",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//bigspec",
+        "//limbs",
+        "//mul",
+        "@rattle//library/std",
+    ],
+)

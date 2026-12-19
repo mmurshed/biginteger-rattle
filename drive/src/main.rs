@@ -157,6 +157,25 @@ fn div(tally: &mut Tally, a: &[u64], b: &[u64], q: &[u64], r: &[u64]) {
         }
         tally.check("submul_1", left, r);
     }
+    if b.len() == 1 {
+        let mut quotient = vec![0; a.len()];
+        let remainder = div::divide_1(&mut quotient, a, b[0]);
+        tally.check("divide_1", quotient, q);
+        tally.check("divide_1's remainder", vec![remainder], r);
+    }
+    let algorithms = [
+        ("schoolbook division", div::Algorithm::Schoolbook, a.len() * b.len() <= 1 << 22),
+        ("recursive division", div::Algorithm::Recursive, true),
+        ("Newton's division", div::Algorithm::Newton, true),
+        ("divrem", div::Algorithm::Auto, true),
+    ];
+    for (name, algorithm, wanted) in algorithms {
+        if wanted {
+            let (quotient, remainder) = div::divrem_by(algorithm, a, b);
+            tally.check(name, quotient, q);
+            tally.check(name, remainder, r);
+        }
+    }
 }
 
 fn main() {

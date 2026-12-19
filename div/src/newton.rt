@@ -1,0 +1,101 @@
+//! Division by a reciprocal: Newton's iteration for `1 / d`, and then two products for each piece of
+//! the quotient.
+
+#![dialect(Rust)]
+
+use crate::schoolbook;
+use core::cmp::Ordering;
+use limbs::{add_assign, compare, copy, decrement, increment, significant, sub_assign};
+
+/// With at most this many limbs, the reciprocal is one schoolbook division.
+const RECIPROCAL_BASE: usize = 16;
+
+/// `x^2 / d`, rounded down, where `x` is one above the largest number of as many limbs as `d`. The
+/// divisor has at least two limbs and its top bit is set, and the result has one limb more.
+///
+/// A reciprocal of the top half of `d` gives half of the limbs, one step of Newton's iteration gives
+/// nearly all of them, and a product with `d` then tells how far off the result is, by ones. So the
+/// result is exact whatever the step's error was.
+pub(crate) fn reciprocal(d: &[u64]) -> Vec<u64> {
+    let n = d.len();
+    if n <= RECIPROCAL_BASE {
+        let mut a = vec![0; 2 * n + 1];
+        a[2 * n] = 1;
+        let mut v = vec![0; n + 1];
+        schoolbook::divide(&mut v, &mut a, d);
+        return v;
+    }
+    let half = n / 2 + 1;
+    let top = reciprocal(&d[n - half..]);
+
+    // The first guess is `top` with `n - half` zero limbs below it. `d` times that, less `x^2`, is the
+    // error, which these limbs hold but for the same zero limbs.
+    let mut error = mul::mul(d, &top);
+    let above = error[n + half] != 0;
+    if above {
+        error[n + half] -= 1;
+    } else {
+        // `x^(n + half) - error`, where the error is not zero since `d` is no power of `x`.
+        let mut i = 0;
+        while i < n + half {
+            error[i] = !error[i];
+            i += 1;
+        }
+        increment(&mut error[..n + half], 1);
+    }
+    // Newton's step adds `guess · error / x^2n` to the guess, or takes it away. The low limbs of the
+    // error change that by less than one.
+    let size = significant(&error);
+    let step = if size > half - 1 {
+        let product = mul::mul(&top, &error[half - 1..size]);
+        product[(half + 1).min(product.len())..].to_vec()
+    } else {
+        Vec::new()
+    };
+    let mut v = vec![0; n + 1];
+    copy(&mut v[n - half..], &top);
+    let step = &step[..significant(&step)];
+    if above {
+        sub_assign(&mut v, step);
+    } else {
+        add_assign(&mut v, step);
+    }
+
+    // What is left to `x^2n` says how many ones off `v` is.
+    let mut product = mul::mul(d, &v);
+    while product[2 * n] > 1 || (product[2 * n] == 1 && significant(&product[..2 * n]) != 0) {
+        decrement(&mut v, 1);
+        sub_assign(&mut product, d);
+    }
+    if product[2 * n] == 0 {
+        let mut i = 0;
+        while i < 2 * n {
+            product[i] = !product[i];
+            i += 1;
+        }
+        increment(&mut product[..2 * n], 1);
+        let left = &mut product[..2 * n];
+        while significant(&left[n..]) != 0 || compare(&left[..n], d) != Ordering::Less {
+            sub_assign(left, d);
+            increment(&mut v, 1);
+        }
+    }
+    v
+}
+
+/// Barrett's division, in place, for a quotient no longer than the divisor. `v` is the reciprocal of
+/// `d`, and see `divide` of the crate for the rest.
+///
+/// The product of the top limbs of `a` with `v` is the quotient or up to two below it.
+pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64], v: &[u64]) {
+    let n = d.len();
+    let guess = mul::mul(&a[n - 1..], v);
+    copy(q, &guess[n + 1..n + 1 + q.len()]);
+    let product = mul::mul(q, d);
+    let under = sub_assign(a, &product);
+    assert!(under == 0);
+    while significant(&a[n..]) != 0 || compare(&a[..n], d) != Ordering::Less {
+        sub_assign(a, d);
+        increment(q, 1);
+    }
+}
