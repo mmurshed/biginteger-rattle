@@ -13,7 +13,7 @@ from RattleAssembly.Proofs.Filling use
     IsFilled, fills, get_or-tabulated, length-tabulated, tabulated, unfilled
 from RattleAssembly.Proofs.Lanes use lane-first
 from RattleAssembly.Proofs.Running use Contents, From, Job, begin, job, run, stored, within
-from RattleAssembly.State use Registers, r10, r9, rax, rcx, rdi, rdx, rsi, size64
+from RattleAssembly.State use Registers, r10, r9, rcx, rdi, rdx, rsi, size64
 from native.List use get_or, length
 from std.Bool use Bool
 from std.List use List, [], ◌∷◌
@@ -45,10 +45,9 @@ mod _ (r a : List ℕ) (m : ℕ) where
   record Progress (entry : Entry) (i : ℕ) (f : Bool) (s : Registers) (c : Contents) : Type 0 where
     kept : saved s ≡ saved (registers_at entry)
     registers :
-        (s.general rdi ≡ entry.general rdi)
-        × (s.general r9 ≡ entry.general rdx)
+        (s.general rdi ≡ entry.general rdi + 8 * i)
+        × (s.general r9 ≡ entry.general rdx + 8 * i)
         × (s.general rdx ≡ m)
-        × (s.general rax ≡ i)
     has_flag : s.flags.carry ≡ some f
     has_carry : s.general r10 + flag f ≡ carries i
     small_high : s.general r10 < 2 ^ 64

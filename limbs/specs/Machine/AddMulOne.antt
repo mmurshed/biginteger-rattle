@@ -16,7 +16,7 @@ from RattleAssembly.Proofs.Filling use
 from RattleAssembly.Proofs.Lanes use lane-first
 from RattleAssembly.Proofs.Running use Contents, From, Job, begin, job, run, stored, within
 from RattleAssembly.State use
-    Registers, r12, r13, r14, r15, r8, r9, rax, rbp, rbx, rcx, rdi, rdx, rsi, rsp, size64
+    Registers, r12, r13, r14, r15, r8, r9, rbp, rbx, rcx, rdi, rdx, rsi, rsp, size64
 from native.List use get_or, length
 from std.Bool use Bool, false
 from std.List use List, [], ◌∷◌
@@ -52,10 +52,9 @@ mod _ (r a : List ℕ) (m : ℕ) where
         ≡ [ entry.general rsp, entry.general r13, entry.general r14, entry.general r15 ]
     has_saved : (c 2 127 ≡ entry.general rbx) × (c 2 126 ≡ entry.general rbp) × (c 2 125 ≡ entry.general r12)
     registers :
-        (s.general rdi ≡ entry.general rdi)
-        × (s.general r9 ≡ entry.general rdx)
+        (s.general rdi ≡ entry.general rdi + 8 * i)
+        × (s.general r9 ≡ entry.general rdx + 8 * i)
         × (s.general rdx ≡ m)
-        × (s.general rax ≡ i)
     has_carry : s.general r8 ≡ carries i
     has_a : (j : ℕ) → c 1 j ≡ get_or a j 0
     filled : IsFilled i (λ j. get_or r j 0) wanted (c 0)
