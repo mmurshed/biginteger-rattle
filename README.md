@@ -28,10 +28,10 @@ The plain-Rust build is a test of the algorithms, not of Rattle code: it shows t
 | `mul` | 885 | Karatsuba, Toom-3, a transform modulo three primes with its truncated, matrix and threaded forms, and the choice among them |
 | `div` | 591 | Division by a limb, Knuth's Algorithm D, divide and conquer, Newton's reciprocal with Barrett's division, Hensel's exact division, and a divisor kept for many divisions |
 | `bigint` | 868 | The signed integer, held in itself up to four limbs, its operators, bytes, and decimal and hexadecimal text, short and long |
-| `numtheory` | 1,185 | Modular powers, primality, the next prime, common divisors and their coefficients, rational reconstruction, roots, factorials, binomial coefficients, the Chinese remainder theorem |
+| `numtheory` | 1,179 | Modular powers, primality, the next prime, common divisors and their coefficients, rational reconstruction, roots, factorials, binomial coefficients, the Chinese remainder theorem |
 | `bigdecimal` | 318 | Decimals with a scale and seven ways to round |
 | `expression`, `calculator` | 493 | The expression evaluator and the program around it |
-| `drive` | 560 | The program that runs every routine over the vectors |
+| `drive` | 561 | The program that runs every routine over the vectors |
 | `bench` | 154 | The program that `tools/bench.py` times |
 
 `limbs` is plain Rattle, where each operator is a goal to prove. The other crates are in Rattle's Rust dialect, where arithmetic that overflows panics, and have contracts on the entries of `mul` and `div` only.
