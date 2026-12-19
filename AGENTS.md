@@ -37,9 +37,12 @@ The crates depend on one another in this order: `bigspec`, `limbs`, `mul`, `div`
 | `tools/test.sh` | any | All three of the above, with the driver over every group of vectors |
 | `tools/plant.sh` | any | Whether the vectors notice one bug that you plant |
 | `tools/bench.py` | any, with GNU MP | The three libraries give equal results, and how long each takes |
+| `tools/kernels.py` | x86-64 Linux | The kernels' machine code, encoded by the system's assembler, agrees with plain loops on a real processor, and how long it takes |
 | `bazel build //...` | x86-64 Linux | Everything: the contracts, the loop invariants and the proofs |
 
 Only the last is a verdict on the code. The Rattle compiler runs on x86-64 Linux alone, so on another host say which of these you ran, and don't call code proved.
+
+`.github/workflows/x86.yml` runs all but the last on GitHub's machines. It uses paid-for minutes, so it starts only for a push to `port` whose last commit message has `[x86]` in it.
 
 `tools/twin.py` takes out what Rust does not have: the contract clauses, `ghost` lines and Rattle's attributes. So write code in what Rattle and Rust share, and keep each clause on lines of its own after the signature.
 

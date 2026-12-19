@@ -1,0 +1,59 @@
+# Runs the checks and the times on x86-64. No Rattle compiler is involved: the crates are compiled as plain
+# Rust, and the kernels' machine code by the system's assembler. See tools/kernels.py.
+#
+# This repository is private, so each run uses its owner's minutes. A push starts one only if the message of
+# its last commit has `[x86]` in it.
+name: x86-64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [port]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x86
+  cancel-in-progress: true
+
+jobs:
+  x86:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[x86]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install GNU MP
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgmp-dev
+          lscpu | grep -E 'Model name|^CPU\(s\)|L2|L3'
+      - name: Run and time the machine code
+        run: |
+          set -o pipefail
+          tools/kernels.py | tee kernels.txt
+      - uses: actions/cache@v4
+        with:
+          path: .toolchain
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/toolchain.sh') }}
+      - name: Build AnTT
+        run: tools/toolchain.sh
+      - name: Run every check
+        run: tools/test.sh
+      - name: Time the port, the C++ library and GNU MP
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          tools/bench.py --quick 2> /dev/null | tee bench.txt
+      - name: Write the summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            lscpu | grep 'Model name'
+            for FILE in kernels.txt bench.txt; do
+              echo; echo '```'; cat "$FILE" || true; echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
