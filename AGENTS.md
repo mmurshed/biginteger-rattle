@@ -42,7 +42,7 @@ The crates depend on one another in this order: `bigspec`, `limbs`, `mul`, `div`
 
 Only the last is a verdict on the code. The Rattle compiler runs on x86-64 Linux alone, so on another host say which of these you ran, and don't call code proved.
 
-`.github/workflows/x86.yml` runs all but the last on GitHub's machines. It uses paid-for minutes, so it starts only for a push to `port` whose last commit message has `[x86]` in it.
+`.github/workflows/x86.yml` runs all but the last on GitHub's machines. It uses paid-for minutes, so it starts only for a push to `port` whose last commit message has `[x86]` in it, or `[x86 transform]` for the times of products, squares and quotients alone.
 
 `tools/twin.py` takes out what Rust does not have: the contract clauses, `ghost` lines and Rattle's attributes. So write code in what Rattle and Rust share, and keep each clause on lines of its own after the signature.
 

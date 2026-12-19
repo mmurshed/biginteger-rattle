@@ -46,7 +46,7 @@ pub(crate) fn truncated(n: usize, terms: usize) -> bool {
     half >= TRUNCATED_FROM.load(Ordering::Relaxed) && terms <= half + half / 2
 }
 
-/// The primes, each `c · 2^k + 1` and below 2^63 so that a sum of two residues fits a limb, with a
+/// The primes, each `c · 2^k + 1` and below 2^62 so that a sum of two residues is below 2^63, with a
 /// generator of each one's multiplicative group. They are in rising order, which the last step uses.
 const PRIMES: [(u64, u64); 3] = [
     (180143985094819841, 6),  // 5 · 2^55 + 1
@@ -90,15 +90,23 @@ impl Field {
     }
 
     pub(crate) fn add(&self, a: u64, b: u64) -> u64 {
-        // Both are below the prime, which is below 2^63, so none of the sums here overflows. They are
-        // written as wrapping ones since a check on each keeps the loops from being vectorized.
-        let sum = a.wrapping_add(b);
-        if sum >= self.prime { sum.wrapping_sub(self.prime) } else { sum }
+        // Both are below the prime, so none of the sums here overflows. They are written as wrapping
+        // ones since a check on each keeps the loops from being vectorized.
+        self.lift(a.wrapping_add(b).wrapping_sub(self.prime))
+    }
+
+    /// `difference` modulo 2^64, plus the prime if it is negative. It must be at least `-prime` and
+    /// below the prime, which is below 2^62, so that its top bit is its sign.
+    ///
+    /// The sign is as good as random, so a branch on it would be mispredicted half the time, and an
+    /// `if` here does become a branch on x86-64. This mask does not.
+    fn lift(&self, difference: u64) -> u64 {
+        let mask = 0u64.wrapping_sub(difference >> 63);
+        difference.wrapping_add(self.prime & mask)
     }
 
     pub(crate) fn sub(&self, a: u64, b: u64) -> u64 {
-        let difference = a.wrapping_sub(b);
-        if a >= b { difference } else { difference.wrapping_add(self.prime) }
+        self.lift(a.wrapping_sub(b))
     }
 
     /// `a · b / 2^64` modulo the prime, where `b` is below the prime and `a` is any limb.
@@ -107,8 +115,8 @@ impl Field {
         let factor = low.wrapping_mul(self.negated_inverse);
         // `factor · prime + low` is a multiple of 2^64, and this is its other limb.
         let (_, reduced) = factor.carrying_mul(self.prime, low);
-        let sum = high.wrapping_add(reduced);
-        if sum >= self.prime { sum.wrapping_sub(self.prime) } else { sum }
+        // The sum of the two is below twice the prime.
+        self.lift(high.wrapping_add(reduced).wrapping_sub(self.prime))
     }
 
     pub(crate) fn enter(&self, a: u64) -> u64 {

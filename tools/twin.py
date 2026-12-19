@@ -16,6 +16,7 @@ machine code does not run here. Overflow checks are on, as in Rattle's Rust dial
 
 import os
 import pathlib
+import platform
 import re
 import shutil
 import subprocess
@@ -121,7 +122,11 @@ def cargo(*words):
     environment = dict(os.environ)
     environment["RUSTUP_HOME"] = str(ROOT / ".toolchain" / "rustup")
     environment["CARGO_HOME"] = str(ROOT / ".toolchain" / "cargo")
-    environment["RUSTFLAGS"] = "-A unused_labels -D warnings -A dead_code"
+    flags = "-A unused_labels -D warnings -A dead_code"
+    if platform.machine() in ("x86_64", "AMD64"):
+        # Rattle's own baseline has AVX2 and BMI2, where rustc's has neither. TWIN_CPU names another.
+        flags += " -C target-cpu=" + os.environ.get("TWIN_CPU", "x86-64-v3")
+    environment["RUSTFLAGS"] = flags
     command = [str(ROOT / ".toolchain" / "cargo" / "bin" / "cargo"), f"+{TOOLCHAIN}", *words]
     return subprocess.run(command, cwd=OUT, env=environment).returncode
 
