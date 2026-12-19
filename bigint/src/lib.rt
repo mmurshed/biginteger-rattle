@@ -124,14 +124,49 @@ impl BigInt {
         }
         // The value is `(2^52 + fraction) · 2^(exponent - 1075)`, and below 1 where the exponent is small.
         let digits = BigInt::from_u64((1u64 << 52) | fraction);
-        let whole = if exponent >= 1075 {
-            digits.shl(exponent - 1075)
-        } else if exponent < 1023 {
+        Some(BigInt::scaled(negative, digits, exponent, 1023, 52))
+    }
+
+    /// The whole part of an x87 80-bit number, or `None` if it is not a number or is infinite.
+    ///
+    /// Rattle has no such type, so this takes the number's two parts: its top 16 bits, and the 64 bits below.
+    /// On x86-64 Linux, they are bytes 8 and 9 of a C `long double`, and its first 8 bytes.
+    pub fn from_f80_bits(sign_exponent: u16, mantissa: u64) -> Option<BigInt> {
+        let negative = sign_exponent >> 15 == 1;
+        let exponent = (sign_exponent & 0x7fff) as u64;
+        // The top bit of the mantissa is the 1 before the point. Without it, a number whose exponent isn't 0
+        // is one that the processor refuses.
+        if exponent == 0x7fff || exponent != 0 && mantissa >> 63 == 0 {
+            return None;
+        }
+        Some(BigInt::scaled(negative, BigInt::from_u64(mantissa), exponent, 16383, 63))
+    }
+
+    /// The whole part of an IEEE 128-bit number, or `None` if it is not a number or is infinite.
+    ///
+    /// It takes the number's bits. Such a number is C's `long double` on AArch64 Linux.
+    pub fn from_f128_bits(bits: u128) -> Option<BigInt> {
+        let negative = bits >> 127 == 1;
+        let exponent = (bits >> 112) as u64 & 0x7fff;
+        let fraction = bits & ((1u128 << 112) - 1);
+        if exponent == 0x7fff {
+            return None;
+        }
+        let digits = (1u128 << 112) | fraction;
+        let digits = BigInt::from_slice(false, &[digits as u64, (digits >> 64) as u64]);
+        Some(BigInt::scaled(negative, digits, exponent, 16383, 112))
+    }
+
+    /// The whole part of `digits · 2^(exponent - bias - places)`, where `digits` is below `2^(places + 1)`.
+    fn scaled(negative: bool, digits: BigInt, exponent: u64, bias: u64, places: u64) -> BigInt {
+        let whole = if exponent >= bias + places {
+            digits.shl(exponent - bias - places)
+        } else if exponent < bias {
             BigInt::zero()
         } else {
-            digits.shr(1075 - exponent)
+            digits.shr(bias + places - exponent)
         };
-        Some(if negative { whole.negated() } else { whole })
+        if negative { whole.negated() } else { whole }
     }
 
     /// The number with this sign whose magnitude is these bytes, the highest first.

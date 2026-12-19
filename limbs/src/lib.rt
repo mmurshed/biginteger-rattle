@@ -2,10 +2,13 @@
 //!
 //! Each returns the word that carries out of the top limb, and `bigspec` says what each claims. They
 //! follow `AddN`, `SubN`, `Mul1`, `AddMul1` and `SubMul1` of the C++ library's `LimbKernels.h`, on slices
-//! and indices in place of raw pointers, so that no proof is by hand. The rest are the in-place forms,
-//! the shifts, the comparison and the schoolbook product and square.
+//! and indices in place of raw pointers. The rest are the in-place forms, the shifts, the comparison and
+//! the schoolbook product and square.
 //!
-//! NOT YET CHECKED: no Rattle compiler has run on this crate.
+//! An `asm fn` is a loop, and x86-64 machine code from `specs/Code.antt` that a proved build runs in its
+//! place. `specs/Machine/` proves that the code meets the same contract. AnTT has checked those proofs.
+//!
+//! NOT YET CHECKED, but for that: no Rattle compiler has run on this crate.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -13,12 +16,14 @@
 use core::cmp::Ordering;
 
 ghost { from Rattle.bigspec.specs use Adds, AddsScaled, AddsTo, Multiplies, Scales, ShiftsRight, Squares, Subtracts, SubtractsFrom, SubtractsScaled, value };
+ghost { use Rattle.limbs.specs.Code as Code };
 
 /// `r = a + b`. Returns the carry, which is 0 or 1.
-pub fn add_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
+pub asm fn add_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
     requires lengths { (length a.now ≡ length r.old) × (length b.now ≡ length r.old) }
     ensures sum { Adds a.now b.now r.new result }
     ensures bit { result ≤ 1 }
+    for "x86-64-v3" { Code.add_n }
 {
     let mut carry = false;
     let mut i = 0;
@@ -32,10 +37,11 @@ pub fn add_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
 }
 
 /// `r = a - b`. Returns the borrow, which is 0 or 1.
-pub fn sub_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
+pub asm fn sub_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
     requires lengths { (length a.now ≡ length r.old) × (length b.now ≡ length r.old) }
     ensures difference { Subtracts a.now b.now r.new result }
     ensures bit { result ≤ 1 }
+    for "x86-64-v3" { Code.sub_n }
 {
     let mut borrow = false;
     let mut i = 0;
@@ -49,9 +55,10 @@ pub fn sub_n(r: &mut [u64], a: &[u64], b: &[u64]) -> u64
 }
 
 /// `r = a · m`. Returns the limb that carries out.
-pub fn mul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
+pub asm fn mul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
     requires lengths { length a.now ≡ length r.old }
     ensures product { Scales a.now m r.new result }
+    for "x86-64-v3" { Code.mul_1 }
 {
     let mut carry = 0;
     let mut i = 0;
@@ -65,9 +72,10 @@ pub fn mul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
 }
 
 /// `r = r + a · m`. Returns the limb that carries out.
-pub fn addmul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
+pub asm fn addmul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
     requires lengths { length a.now ≡ length r.old }
     ensures sum { AddsScaled r.old a.now m r.new result }
+    for "x86-64-v3" { Code.addmul_1 }
 {
     let mut carry = 0;
     let mut i = 0;
@@ -81,9 +89,10 @@ pub fn addmul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
 }
 
 /// `r = r - a · m`. Returns the limb that is borrowed.
-pub fn submul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
+pub asm fn submul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
     requires lengths { length a.now ≡ length r.old }
     ensures difference { SubtractsScaled r.old a.now m r.new result }
+    for "x86-64-v3" { Code.submul_1 }
 {
     let mut borrow = 0;
     let mut i = 0;
@@ -98,27 +107,51 @@ pub fn submul_1(r: &mut [u64], a: &[u64], m: u64) -> u64
     borrow
 }
 
+/// `add_assign` for lengths that are the same.
+asm fn add_same(r: &mut [u64], a: &[u64]) -> u64
+    requires lengths { length a.now ≡ length r.old }
+    ensures sum { AddsTo r.old a.now r.new result }
+    ensures bit { result ≤ 1 }
+    for "x86-64-v3" { Code.add_same }
+{
+    let mut carry = false;
+    let mut i = 0;
+    'limbs: while i < r.len() {
+        let (limb, out) = r[i].carrying_add(a[i], carry);
+        r[i] = limb;
+        carry = out;
+        i += 1;
+    }
+    carry as u64
+}
+
 /// `r = r + a`, where `a` is no longer than `r`. Returns the carry, which is 0 or 1.
 pub fn add_assign(r: &mut [u64], a: &[u64]) -> u64
     requires shorter { length a.now ≤ length r.old }
     ensures sum { AddsTo r.old a.now r.new result }
     ensures bit { result ≤ 1 }
 {
-    let mut carry = false;
+    let n = a.len();
+    let carry = add_same(&mut r[..n], a);
+    increment(&mut r[n..], carry)
+}
+
+/// `sub_assign` for lengths that are the same.
+asm fn sub_same(r: &mut [u64], a: &[u64]) -> u64
+    requires lengths { length a.now ≡ length r.old }
+    ensures difference { SubtractsFrom r.old a.now r.new result }
+    ensures bit { result ≤ 1 }
+    for "x86-64-v3" { Code.sub_same }
+{
+    let mut borrow = false;
     let mut i = 0;
-    'limbs: while i < a.len() {
-        let (sum, out) = r[i].carrying_add(a[i], carry);
-        r[i] = sum;
-        carry = out;
+    'limbs: while i < r.len() {
+        let (limb, out) = r[i].borrowing_sub(a[i], borrow);
+        r[i] = limb;
+        borrow = out;
         i += 1;
     }
-    'rest: while carry && i < r.len() {
-        let (sum, out) = r[i].carrying_add(0, true);
-        r[i] = sum;
-        carry = out;
-        i += 1;
-    }
-    carry as u64
+    borrow as u64
 }
 
 /// `r = r - a`, where `a` is no longer than `r`. Returns the borrow, which is 0 or 1.
@@ -127,21 +160,9 @@ pub fn sub_assign(r: &mut [u64], a: &[u64]) -> u64
     ensures difference { SubtractsFrom r.old a.now r.new result }
     ensures bit { result ≤ 1 }
 {
-    let mut borrow = false;
-    let mut i = 0;
-    'limbs: while i < a.len() {
-        let (difference, out) = r[i].borrowing_sub(a[i], borrow);
-        r[i] = difference;
-        borrow = out;
-        i += 1;
-    }
-    'rest: while borrow && i < r.len() {
-        let (difference, out) = r[i].borrowing_sub(0, true);
-        r[i] = difference;
-        borrow = out;
-        i += 1;
-    }
-    borrow as u64
+    let n = a.len();
+    let borrow = sub_same(&mut r[..n], a);
+    decrement(&mut r[n..], borrow)
 }
 
 /// `r = r + limb`. Returns the carry, which is 0 or 1.

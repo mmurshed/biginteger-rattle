@@ -21,6 +21,8 @@
 //   dec A TEXT                    (TEXT is A in decimal)
 //   divx A B QUOTIENT             (B divides A)
 //   f64 BITS RESULT               (BITS are those of a floating-point number, RESULT its whole part)
+//   f80 TOP MANTISSA RESULT       (the same for an x87 80-bit number: its top 16 bits, and the 64 below)
+//   f128 BITS RESULT              (the same for an IEEE 128-bit number; RESULT is `none` without a whole part)
 //
 // and number theory, where counts and small arguments are in decimal:
 //
@@ -52,6 +54,7 @@
 // come from a fixed seed, so two runs print the same text. Lengths follow the library's dispatch
 // thresholds, so that each algorithm computes some of the lines.
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -204,6 +207,15 @@ namespace
 
     BigInteger Small(DataT value) { return BigInteger(std::vector<DataT>{value}, false); }
 
+    // One number in both wider formats: the top 16 bits, and the 64 digits from the leading 1 on.
+    void Wide(unsigned top, std::uint64_t mantissa, const std::string &whole)
+    {
+        std::printf("f80 %x %llx %s\n", top, static_cast<unsigned long long>(mantissa), whole.c_str());
+        std::printf("f128 %llx%016llx %s\n",
+                    static_cast<unsigned long long>(std::uint64_t(top) << 48 | mantissa << 1 >> 16),
+                    static_cast<unsigned long long>(mantissa << 49), whole.c_str());
+    }
+
     BigInteger PowerOfTwo(std::size_t exponent)
     {
         std::vector<DataT> data(exponent / 64 + 1, 0);
@@ -321,9 +333,47 @@ namespace
         {
             std::uint64_t bits;
             std::memcpy(&bits, &value, sizeof bits);
-            std::printf("f64 %llx %s\n", static_cast<unsigned long long>(bits),
-                        Text(BigMath::BigIntegerBuilder::From(static_cast<long double>(value))).c_str());
+            const std::string whole = Text(BigMath::BigIntegerBuilder::From(static_cast<long double>(value)));
+            std::printf("f64 %llx %s\n", static_cast<unsigned long long>(bits), whole.c_str());
+            // Both wider formats hold every such number exactly, so the answer is the library's here too.
+            int exponent = 0;
+            const double part = std::frexp(std::fabs(value), &exponent);
+            const std::uint64_t mantissa = static_cast<std::uint64_t>(std::ldexp(part, 64));
+            const unsigned top = (std::signbit(value) ? 0x8000u : 0u) | (mantissa ? exponent - 1 + 16383 : 0);
+            Wide(top, mantissa, whole);
         }
+
+        // Numbers that only the wider formats hold. The library's type has 64 bits where this was written, so
+        // these answers are its shifts of the digits, and Python checks them by fractions.
+        const unsigned exponents[] = {0, 1, 16382, 16383, 16384, 16400, 16445, 16446, 16447, 16494, 16495, 16496,
+                                      16510, 16575, 17000, 20001, 32766, 32767};
+        for (unsigned exponent : exponents)
+            for (int round = 0; round < 12; ++round)
+            {
+                const std::uint64_t low = round == 0 ? 0 : round == 1 ? ~0ull : random.Next();
+                const std::uint64_t mantissa = 1ull << 63 | (round == 0 ? 0 : round == 1 ? ~0ull : random.Next());
+                const unsigned top = exponent | (round % 2 ? 0x8000u : 0u);
+                // Digits before the point, of 128: none are whole below 2^0.
+                const auto whole = [&](const BigInteger &digits) {
+                    if (exponent == 32767) return std::string("none");
+                    if (exponent < 16383) return std::string("0");
+                    const std::size_t up = exponent - 16383;
+                    BigInteger magnitude = BigMath::Divide(BigMath::Multiply(digits, PowerOfTwo(up)), PowerOfTwo(127));
+                    const std::string text = Text(magnitude);
+                    return top >> 15 && text != "0" ? "-" + text : text;
+                };
+                std::printf("f80 %x %llx %s\n", top, static_cast<unsigned long long>(mantissa),
+                            whole(BigInteger(std::vector<DataT>{0, mantissa}, false)).c_str());
+                // An 80-bit number without its leading 1 is refused, unless its exponent is 0.
+                std::printf("f80 %x %llx %s\n", top, static_cast<unsigned long long>(mantissa << 1 >> 1),
+                            exponent == 0 ? "0" : "none");
+                // The 113 digits of a 128-bit number are the top ones.
+                const std::uint64_t kept = low >> 15 << 15;
+                std::printf("f128 %llx%016llx %s\n",
+                            static_cast<unsigned long long>(std::uint64_t(top) << 48 | mantissa << 1 >> 16),
+                            static_cast<unsigned long long>(mantissa << 49 | kept >> 15),
+                            whole(BigInteger(std::vector<DataT>{kept, mantissa}, false)).c_str());
+            }
 
         // Powers of ten and their neighbours, whose text is one digit and then zeros, or all nines.
         const std::size_t places[] = {1, 2, 18, 19, 20, 37, 38, 39, 57, 76, 77, 95, 152, 300, 570, 589, 607,

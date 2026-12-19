@@ -1,0 +1,15 @@
+-- Three registers of the caller's, kept in the frame and read back.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleAssembly.Proofs.Lanes use lane-first
+from RattleAssembly.Proofs.Running use stored
+from RattleAssembly.State use size64
+from std.Path use ◌∙◌, ◌≡◌
+
+pub kept-three : (x y z : ℕ) (elements : ℕ → ℕ)
+    → x < 2 ^ 64 → y < 2 ^ 64 → z < 2 ^ 64
+    → let all = stored size64 125 1 z (stored size64 126 1 y (stored size64 127 1 x elements)) in
+      (all 127 ≡ x) × (all 126 ≡ y) × (all 125 ≡ z)
+unfolding stored
+kept-three x y z elements small_x small_y small_z =
+    (lane-first size64 0 x omega ∙ omega, lane-first size64 0 y omega ∙ omega, lane-first size64 0 z omega ∙ omega)

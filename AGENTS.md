@@ -16,7 +16,7 @@ Paths in the skills start at Rattle's repository. Here that is `.toolchain/rattl
 | Path | Contents |
 |---|---|
 | `bigspec/specs/` | The specification: `Number.antt` says what limbs mean, `Claims.antt` what each routine claims, `Laws.antt` the laws of `value`, `Algorithms.antt` the identities behind the fast algorithms |
-| `limbs/` | The limb kernels in plain Rattle, with the step of each loop as a law in `specs/Steps.antt` and drafts of invariants in `proofs/` |
+| `limbs/` | The limb kernels in plain Rattle, with the step of each loop as a law in `specs/Steps.antt` and drafts of invariants in `proofs/`. `specs/Code.antt` has seven of them in x86-64 code, and `specs/Machine/` the proofs that this code meets their contracts |
 | `pool/` | The kept threads. A job owns what it uses, so a job never borrows |
 | `mul/`, `div/` | Products and quotients of any length, in the Rust dialect |
 | `bigint/`, `numtheory/`, `bigdecimal/`, `expression/` | The signed integer and what is built on it |
@@ -47,6 +47,7 @@ Only the last is a verdict on the code. The Rattle compiler runs on x86-64 Linux
 
 - `bigspec/specs/Claims.antt` is what the port promises. Never weaken a claim, strengthen a `requires`, or add `proved = False`, `unproved` or `axioms` to get a pass. The three programs are the only targets with `proved = False`.
 - Put the mathematics in laws under `specs/` that cite no goal, so that `tools/check.sh` covers them on any host and a goal's answer is a line or two.
+- Change the contract of an `asm fn`, its code in `limbs/specs/Code.antt` and its theorem in `limbs/specs/Machine/` together. The vectors test the loop in Rattle and never the machine code, so only `tools/check.sh` notices a fault there.
 - Write kernels on slices and indices, with `split_at_mut` and the `carrying_*` methods. A raw pointer needs a proof by hand.
 - A fast routine guesses and then corrects by ones, with the guess checked as the program runs. Then its proof needs the correction and not the quality of the guess.
 - Port an algorithm, not its C++ text. The C++ source says what to compute and where the thresholds are.

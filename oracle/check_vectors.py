@@ -285,6 +285,20 @@ def right(words):
     if operation == "f64":
         value = struct.unpack("<d", int(words[1], 16).to_bytes(8, "little"))[0]
         return int(value) == int(words[2], 16)
+    if operation in ("f80", "f128"):
+        if operation == "f80":
+            sign_exponent, digits, places = int(words[1], 16), int(words[2], 16), 63
+            refused = sign_exponent & 0x7FFF != 0 and digits >> 63 == 0
+        else:
+            sign_exponent, digits, places = int(words[1], 16) >> 112, int(words[1], 16) % 2**112, 112
+            refused = False
+            if sign_exponent & 0x7FFF != 0:
+                digits += 2**112
+        exponent = sign_exponent & 0x7FFF
+        if exponent == 0x7FFF or refused:
+            return words[-1] == "none"
+        value = digits * Fraction(2) ** (max(exponent, 1) - 16383 - places)
+        return (-int(value) if sign_exponent >> 15 else int(value)) == int(words[-1], 16)
     if operation == "divx":
         a, b, q = (int(word, 16) for word in words[1:])
         return b != 0 and q * b == a

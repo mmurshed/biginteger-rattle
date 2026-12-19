@@ -135,6 +135,17 @@ pub fn line(tally: &mut Tally, words: &[&str]) -> bool {
             tally.that("from_f64", BigInt::from_f64(value) == Some(r));
             tally.that("from_f64 of what is not a number", BigInt::from_f64(f64::NAN).is_none() && BigInt::from_f64(f64::INFINITY).is_none());
         }
+        ("f80", 4) => {
+            let sign_exponent = u16::from_str_radix(words[1], 16).unwrap();
+            let mantissa = u64::from_str_radix(words[2], 16).unwrap();
+            let r = if words[3] == "none" { None } else { Some(number(tally, words[3])) };
+            tally.that("from_f80_bits", BigInt::from_f80_bits(sign_exponent, mantissa) == r);
+        }
+        ("f128", 3) => {
+            let bits = u128::from_str_radix(words[1], 16).unwrap();
+            let r = if words[2] == "none" { None } else { Some(number(tally, words[2])) };
+            tally.that("from_f128_bits", BigInt::from_f128_bits(bits) == r);
+        }
         _ => return false,
     }
     true

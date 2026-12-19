@@ -3,8 +3,15 @@
   "mounts": {
     "Rattle.limbs.specs": ".",
     "Rattle.bigspec.specs": "../bigspec",
+    "RattleAssembly": "../../.toolchain/rattle/rattle/logic/assembly",
+    "RattleIeee": "../../.toolchain/rattle/rattle/logic/semantics/ieee",
+    "RattleIntegers": "../../.toolchain/rattle/rattle/logic/semantics/integers",
     "std": "../../.toolchain/rattle/antt/lib",
     "native": "../../.toolchain/rattle/antt/lib/native"
   },
-  "native-extensions": ["nat"]
+  "native-extensions": [
+    "nat",
+    "char",
+    "string"
+  ]
 }

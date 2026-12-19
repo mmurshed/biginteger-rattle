@@ -1,0 +1,268 @@
+-- `mul_1`'s code meets its contract.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Claims use Scales
+from Rattle.bigspec.specs.Number use radix, value
+from Rattle.limbs.specs.Machine.Digits use are_limbs, nothing-below, only-one, sum, sum-cong, sum-value
+from Rattle.limbs.specs.Machine.Products use first, first_out, flag, mul-carry, mul-digit, product-bound
+from Rattle.limbs.specs.Code use blocks, finish, mul_1, rest, singles
+from RattleAssembly.Body use
+    AreValid, Argument, Implements, by_value, passed, returned, shared_slice, unique_slice, unsigned
+from RattleAssembly.Calls use Entry, Passed, registers_at, saved
+from RattleAssembly.Proofs.Filling use
+    IsFilled, fills, get_or-tabulated, length-tabulated, tabulated, unfilled
+from RattleAssembly.Proofs.Lanes use lane-first
+from RattleAssembly.Proofs.Running use Contents, From, Job, begin, job, run, stored, within
+from RattleAssembly.State use Registers, r10, r9, rax, rcx, rdi, rdx, rsi, size64
+from native.List use get_or, length
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ (r a : List ℕ) (m : ℕ) where
+  -- The limb carried into limb `i`.
+  unfoldable pub carries : ℕ → ℕ
+  carries zero = 0
+  carries (suc i) = (m * get_or a i 0 + carries i) / 2 ^ 64
+
+  abbrev pub total : ℕ → ℕ
+  total i = m * get_or a i 0 + carries i
+
+  abbrev pub wanted : ℕ → ℕ
+  wanted i = total i % 2 ^ 64
+
+  abbrev n : ℕ
+  n = length r
+
+  abbrev pub arguments : List Argument
+  arguments = [ unique_slice (unsigned size64) r, shared_slice (unsigned size64) a,
+      by_value (unsigned size64) m ]
+
+  abbrev call : List Passed
+  call = passed arguments (tabulated n wanted, tt)
+
+  record Progress (entry : Entry) (i : ℕ) (f : Bool) (s : Registers) (c : Contents) : Type 0 where
+    kept : saved s ≡ saved (registers_at entry)
+    registers :
+        (s.general rdi ≡ entry.general rdi)
+        × (s.general r9 ≡ entry.general rdx)
+        × (s.general rdx ≡ m)
+        × (s.general rax ≡ i)
+    has_flag : s.flags.carry ≡ some f
+    has_carry : s.general r10 + flag f ≡ carries i
+    small_high : s.general r10 < 2 ^ 64
+    has_a : (j : ℕ) → c 1 j ≡ get_or a j 0
+    filled : IsFilled i (λ j. get_or r j 0) wanted (c 0)
+
+  -- Limb `i`, from a high half and a flag that are what is carried.
+  mod _ (small_a : (i : ℕ) → i < n → get_or a i 0 < 2 ^ 64) (small_m : m < 2 ^ 64)
+      (i p h : ℕ) (f : Bool) (is_in : i < n) (is_product : p ≡ m * get_or a i 0)
+      (small_h : h < 2 ^ 64) (kept : h + flag f ≡ carries i) where
+    bound : p ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1)
+    bound = omega (is_product, product-bound m (get_or a i 0) small_m (small_a i is_in))
+
+    small_next : p / 2 ^ 64 < 2 ^ 64
+    small_next = omega bound
+
+    carried : p / 2 ^ 64 + flag (first_out p h f (h + flag f) refl bound small_h) ≡ carries (i + 1)
+    unfolding carries
+    carried =
+        let next : suc i ≡ i + 1 = omega in
+        mul-carry p h f (h + flag f) refl bound small_h ∙ rw (is_product, kept) refl ∙ ap carries next
+
+    one : (elements : ℕ → ℕ)
+        → IsFilled i (λ j. get_or r j 0) wanted elements
+        → IsFilled (i + 1) (λ j. get_or r j 0) wanted
+            (stored size64 i 1 (first p h f (h + flag f) refl bound small_h % 2 ^ 64) elements)
+    one elements filled = fills {size = size64} {count = 1} filled λ k is_first.
+        let same : i + k ≡ i = omega in
+        rw (lane-first size64 k _ is_first, same, mul-digit p h f (h + flag f) refl bound small_h, is_product, kept) omega
+
+  mod _ (small_a : (i : ℕ) → i < n → get_or a i 0 < 2 ^ 64) (small_m : m < 2 ^ 64) (entry : Entry)
+      (bounds : (length a ≡ n)
+        × entry.general rdi + 8 * n < 2 ^ 64
+        × entry.general rdx + 8 * n < 2 ^ 64)
+      (small_last : carries n < 2 ^ 64) where
+    abbrev this : Job
+    this = job mul_1.code call (returned (some (unsigned size64)) (carries n)) entry
+
+    by_finish : (i : ℕ) (f : Bool) (s : Registers) (c : Contents)
+        → i ≡ n → Progress entry i f s c → From this finish s c
+    by_finish i f s c last now =
+        let total_carry : s.general r10 + flag f ≡ carries n = now.has_carry ∙ ap carries last in
+        run (simp now.has_flag
+          (now.kept, omega, (λ j is_in. now.filled.below j omega ∙ sym (get_or-tabulated n wanted j is_in), tt)))
+
+    -- `left` bounds the limbs that are left, which rsi counts.
+    by_singles : (left i : ℕ) (f : Bool) (s : Registers) (c : Contents)
+        → i + s.general rsi ≡ n
+        → 1 ≤ s.general rsi
+        → s.general rsi ≤ left
+        → Progress entry i f s c
+        → From this singles s c
+    by_singles zero i f s c counts some_left is_enough now = absurd omega
+    by_singles (suc left) i f s c counts some_left is_enough now =
+        let registers = now.registers in
+        let is_in : i < n = omega in
+        let p = s.general rdx * c 1 i in
+        let product : p ≡ m * get_or a i 0 = rw (registers.2, now.has_a i) refl in
+        let carry = carried small_a small_m i p _ f is_in product now.small_high now.has_carry in
+        let small = small_next small_a small_m i p _ f is_in product now.small_high now.has_carry in
+        let filled = one small_a small_m i p _ f is_in product now.small_high now.has_carry (c 0) now.filled in
+        run (
+          within 1 i omega (
+            simp now.has_flag (
+              within 0 i omega (
+                (λ more.
+                  let others : 2 ≤ s.general rsi = grind_qf in
+                  by_singles left (i + 1) _ _ _ omega omega omega (record {
+                    kept = now.kept; registers = omega; has_flag = refl; has_carry = carry;
+                    small_high = small; has_a = now.has_a; filled = filled;
+                  }),
+                λ done.
+                  let last : i + 1 ≡ n = grind_qf in
+                  by_finish (i + 1) _ _ _ last (record {
+                    kept = now.kept; registers = omega; has_flag = refl; has_carry = carry;
+                    small_high = small; has_a = now.has_a; filled = filled;
+                  }))))))
+
+    by_rest : (i : ℕ) (f : Bool) (s : Registers) (c : Contents)
+        → i + s.general rsi ≡ n
+        → Progress entry i f s c
+        → From this rest s c
+    by_rest i f s c counts now =
+        let registers = now.registers in
+        run (
+          (λ done.
+            let last : i ≡ n = grind_qf in
+            by_finish i f _ _ last (record {
+              kept = now.kept; registers = omega; has_flag = now.has_flag; has_carry = now.has_carry;
+              small_high = now.small_high; has_a = now.has_a; filled = now.filled;
+            }),
+          λ more.
+            let others : 1 ≤ s.general rsi = grind_qf in
+            by_singles n i f _ _ omega omega omega (record {
+              kept = now.kept; registers = omega; has_flag = now.has_flag; has_carry = now.has_carry;
+              small_high = now.small_high; has_a = now.has_a; filled = now.filled;
+            })))
+
+    by_blocks : (left i : ℕ) (f : Bool) (s : Registers) (c : Contents)
+        → i + 4 * s.general rcx + s.general rsi ≡ n
+        → 1 ≤ s.general rcx
+        → s.general rcx ≤ left
+        → Progress entry i f s c
+        → From this blocks s c
+    by_blocks zero i f s c counts some_left is_enough now = absurd omega
+    by_blocks (suc left) i f s c counts some_left is_enough now =
+        let registers = now.registers in
+        let in1 : i < n = omega in
+        let p1 = s.general rdx * c 1 i in
+        let product1 : p1 ≡ m * get_or a i 0 = rw (registers.2, now.has_a i) refl in
+        let carry1 = carried small_a small_m i p1 (s.general r10) f in1 product1 now.small_high now.has_carry in
+        let small1 = small_next small_a small_m i p1 (s.general r10) f in1 product1 now.small_high now.has_carry in
+        let filled1 = one small_a small_m i p1 (s.general r10) f in1 product1 now.small_high now.has_carry (c 0) now.filled in
+        let in2 : (i + 1) < n = omega in
+        let p2 = s.general rdx * c 1 (i + 1) in
+        let product2 : p2 ≡ m * get_or a (i + 1) 0 = rw (registers.2, now.has_a (i + 1)) refl in
+        let carry2 = carried small_a small_m (i + 1) p2 (p1 / 2 ^ 64) _ in2 product2 small1 carry1 in
+        let small2 = small_next small_a small_m (i + 1) p2 (p1 / 2 ^ 64) _ in2 product2 small1 carry1 in
+        let filled2 = one small_a small_m (i + 1) p2 (p1 / 2 ^ 64) _ in2 product2 small1 carry1 _ filled1 in
+        let in3 : (i + 1 + 1) < n = omega in
+        let p3 = s.general rdx * c 1 (i + 1 + 1) in
+        let product3 : p3 ≡ m * get_or a (i + 1 + 1) 0 = rw (registers.2, now.has_a (i + 1 + 1)) refl in
+        let carry3 = carried small_a small_m (i + 1 + 1) p3 (p2 / 2 ^ 64) _ in3 product3 small2 carry2 in
+        let small3 = small_next small_a small_m (i + 1 + 1) p3 (p2 / 2 ^ 64) _ in3 product3 small2 carry2 in
+        let filled3 = one small_a small_m (i + 1 + 1) p3 (p2 / 2 ^ 64) _ in3 product3 small2 carry2 _ filled2 in
+        let in4 : (i + 1 + 1 + 1) < n = omega in
+        let p4 = s.general rdx * c 1 (i + 1 + 1 + 1) in
+        let product4 : p4 ≡ m * get_or a (i + 1 + 1 + 1) 0 = rw (registers.2, now.has_a (i + 1 + 1 + 1)) refl in
+        let carry4 = carried small_a small_m (i + 1 + 1 + 1) p4 (p3 / 2 ^ 64) _ in4 product4 small3 carry3 in
+        let small4 = small_next small_a small_m (i + 1 + 1 + 1) p4 (p3 / 2 ^ 64) _ in4 product4 small3 carry3 in
+        let filled4 = one small_a small_m (i + 1 + 1 + 1) p4 (p3 / 2 ^ 64) _ in4 product4 small3 carry3 _ filled3 in
+        run (
+          within 1 i omega (
+            simp now.has_flag (
+              within 0 i omega (
+              within 1 (i + 1) omega (within 0 (i + 1) omega (
+              within 1 (i + 1 + 1) omega (within 0 (i + 1 + 1) omega (
+              within 1 (i + 1 + 1 + 1) omega (within 0 (i + 1 + 1 + 1) omega (
+                (λ more.
+                  let others : 2 ≤ s.general rcx = grind_qf in
+                  by_blocks left (i + 1 + 1 + 1 + 1) _ _ _ omega omega omega (record {
+                    kept = now.kept; registers = omega; has_flag = refl; has_carry = carry4;
+                    small_high = small4; has_a = now.has_a; filled = filled4;
+                  }),
+                λ done.
+                  let last : s.general rcx ≡ 1 = grind_qf in
+                  by_rest (i + 1 + 1 + 1 + 1) _ _ _ omega (record {
+                    kept = now.kept; registers = omega; has_flag = refl; has_carry = carry4;
+                    small_high = small4; has_a = now.has_a; filled = filled4;
+                  }))))))))))))
+
+  small-carries : m < 2 ^ 64
+      → (k : ℕ)
+      → ((i : ℕ) → i < k → get_or a i 0 < 2 ^ 64)
+      → carries k < 2 ^ 64
+  unfolding carries
+  small-carries small_m zero _ = omega
+  small-carries small_m (suc k) small_a =
+      let before = small-carries small_m k (λ i is_in. small_a i omega) in
+      omega (product-bound m (get_or a k 0) small_m (small_a k omega), before)
+
+  law : (k : ℕ)
+      → sum wanted k + carries k * radix k ≡ m * sum (λ i. get_or a i 0) k
+  unfolding sum carries
+  law zero = omega
+  law (suc k) =
+      let before = law k in
+      let limb : total k % 2 ^ 64 + total k / 2 ^ 64 * 2 ^ 64 ≡ total k = omega in
+      omega (before, ap (λ (t : ℕ). radix k * t) limb)
+
+  pub implements :
+      AreValid arguments
+      → length a ≡ n
+      → Implements mul_1 arguments (some (unsigned size64)) λ result left. Scales a m left.0 result
+  unfolding carries
+  implements valid same_a =
+      let left = tabulated n wanted in
+      let carry = carries n in
+      let small_a : (i : ℕ) → i < n → get_or a i 0 < 2 ^ 64 = λ i is_in. valid.1.0.1 i omega in
+      let small_r : (i : ℕ) → i < n → get_or r i 0 < 2 ^ 64 = λ i is_in. valid.0.1 i omega in
+      let small_m : m < 2 ^ 64 = omega valid in
+      let small_left : (i : ℕ) → i < n → get_or left i 0 < 2 ^ 64 = λ i is_in. omega (get_or-tabulated n wanted i is_in) in
+      let small_last : carry < 2 ^ 64 = small-carries small_m n small_a in
+      let same_length = length-tabulated n wanted in
+      let value_a : value a ≡ sum (λ i. get_or a i 0) n = sum-value a ∙ ap (sum (λ i. get_or a i 0)) same_a in
+      let value_left : value left ≡ sum wanted n =
+        sum-value left ∙ ap (sum (λ i. get_or left i 0)) same_length ∙ sum-cong _ _ n (get_or-tabulated n wanted) in
+      let holds : value left + carry * radix n ≡ value a * m =
+        omega (value_left, ap (λ (t : ℕ). t * m) value_a, law n) in
+      record {
+    result = carry;
+    left = (left, tt);
+    is_valid = (small_last, ((same_length, small_left), tt));
+    is_allowed = ap (λ k. value left + carry * radix k) same_a ∙ holds;
+    is_only = λ other others valid_others allowed.
+        let other_length = valid_others.1.0.0 in
+        let both = only-one others.0 left other carry
+            (are_limbs others.0 λ i is_in. valid_others.1.0.1 i omega)
+            (are_limbs left λ i is_in. small_left i omega)
+            (other_length ∙ sym same_length)
+            (ap (λ k. value others.0 + other * radix k) (other_length ∙ sym same_a) ∙ allowed ∙ sym holds
+              ∙ ap (λ k. value left + carry * radix k) (sym other_length)) in
+        (both.0, λ i. (both.1 i, tt));
+    computes = begin omega λ entry known.
+        let passes = known.passes in
+        let bounds : (length a ≡ n)
+            × entry.general rdi + 8 * n < 2 ^ 64
+            × entry.general rdx + 8 * n < 2 ^ 64 = omega in
+        (λ none. by_rest small_a small_m entry bounds small_last 0 _ _ _ grind_qf (record {
+            kept = refl; registers = omega; has_flag = nothing-below _; has_carry = refl; small_high = omega;
+            has_a = λ _. refl; filled = unfilled;
+          }),
+         λ some_blocks. by_blocks small_a small_m entry bounds small_last n 0 _ _ _ grind_qf grind_qf grind_qf (record {
+            kept = refl; registers = omega; has_flag = nothing-below _; has_carry = refl; small_high = omega;
+            has_a = λ _. refl; filled = unfilled;
+          }));
+  }

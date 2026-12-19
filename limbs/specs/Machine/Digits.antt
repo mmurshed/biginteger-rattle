@@ -1,0 +1,66 @@
+-- Numbers as tables of limbs, which is how the machine's proofs see an array.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use value-bound, value-injective, value-take-suc
+from Rattle.bigspec.specs.Number use Limbs, radix, value
+from native.Bool use ltb
+from native.List use get_or, length, take, take-length
+from native.Nat use mul-le-mul
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What `cmp` with 0 leaves in the carry flag.
+pub nothing-below : (q : ℕ) → some (ltb q 0) ≡ some false
+nothing-below q =
+    let never : ltb q 0 ≡ false = grind_qf in ap some never
+
+-- The number whose limbs are the first `n` of a table.
+unfoldable pub sum : (ℕ → ℕ) → ℕ → ℕ
+sum f zero = 0
+sum f (suc n) = sum f n + radix n * f n
+
+sum-take : (xs : List ℕ) (n : ℕ) → n ≤ length xs → value (take n xs) ≡ sum (λ i. get_or xs i 0) n
+unfolding sum
+sum-take [] zero _ = refl
+sum-take (_ ∷ _) zero _ = refl
+sum-take xs (suc n) fits = omega (value-take-suc xs n omega, sum-take xs n omega)
+
+pub sum-value : (xs : List ℕ) → value xs ≡ sum (λ i. get_or xs i 0) (length xs)
+sum-value xs = ap value (sym (take-length xs)) ∙ sum-take xs (length xs) omega
+
+pub sum-cong : (f g : ℕ → ℕ) (n : ℕ) → ((i : ℕ) → i < n → f i ≡ g i) → sum f n ≡ sum g n
+unfolding sum
+sum-cong f g zero same = refl
+sum-cong f g (suc n) same =
+    omega (sum-cong f g n (λ i is_in. same i omega), ap (λ (t : ℕ). radix n * t) (same n omega))
+
+pub are_limbs : (xs : List ℕ) → ((i : ℕ) → i < length xs → get_or xs i 0 < 2 ^ 64) → Limbs xs
+unfolding Limbs
+are_limbs [] _ = tt
+are_limbs (x ∷ xs) each = (each 0 omega, are_limbs xs λ i is_in. each (suc i) omega)
+
+not-above : (x y c d m : ℕ) → x < m → x + c * m ≡ y + d * m → suc c ≤ d → ⊥
+not-above x y c d m below same more =
+    let step : suc c * m ≤ d * m = mul-le-mul {n₂ = d} {m₂ = m} more omega in omega (below, same, step)
+
+pinned : (x y c d m : ℕ) → x < m → y < m → x + c * m ≡ y + d * m → c ≡ d
+pinned x y c d m below_x below_y same =
+    let one : suc c ≤ d → ⊥ = not-above x y c d m below_x same in
+    let other : suc d ≤ c → ⊥ = not-above y x d c m below_y (sym same) in
+    omega (one, other)
+
+-- A number and what carries out of its top limb are fixed by their sum.
+pub only-one : (xs ys : List ℕ) (c d : ℕ)
+    → Limbs xs
+    → Limbs ys
+    → length xs ≡ length ys
+    → value xs + c * radix (length xs) ≡ value ys + d * radix (length xs)
+    → (c ≡ d) × (xs ≡ ys)
+only-one xs ys c d good_x good_y same_length same =
+    let below_x = value-bound xs good_x in
+    let below_y : value ys < radix (length xs) = rw same_length (value-bound ys good_y) in
+    let same_carry : c ≡ d = pinned (value xs) (value ys) c d (radix (length xs)) below_x below_y same in
+    (same_carry, value-injective xs ys good_x good_y same_length
+        (omega (same, ap (λ (t : ℕ). t * radix (length xs)) same_carry)))

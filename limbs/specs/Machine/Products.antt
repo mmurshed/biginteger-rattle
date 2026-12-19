@@ -1,0 +1,70 @@
+-- One limb of a product, as the machine makes it.
+--
+-- A carry from limb to limb is a word and a flag or two, whose sum is below 2^64. Each step here takes the
+-- low half of a product on one chain, and the limb that it meets on the other.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use leb, ltb
+from native.Nat use mul-le-mul
+from std.Bool use Bool, cond, false, true
+from std.Path use ◌∙◌, ◌≡◌
+
+abbrev pub flag : Bool → ℕ
+flag c = cond c 1 0
+
+pub product-bound : (x m : ℕ) → x < 2 ^ 64 → m < 2 ^ 64 → x * m ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1)
+product-bound x m small_x small_m = mul-le-mul {n₂ = 2 ^ 64 - 1} {m₂ = 2 ^ 64 - 1} omega omega
+
+flag-cases : (c : Bool) → flag c ≤ 1
+flag-cases true = omega
+flag-cases false = omega
+
+pub over : (n : ℕ) → n < 2 * 2 ^ 64 → n % 2 ^ 64 + flag (leb (2 ^ 64) n) * 2 ^ 64 ≡ n
+over n small = grind_qf
+
+-- `p` is the product, and `h` and `f` are what the first chain brings. `u` is their sum as the code adds it:
+-- where a chain starts there is no flag to add.
+mod _ (p h : ℕ) (f : Bool) (u : ℕ) (is_u : u ≡ h + flag f)
+    (bound : p ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1)) (small_h : h < 2 ^ 64) where
+  abbrev pub first : ℕ
+  first = p % 2 ^ 64 + u
+
+  abbrev pub first_out : Bool
+  first_out = leb (2 ^ 64) first
+
+  first-law : first % 2 ^ 64 + flag first_out * 2 ^ 64 ≡ p % 2 ^ 64 + h + flag f
+  first-law = over first (omega (is_u, flag-cases f)) ∙ omega is_u
+
+  pub mul-digit : first % 2 ^ 64 ≡ (p + (h + flag f)) % 2 ^ 64
+  mul-digit = omega is_u
+
+  pub mul-carry : p / 2 ^ 64 + flag first_out ≡ (p + (h + flag f)) / 2 ^ 64
+  mul-carry = omega (first-law, flag-cases f)
+
+  -- `x` is the limb that the product meets, and `g` what the second chain brings.
+  mod _ (x : ℕ) (g : Bool) (small_x : x < 2 ^ 64) where
+    abbrev pub owed : ℕ
+    owed = p + (h + flag f + flag g)
+
+    mod _ (y : ℕ) (is_y : y ≡ x + flag g) where
+      abbrev pub second : ℕ
+      second = first % 2 ^ 64 + y
+
+      abbrev pub second_out : Bool
+      second_out = leb (2 ^ 64) second
+
+      pub add-digit : second % 2 ^ 64 ≡ (owed + x) % 2 ^ 64
+      add-digit = omega (is_u, is_y)
+
+      pub add-carry : p / 2 ^ 64 + flag first_out + flag second_out ≡ (owed + x) / 2 ^ 64
+      add-carry = omega (first-law, over second (omega (is_y, flag-cases g)), is_y, flag-cases f, flag-cases g)
+
+    mod _ (taken : ℕ) (is_taken : taken ≡ first % 2 ^ 64 + flag g) where
+      abbrev pub under : Bool
+      under = ltb x taken
+
+      pub sub-digit : (x + 2 ^ 64 - taken) % 2 ^ 64 ≡ (x + 2 ^ 64 - owed % 2 ^ 64) % 2 ^ 64
+      sub-digit = omega (is_u, is_taken, flag-cases g)
+
+      pub sub-carry : p / 2 ^ 64 + flag first_out + flag under ≡ owed / 2 ^ 64 + flag (ltb x (owed % 2 ^ 64))
+      sub-carry = grind_qf (first-law, is_taken, flag-cases f, flag-cases g)

@@ -6,7 +6,7 @@
 
 What to keep in mind:
 
-- The C++ library draws on hand-tuned kernels for this CPU. The port has portable loops only.
+- The C++ library draws on hand-tuned kernels for this CPU. The port's loops are portable here: its x86-64 kernels run only in a proved Rattle build, so no time below is theirs.
 - `xgcd` makes both coefficients in every library.
 - With threads, the port keeps a pool and uses at most three quarters of the cores, here 8 of 10, of which 2 are slow. With all 10, the longest products took up to a fifth less time and the shorter ones more. Only long products use threads. The C++ library has a pool as well, and GNU MP has one thread.
 - The C++ library answers small factorials, and prints one-limb numbers, by a shorter path that the port does not have.

@@ -10,7 +10,8 @@ Rattle may still refuse the source: only `bazel build //...` on x86-64 Linux ans
 
 The twin of a crate is its `src/` with each `.rt` file renamed to `.rs`, and without clauses
 (`requires`, `ensures`), ghost code (`ghost { .. };`, `prove! { .. };`, ghost fields, `impl Model`),
-Rattle's attributes, and `Drop` in a `derive`. Overflow checks are on, as in Rattle's Rust dialect.
+Rattle's attributes, and `Drop` in a `derive`. Of an `asm fn` it keeps the reference in Rattle, so the
+machine code does not run here. Overflow checks are on, as in Rattle's Rust dialect.
 """
 
 import os
@@ -27,8 +28,9 @@ TOOLCHAIN = "nightly-2026-08-15"
 ATTRIBUTE = re.compile(
     r"^\s*#!?\[(dialect\(Rust\)|targets\(.*\)|total|never_panics|partial|unconfined)\]\s*$"
 )
-CLAUSE = re.compile(r"^\s*(requires|ensures|always|panics_only_if)\b")
+CLAUSE = re.compile(r'^\s*((requires|ensures|always|panics_only_if)\b|for\s+"x86-64-v\d")')
 GHOST = re.compile(r"^\s*(ghost\b|prove!\s*\{|impl\s+Model\s+for\b|use\s+std::marker::Model\s*;)")
+ASM = re.compile(r"^(\s*(pub(\([^)]*\))?\s+)?)asm fn\b")
 DERIVE = re.compile(r"#\[derive\(([^)]*)\)\]")
 
 
@@ -71,7 +73,7 @@ def plain(text):
                 open_braces += depth(lines[at])
             at += 1
         else:
-            out.append(DERIVE.sub(derive, line))
+            out.append(ASM.sub(r"\1fn", DERIVE.sub(derive, line)))
             at += 1
     return "\n".join(out)
 
