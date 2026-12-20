@@ -4,7 +4,7 @@
 
 use bigint::BigInt;
 use core::cmp::Ordering;
-use limbs::{addmul_1, compare, copy, increment, sub_assign};
+use limbs::{add_n, addmul_1, compare, copy, sub_assign};
 
 /// `-1 / modulus` modulo 2^64, for an odd modulus.
 fn negated_inverse(modulus: u64) -> u64 {
@@ -21,113 +21,185 @@ fn negated_inverse(modulus: u64) -> u64 {
 /// The numbers modulo an odd number of `n` limbs. A residue `a` in Montgomery's form is `a · x`, where
 /// `x` is `2^(64n)`, and the product of two forms is the form of the product.
 struct Montgomery {
-    modulus: Vec<u64>,
+    modulus: BigInt,
     negated_inverse: u64,
-    /// `x` modulo the modulus: the form of 1.
-    one: Vec<u64>,
-    /// `x^2` modulo the modulus, which carries a number into the form.
-    square: Vec<u64>,
+}
+
+/// With a modulus of at most this many limbs, a product is reduced as it is computed. From timing without
+/// the kernels' machine code, which favors the longer rows of `reduce`: time it again once that runs.
+const JOINED_MOST: usize = 16;
+
+/// How many bits of the exponent a window has at most. An exponent of `length` bits takes about
+/// `length / (width + 1)` products, and the table another `2^(width - 1)`.
+fn window_width(exponent: &BigInt) -> u64 {
+    let length = exponent.bit_len();
+    let width = if length < 8 {
+        1
+    } else if length < 24 {
+        2
+    } else if length < 80 {
+        3
+    } else if length < 240 {
+        4
+    } else if length < 672 {
+        5
+    } else if length < 1792 {
+        6
+    } else {
+        7
+    };
+    // An exponent with few ones, such as 65537, needs fewer products than the table does.
+    let mut ones = 0;
+    let mut i = 0;
+    while i < exponent.limbs().len() {
+        ones += exponent.limbs()[i].count_ones() as u64;
+        i += 1;
+    }
+    if ones <= 1 << (width - 1) { 1 } else { width }
 }
 
 impl Montgomery {
     /// For an odd modulus above 1.
     fn new(modulus: &BigInt) -> Montgomery {
-        let n = modulus.limbs().len();
-        let one = BigInt::one().shl(64 * n as u64).modulo(modulus);
-        let square = BigInt::one().shl(128 * n as u64).modulo(modulus);
-        let mut field = Montgomery {
-            modulus: modulus.limbs().to_vec(),
-            negated_inverse: negated_inverse(modulus.limbs()[0]),
-            one: Vec::new(),
-            square: Vec::new(),
-        };
-        field.one = field.padded(&one);
-        field.square = field.padded(&square);
-        field
+        Montgomery { modulus: modulus.clone(), negated_inverse: negated_inverse(modulus.limbs()[0]) }
     }
 
-    /// The limbs of a number below the modulus, with zeros up to the modulus's length.
-    fn padded(&self, value: &BigInt) -> Vec<u64> {
-        let mut wide = vec![0; self.modulus.len()];
-        copy(&mut wide[..value.limbs().len()], value.limbs());
-        wide
-    }
-
-    /// `r = work / x` modulo the modulus, where `work` has `2n + 1` limbs and is below `x` times the
+    /// `r = work / x` modulo the modulus, where `work` has `2n` limbs and is below `x` times the
     /// modulus. Each step adds the multiple of the modulus that clears one low limb.
     fn reduce(&self, r: &mut [u64], work: &mut [u64]) {
-        let n = self.modulus.len();
+        let modulus = self.modulus.limbs();
+        let n = modulus.len();
         let mut i = 0;
         while i < n {
             let factor = work[i].wrapping_mul(self.negated_inverse);
-            let carry = addmul_1(&mut work[i..i + n], &self.modulus, factor);
-            increment(&mut work[i + n..], carry);
+            // The carry belongs `n` limbs up, where no later step looks. It waits in the limb that this
+            // step cleared, and one sum at the end adds them all.
+            let carry = addmul_1(&mut work[i..i + n], modulus, factor);
+            work[i] = carry;
             i += 1;
         }
-        if work[2 * n] != 0 || compare(&work[n..2 * n], &self.modulus) != Ordering::Less {
-            sub_assign(&mut work[n..], &self.modulus);
+        let over = add_n(r, &work[n..2 * n], &work[..n]);
+        if over != 0 || compare(r, modulus) != Ordering::Less {
+            sub_assign(r, modulus);
         }
-        copy(r, &work[n..2 * n]);
     }
 
-    fn mul(&self, r: &mut [u64], a: &[u64], b: &[u64], work: &mut [u64]) {
-        let n = self.modulus.len();
-        mul::mul_into(&mut work[..2 * n], a, b);
-        work[2 * n] = 0;
-        self.reduce(r, work);
+    /// `a = a · b / x` modulo the modulus, for at most `JOINED_MOST` limbs. Each row adds a limb of `b`
+    /// times `a` and the multiple of the modulus that clears the lowest limb, and drops that limb.
+    fn mul_joined(&self, a: &mut [u64], b: &[u64]) {
+        let modulus = self.modulus.limbs();
+        let n = modulus.len();
+        let mut sum = [0u64; JOINED_MOST];
+        let sum = &mut sum[..n];
+        // The limb above `sum`, which is 0 or 1 between rows, as the sum is below twice the modulus.
+        let mut top = 0;
+        let mut i = 0;
+        while i < n {
+            let (low, mut carry) = a[0].carrying_mul_add(b[i], 0, sum[0]);
+            let factor = low.wrapping_mul(self.negated_inverse);
+            let (_, mut reducing) = factor.carrying_mul_add(modulus[0], 0, low);
+            let mut j = 1;
+            while j < n {
+                let (low, high) = a[j].carrying_mul_add(b[i], carry, sum[j]);
+                carry = high;
+                let (low, high) = factor.carrying_mul_add(modulus[j], reducing, low);
+                reducing = high;
+                sum[j - 1] = low;
+                j += 1;
+            }
+            let (low, first) = carry.overflowing_add(reducing);
+            let (low, second) = low.overflowing_add(top);
+            sum[n - 1] = low;
+            top = first as u64 + second as u64;
+            i += 1;
+        }
+        if top != 0 || compare(sum, modulus) != Ordering::Less {
+            sub_assign(sum, modulus);
+        }
+        copy(a, sum);
     }
 
-    fn sqr(&self, r: &mut [u64], a: &[u64], work: &mut [u64]) {
-        let n = self.modulus.len();
-        mul::sqr_into(&mut work[..2 * n], a);
-        work[2 * n] = 0;
-        self.reduce(r, work);
+    /// `a = a · b / x` modulo the modulus, where `work` has `2n` limbs.
+    fn mul(&self, a: &mut [u64], b: &[u64], work: &mut [u64]) {
+        if b.len() <= JOINED_MOST {
+            self.mul_joined(a, b);
+        } else {
+            mul::mul_into(work, a, b);
+            self.reduce(a, work);
+        }
     }
 
-    /// `base^exponent` modulo the modulus, for a base below it and an exponent that is not negative.
-    /// The exponent is read four bits at a time, from the top.
+    /// `a = a · a / x` modulo the modulus, where `work` has `2n` limbs.
+    fn sqr(&self, a: &mut [u64], work: &mut [u64]) {
+        if a.len() <= JOINED_MOST {
+            let mut same = [0u64; JOINED_MOST];
+            let same = &mut same[..a.len()];
+            copy(same, a);
+            self.mul_joined(a, same);
+        } else {
+            mul::sqr_into(work, a);
+            self.reduce(a, work);
+        }
+    }
+
+    /// `base^exponent` modulo the modulus, for a base below it and an exponent above 0.
+    ///
+    /// The exponent is read from the top in windows that begin and end with a one, with the zeros
+    /// between them skipped. So the table has the odd powers alone.
     fn power(&self, base: &BigInt, exponent: &BigInt) -> BigInt {
-        let n = self.modulus.len();
-        let mut work = vec![0; 2 * n + 1];
-        let mut table: Vec<Vec<u64>> = Vec::with_capacity(16);
-        table.push(self.one.clone());
-        let mut entered = vec![0; n];
-        self.mul(&mut entered, &self.padded(base), &self.square, &mut work);
-        table.push(entered);
-        let mut i = 2;
-        while i < 16 {
-            let mut next = vec![0; n];
-            self.mul(&mut next, &table[i - 1], &table[1], &mut work);
-            table.push(next);
-            i += 1;
+        let n = self.modulus.limbs().len();
+        let mut work = vec![0; 2 * n];
+        let width = window_width(exponent);
+        let entries = 1usize << (width - 1);
+        // Entry `i` is the form of `base^(2i + 1)`.
+        let mut table = vec![0; n * entries];
+        let entered = base.shl(64 * n as u64).modulo(&self.modulus);
+        copy(&mut table[..entered.limbs().len()], entered.limbs());
+        let mut result = table[..n].to_vec();
+        if entries > 1 {
+            let mut square = result.clone();
+            self.sqr(&mut square, &mut work);
+            let mut i = 1;
+            while i < entries {
+                self.mul(&mut result, &square, &mut work);
+                copy(&mut table[n * i..n * (i + 1)], &result);
+                i += 1;
+            }
         }
-        let mut result = self.one.clone();
-        let mut next = vec![0; n];
-        let mut place = (exponent.bit_len() + 3) / 4 * 4;
+        let mut place = exponent.bit_len();
+        let mut begun = false;
         while place > 0 {
-            place -= 4;
-            let mut square = 0;
-            while square < 4 {
-                self.sqr(&mut next, &result, &mut work);
-                copy(&mut result, &next);
-                square += 1;
+            if !exponent.bit(place - 1) {
+                self.sqr(&mut result, &mut work);
+                place -= 1;
+                continue;
+            }
+            let mut low = if place > width { place - width } else { 0 };
+            while !exponent.bit(low) {
+                low += 1;
             }
             let mut window = 0;
-            let mut bit = 4;
-            while bit > 0 {
-                bit -= 1;
-                window = 2 * window + exponent.bit(place + bit) as usize;
+            while place > low {
+                place -= 1;
+                window = 2 * window + exponent.bit(place) as usize;
+                if begun {
+                    self.sqr(&mut result, &mut work);
+                }
             }
-            if window != 0 {
-                self.mul(&mut next, &result, &table[window], &mut work);
-                copy(&mut result, &next);
+            let entry = &table[n * (window / 2)..n * (window / 2 + 1)];
+            if begun {
+                self.mul(&mut result, entry, &mut work);
+            } else {
+                // The top bit is a one, so the first window starts the result.
+                copy(&mut result, entry);
+                begun = true;
             }
         }
         // Leaving the form is a reduction of the number itself.
         copy(&mut work[..n], &result);
         limbs::clear(&mut work[n..]);
-        self.reduce(&mut next, &mut work);
-        BigInt::from_limbs(false, next)
+        self.reduce(&mut result, &mut work);
+        BigInt::from_limbs(false, result)
     }
 }
 
@@ -142,7 +214,15 @@ pub fn pow_mod(base: &BigInt, exponent: &BigInt, modulus: &BigInt) -> BigInt {
         return BigInt::one();
     }
     let base = base.modulo(modulus);
+    if base.is_zero() || base.is_one() {
+        return base;
+    }
     if !modulus.is_even() {
+        if let Some(word) = modulus.to_u64() {
+            let field = WordField::new(word);
+            let entered = field.mul(base.limbs()[0], field.square);
+            return BigInt::from_u64(field.mul(field.power(entered, exponent.limbs()), 1));
+        }
         return Montgomery::new(modulus).power(&base, exponent);
     }
     // For an even modulus, a square and a division for each bit of the exponent.
@@ -169,15 +249,11 @@ struct WordField {
 impl WordField {
     fn new(modulus: u64) -> WordField {
         let one = 0u64.wrapping_sub(modulus) % modulus;
-        let mut field = WordField { modulus, negated_inverse: negated_inverse(modulus), one, square: 0 };
-        let mut square = one;
-        let mut bit = 0;
-        while bit < 64 {
-            square = field.add(square, square);
-            bit += 1;
-        }
-        field.square = square;
-        field
+        // `one` is 2^64 modulo the modulus, and its square is 2^128.
+        let (low, high) = one.carrying_mul(one, 0);
+        let mut quotient = [0u64; 2];
+        let square = div::divide_1(&mut quotient, &[low, high], modulus);
+        WordField { modulus, negated_inverse: negated_inverse(modulus), one, square }
     }
 
     fn add(&self, a: u64, b: u64) -> u64 {
@@ -192,14 +268,20 @@ impl WordField {
         self.add(high, reduced)
     }
 
-    fn power(&self, base: u64, exponent: u64) -> u64 {
+    /// A power of a residue in the form, in the form, where the exponent's limbs are lowest first.
+    fn power(&self, base: u64, exponent: &[u64]) -> u64 {
         let mut result = self.one;
-        let mut place = 64 - exponent.leading_zeros();
-        while place > 0 {
-            place -= 1;
-            result = self.mul(result, result);
-            if (exponent >> place) & 1 == 1 {
-                result = self.mul(result, base);
+        let mut i = exponent.len();
+        while i > 0 {
+            i -= 1;
+            // The zeros on top of the highest limb would only square the 1.
+            let mut place = if i + 1 == exponent.len() { 64 - exponent[i].leading_zeros() } else { 64 };
+            while place > 0 {
+                place -= 1;
+                result = self.mul(result, result);
+                if (exponent[i] >> place) & 1 == 1 {
+                    result = self.mul(result, base);
+                }
             }
         }
         result
@@ -231,7 +313,7 @@ fn prime_word(n: u64) -> bool {
         if base == 0 {
             continue;
         }
-        let mut x = field.power(field.mul(base, field.square), odd);
+        let mut x = field.power(field.mul(base, field.square), &[odd]);
         if x == field.one || x == minus_one {
             continue;
         }

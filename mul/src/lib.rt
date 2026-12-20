@@ -9,6 +9,7 @@
 #![dialect(Rust)]
 
 mod karatsuba;
+mod lanes;
 mod ntt;
 mod parallel;
 mod toom3;
@@ -25,16 +26,16 @@ pub const TOOM3_THRESHOLD: usize = 168;
 pub const SQR_KARATSUBA_THRESHOLD: usize = 40;
 /// From this many limbs, a square splits three ways.
 pub const SQR_TOOM3_THRESHOLD: usize = 160;
-/// The transform takes a product whose shorter operand has at least this many limbs, on one thread.
-pub const NTT_THRESHOLD: usize = 10500;
+/// The transform takes a product whose shorter operand has at least this many limbs. It took the lead at
+/// 200 on an Apple M1 and at 800 on that machine's emulation of AVX2, where this is from, since a start
+/// that is late costs less than one that is early. It is to be measured again on an x86-64 processor.
+pub const NTT_THRESHOLD: usize = 800;
 /// The same where the longer operand is at least about twice as long, which the recursion cuts into pieces.
-pub const NTT_LOPSIDED_THRESHOLD: usize = 3500;
-/// The two above where more than one thread may work, as only the transform uses them.
-pub const NTT_THREADED_THRESHOLD: usize = 2800;
-pub const NTT_THREADED_LOPSIDED_THRESHOLD: usize = 1400;
-/// The transform takes a square of at least this many limbs, on one thread and on more.
-pub const SQR_NTT_THRESHOLD: usize = 10500;
-pub const SQR_NTT_THREADED_THRESHOLD: usize = 2800;
+pub const NTT_LOPSIDED_THRESHOLD: usize = 300;
+/// The transform takes a square of at least this many limbs.
+pub const SQR_NTT_THRESHOLD: usize = 900;
+/// The transform on whole numbers takes an operation that the one on vectors can't, from this many limbs.
+const LONG_NTT_THRESHOLD: usize = 10500;
 
 /// Which algorithm a caller asks for. `Auto` is the one to use, and the others are for tests and timing.
 #[derive(Clone, Copy, PartialEq)]
@@ -44,6 +45,8 @@ pub enum Algorithm {
     Karatsuba,
     Toom3,
     Ntt,
+    /// The transform on vectors, or `Ntt` for operands that are too long for it.
+    Lanes,
 }
 
 /// How much scratch the recursion needs for operands of at most `n` limbs.
@@ -58,10 +61,27 @@ pub fn scratch_len(n: usize) -> usize {
     total
 }
 
-/// Whether the transform takes an operation of `n` limbs, given where it starts on one thread and on
-/// more. It asks for the threads only where that decides.
-fn transforms(n: usize, alone: usize, threaded: usize) -> bool {
-    n >= alone || (n >= threaded && pool::threads() > 1)
+/// Whether a transform takes a product, given the length of the shorter operand from which it leads.
+fn transforms(a: &[u64], b: &[u64], from: usize) -> bool {
+    b.len() >= from && (b.len() >= LONG_NTT_THRESHOLD || lanes::takes(a.len(), b.len()))
+}
+
+/// `r = a · b`, by the transform that takes operands of these lengths.
+fn transform(r: &mut [u64], a: &[u64], b: &[u64]) {
+    if lanes::takes(a.len(), b.len()) {
+        lanes::product(r, a, Some(b));
+    } else {
+        ntt::mul(r, a, b);
+    }
+}
+
+/// `r = a · a`, by the transform that takes an operand of this length.
+fn transform_square(r: &mut [u64], a: &[u64]) {
+    if lanes::takes(a.len(), a.len()) {
+        lanes::product(r, a, None);
+    } else {
+        ntt::sqr(r, a);
+    }
 }
 
 /// `r = a · b`, by the recursion. The scratch is at least `scratch_len` of the longer operand.
@@ -70,13 +90,13 @@ pub(crate) fn mul_rec(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) 
     if b.len() < KARATSUBA_THRESHOLD {
         mul_basecase(r, a, b);
     } else if b.len() <= (a.len() + 1) / 2 {
-        if transforms(b.len(), NTT_LOPSIDED_THRESHOLD, NTT_THREADED_LOPSIDED_THRESHOLD) {
-            ntt::mul(r, a, b);
+        if transforms(a, b, NTT_LOPSIDED_THRESHOLD) {
+            transform(r, a, b);
         } else {
             karatsuba::unbalanced(r, a, b, scratch);
         }
-    } else if transforms(b.len(), NTT_THRESHOLD, NTT_THREADED_THRESHOLD) {
-        ntt::mul(r, a, b);
+    } else if transforms(a, b, NTT_THRESHOLD) {
+        transform(r, a, b);
     } else if b.len() >= TOOM3_THRESHOLD && b.len() > 2 * ((a.len() + 2) / 3) {
         toom3::mul(r, a, b, false, scratch);
     } else {
@@ -88,8 +108,8 @@ pub(crate) fn mul_rec(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) 
 pub(crate) fn sqr_rec(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
     if a.len() < SQR_KARATSUBA_THRESHOLD {
         sqr_basecase(r, a);
-    } else if transforms(a.len(), SQR_NTT_THRESHOLD, SQR_NTT_THREADED_THRESHOLD) {
-        ntt::sqr(r, a);
+    } else if transforms(a, a, SQR_NTT_THRESHOLD) {
+        transform_square(r, a);
     } else if a.len() >= SQR_TOOM3_THRESHOLD {
         toom3::mul(r, a, a, true, scratch);
     } else {
@@ -112,6 +132,7 @@ pub fn threads() -> usize {
 /// timing: the first two are each a power of two of at least 4, and any may be 0 for what it starts as. They change the time and not the product.
 pub fn set_transform_lengths(truncated: usize, matrix: usize, threaded: usize) {
     ntt::set_lengths(truncated, matrix, threaded);
+    lanes::set_threaded(threaded);
 }
 
 /// `r = a · b`, where `r` has as many limbs as `a` and `b` together.
@@ -119,6 +140,11 @@ pub fn mul_into(r: &mut [u64], a: &[u64], b: &[u64])
     requires room { length r.old ≡ length a.now + length b.now }
     ensures product { Multiplies a.now b.now r.new }
 {
+    if a.len().min(b.len()) < KARATSUBA_THRESHOLD {
+        // No recursion, so no scratch: its memory would take longer than a short product does.
+        mul_basecase(r, a, b);
+        return;
+    }
     let mut scratch = vec![0; scratch_len(a.len().max(b.len()))];
     mul_rec(r, a, b, &mut scratch);
 }
@@ -128,6 +154,10 @@ pub fn sqr_into(r: &mut [u64], a: &[u64])
     requires room { length r.old ≡ length a.now + length a.now }
     ensures square { Squares a.now r.new }
 {
+    if a.len() < SQR_KARATSUBA_THRESHOLD {
+        sqr_basecase(r, a);
+        return;
+    }
     let mut scratch = vec![0; scratch_len(a.len())];
     sqr_rec(r, a, &mut scratch);
 }
@@ -170,6 +200,7 @@ pub fn mul_by(algorithm: Algorithm, a: &[u64], b: &[u64]) -> Vec<u64>
         }
         Algorithm::Toom3 => toom3::mul(&mut r, a, b, false, &mut scratch),
         Algorithm::Ntt => ntt::mul(&mut r, a, b),
+        Algorithm::Lanes => transform(&mut r, a, b),
     }
     r
 }
@@ -186,6 +217,7 @@ pub fn sqr_by(algorithm: Algorithm, a: &[u64]) -> Vec<u64>
         Algorithm::Karatsuba => karatsuba::sqr(&mut r, a, &mut scratch),
         Algorithm::Toom3 => toom3::mul(&mut r, a, a, true, &mut scratch),
         Algorithm::Ntt => ntt::sqr(&mut r, a),
+        Algorithm::Lanes => transform_square(&mut r, a),
     }
     r
 }

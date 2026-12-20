@@ -4,6 +4,8 @@
 
 ## Rattle
 
+These times are from before the transform on vectors, the prime swing for factorials and the sliding windows for powers. [The next section](#since-then) has what those changed.
+
 These are times of Rattle's own code, at `-O3` as one program, from `tools/unproved.py` and `tools/bench.py --rattle`. **The build has no proofs**, so the kernels ran their loops in Rattle and not their machine code. The machine was a Google Cloud c3d-highcpu-16, with 16 threads of an AMD EPYC 9B14. The C++ library is revision `e7a9cfd`, built by GCC 13.3 for the CPU, with its assembly kernels. GNU MP is Ubuntu's 6.3.0. Every result was equal in all three.
 
 Each ratio is the geometric mean over the sizes in the tables below, and above 1 is slower. GNU MP always has one thread.
@@ -28,6 +30,24 @@ Each ratio is the geometric mean over the sizes in the tables below, and above 1
 - On one thread, products are level with the C++ library's up to about 4,096 limbs and take half to three quarters as long from 16,384. GNU MP is ahead of both from 4 limbs, by 1.3 to 2.9 times.
 - With threads, products from 16,384 limbs take 0.4 to 0.6 times as long as GNU MP's one thread.
 - The C++ library answers small factorials by a shorter path, which is most of that row.
+
+### Since then
+
+**These are not times of an x86-64 processor.** They are from Docker on an Apple M1 Max, where Rosetta runs x86-64 code and carries out each AVX2 instruction in parts, so the transform on vectors should gain more on a real one. All columns are from the same container, on one thread, and all results were equal. Each number is a time divided by the C++ library's, and above 1 is slower.
+
+| Operation | Sizes | Before | Now | Now, over GMP |
+|---|---|---:|---:|---:|
+| `powmod` | 1 to 64 limbs | 1.13 | 0.58 | 1.08 |
+| `factorial` | 20 to 100,000 | 6.16 | 0.70 | 0.74 |
+| `binomial` | 100 to 100,000 | 1.45 | 0.73 | 1.43 |
+| `mul` | 256 to 262,144 limbs | 0.90 | 0.63 | 1.00 |
+| `sqr` | 256 to 262,144 limbs | 0.72 | 0.49 | 1.07 |
+| `div` | by 512 to 65,536 limbs | 1.08 | 0.86 | 1.51 |
+| `gcd` | 1,024 to 16,384 limbs | 1.04 | 0.90 | 2.50 |
+
+- The transform on vectors takes about half as long as the one on whole numbers there, and a quarter as long as plain Rust on the M1 Max itself.
+- Below 800 limbs, products run the same code as before.
+- The first product on threads also starts them, which took 20 to 40 ms there.
 
 ### What the new thresholds changed
 
