@@ -1,0 +1,197 @@
+-- The transform of `lanes` as a tree of polynomials. Node `j` of a level has a polynomial modulo `y^n - point r j`,
+-- where `r` is the table of roots, and its two halves are the nodes `2j` and `2j + 1` of the next level.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Forms use alike-mul, power-add, whole-power
+from Rattle.mul.specs.Polys use alike-add, alike-refl, alike-same, alike-scale, alike-sym, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-add, whole-mul, whole-neg
+from Rattle.mul.specs.Stages use Wholes, poly, poly-split, whole-poly
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from reals.Rational.Rat use neg, ℚ, ◌*◌, ◌+◌, ◌-◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- `x` for an even place and `- x` for an odd one.
+abbrev pub turn : ℕ → ℚ → ℚ
+turn zero x = x
+turn (suc k) x = neg x
+
+abbrev pub point : (r : ℕ → ℚ) → ℕ → ℚ
+point r j = turn (j % 2) (r (j / 2))
+
+-- The square of root `j` is the point of node `j`.
+abbrev pub Roots : (m n : ℕ) (r : ℕ → ℚ) → Type 0
+Roots m n r = (j : ℕ) → j < n → Whole (r j) × Alike m (r j * r j) (point r j)
+
+whole-turn : (k : ℕ) (x : ℚ) → Whole x → Whole (turn k x)
+whole-turn zero x h = h
+whole-turn (suc k) x h = whole-neg x h
+
+pub whole-point : (m n : ℕ) (r : ℕ → ℚ) (j : ℕ) → Roots m n r → j < 2 N.* n → Whole (point r j)
+whole-point m n r j roots h = whole-turn (j % 2) (r (j / 2)) (roots (j / 2) (omega h)).0
+
+-- The half of a polynomial of twice `n` coefficients that is modulo `y^n - p`.
+abbrev pub low : (p : ℚ) (n : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+low p n f i = f i + p * f (i N.+ n)
+
+-- What node `j`, `d` levels below a polynomial, has of it: `n` coefficients.
+abbrev pub red : (r : ℕ → ℚ) (n d j : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+red r n zero j f = f
+red r n (suc d) j f = low (point r j) n (red r (2 N.* n) d (j / 2) f)
+
+pub whole-red : (m k : ℕ) (r : ℕ → ℚ) (n d j : ℕ) (f : ℕ → ℚ) → Roots m k r → j < 2 N.* k → Wholes f → Wholes (red r n d j f)
+whole-red m k r n zero j f roots h hf i = hf i
+whole-red m k r n (suc d) j f roots h hf i =
+    let up = whole-red m k r (2 N.* n) d (j / 2) f roots (omega h) hf in
+    whole-add _ _ (up i) (whole-mul _ _ (whole-point m k r j roots h) (up (i N.+ n)))
+
+shifted : (k n o : ℕ) (f : ℕ → ℚ) (z : ℚ) → poly k (λ i. f (i N.+ n)) o z ≡ poly k f (o N.+ n) z
+shifted zero n o f z = refl
+shifted (suc k) n o f z =
+    let next : suc o N.+ n ≡ suc (o N.+ n) = omega in
+    ap (λ (t : ℚ). f (o N.+ n) + z * t) (shifted k n (suc o) f z ∙ ap (λ (t : ℕ). poly k f t z) next)
+
+summed : (k o : ℕ) (f g : ℕ → ℚ) (p z : ℚ) → poly k (λ i. f i + p * g i) o z ≡ poly k f o z + p * poly k g o z
+summed zero o f g p z = ring (reify atom) unfold alike in tt
+summed (suc k) o f g p z = lin (multiple z (summed k (suc o) f g p z)) (reify atom) unfold follows in tt
+
+-- A half has the value of the whole wherever `z^n` is `p`.
+low-value :
+    (m n : ℕ) (p z : ℚ) (f : ℕ → ℚ) → Whole z → Wholes f → Alike m (power z n) p →
+    Alike m (poly n (low p n f) 0 z) (poly (2 N.* n) f 0 z)
+low-value m n p z f hz hf is =
+    let two : 2 N.* n ≡ n N.+ n = omega in
+    let split : poly (2 N.* n) f 0 z ≡ poly n f 0 z + power z n * poly n f (0 N.+ n) z = ap (λ (t : ℕ). poly t f 0 z) two ∙ poly-split n n f 0 z in
+    let high = poly n f (0 N.+ n) z in
+    let mine : poly n (low p n f) 0 z ≡ poly n f 0 z + high * p =
+        lin (summed n 0 f (λ i. f (i N.+ n)) p z & multiple p (shifted n n 0 f z)) (reify atom) unfold follows in tt in
+    alike-trans m _ _ _ (alike-same m _ _ mine)
+      (alike-trans m _ (poly n f 0 z + high * power z n) _
+        (alike-add m _ _ _ _ (alike-refl m _) (alike-scale m high _ _ (whole-poly n f (0 N.+ n) z hf hz) (alike-sym m _ _ is)))
+        (alike-same m _ _ (lin split (reify atom) unfold follows in tt)))
+
+turn-square : (k : ℕ) (x : ℚ) → turn k x * turn k x ≡ x * x
+turn-square zero x = refl
+turn-square (suc k) x = ring (reify atom) unfold alike in tt
+
+pub power-two : (z : ℚ) (n : ℕ) → power z (2 N.* n) ≡ power z n * power z n
+power-two z n = let two : 2 N.* n ≡ n N.+ n = omega in ap (power z) two ∙ power-add z n n
+
+-- A node has the value of the polynomial wherever its own modulus is zero.
+pub red-value :
+    (m k : ℕ) (r : ℕ → ℚ) (n d j : ℕ) (f : ℕ → ℚ) (z : ℚ) → Roots m k r → j < 2 N.* k → Wholes f → Whole z →
+    Alike m (power z n) (point r j) → Alike m (poly n (red r n d j f) 0 z) (poly (2 ^ d N.* n) f 0 z)
+red-value m k r n zero j f z roots h hf hz is = let one : 2 ^ 0 N.* n ≡ n = omega in alike-same m _ _ (sym (ap (λ (t : ℕ). poly t f 0 z) one))
+red-value m k r n (suc d) j f z roots h hf hz is =
+    let up = red r (2 N.* n) d (j / 2) f in
+    let hp = whole-point m k r j roots h in
+    let square : Alike m (power z (2 N.* n)) (point r (j / 2)) =
+        alike-trans m _ _ _ (alike-same m _ _ (power-two z n))
+          (alike-trans m _ _ _ (alike-mul m _ _ _ _ (whole-power z n hz) hp is is)
+            (alike-trans m _ _ _ (alike-same m _ _ (turn-square (j % 2) (r (j / 2)))) (roots (j / 2) (omega h)).1)) in
+    let size : 2 ^ d N.* (2 N.* n) ≡ 2 ^ suc d N.* n = omega (power-suc d, scaled-two (2 ^ d) n) in
+    alike-trans m _ _ _ (low-value m n (point r j) z up hz (whole-red m k r (2 N.* n) d (j / 2) f roots (omega h) hf) is)
+      (alike-trans m _ _ _ (red-value m k r (2 N.* n) d (j / 2) f z roots (omega h) hf hz square)
+        (alike-same m _ _ (ap (λ (t : ℕ). poly t f 0 z) size)))
+  where
+    power-suc : (d : ℕ) → 2 ^ suc d N.* n ≡ (2 N.* 2 ^ d) N.* n
+    power-suc d = ap (λ (t : ℕ). t N.* n) (omega)
+
+    scaled-two : (a b : ℕ) → a N.* (2 N.* b) ≡ (2 N.* a) N.* b
+    scaled-two a b = grind
+
+-- At the last level a node has one number, the polynomial's value at its point.
+pub leaf-value :
+    (m k : ℕ) (r : ℕ → ℚ) (d j : ℕ) (f : ℕ → ℚ) → Roots m k r → j < 2 N.* k → Wholes f →
+    Alike m (red r 1 d j f 0) (poly (2 ^ d) f 0 (point r j))
+leaf-value m k r d j f roots h hf =
+    let hz = whole-point m k r j roots h in
+    let one : 2 ^ d N.* 1 ≡ 2 ^ d = omega in
+    alike-trans m _ _ _ (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans m _ _ _ (red-value m k r 1 d j f (point r j) roots h hf hz (alike-same m _ _ (ring (reify atom) unfold alike in tt)))
+        (alike-same m _ _ (ap (λ (t : ℕ). poly t f 0 (point r j)) one)))
+
+-- `c` is the product of `a` and `b` modulo `y^n - s`, so far as values tell.
+abbrev pub ProductAt : (m n : ℕ) (s : ℚ) (a b c : ℕ → ℚ) → Type 0
+ProductAt m n s a b c = (z : ℚ) → Whole z → Alike m (power z n) s → Alike m (poly n c 0 z) (poly n a 0 z * poly n b 0 z)
+
+-- So the products of the leaves are the leaves of the product.
+pub leaf-product :
+    (m k : ℕ) (r : ℕ → ℚ) (d j : ℕ) (a b c : ℕ → ℚ) → Roots m k r → j < 2 N.* k → Wholes a → Wholes b → Wholes c →
+    ProductAt m (2 ^ d) (point r (j / 2 ^ d)) a b c → Alike m (power (point r j) (2 ^ d)) (point r (j / 2 ^ d)) →
+    Alike m (red r 1 d j a 0 * red r 1 d j b 0) (red r 1 d j c 0)
+leaf-product m k r d j a b c roots h ha hb hc product on =
+    let hz = whole-point m k r j roots h in
+    alike-trans m _ _ _
+      (alike-mul m _ _ _ _ (whole-red m k r 1 d j a roots h ha 0) (whole-poly (2 ^ d) b 0 _ hb hz) (leaf-value m k r d j a roots h ha) (leaf-value m k r d j b roots h hb))
+      (alike-trans m _ _ _ (alike-sym m _ _ (product _ hz on)) (alike-sym m _ _ (leaf-value m k r d j c roots h hc)))
+
+-- ---- Two levels at once, as `Lanes::split` takes them
+
+second-sign : (a b c d p q : ℚ) → (a + p * b) + neg q * (c + p * d) ≡ (a + p * b) - q * (c + p * d)
+second-sign a b c d p q = ring (reify atom) unfold alike in tt
+
+third-sign : (a b c d p q : ℚ) → (a + neg p * b) + q * (c + neg p * d) ≡ (a - p * b) + q * (c - p * d)
+third-sign a b c d p q = ring (reify atom) unfold alike in tt
+
+fourth-sign : (a b c d p q : ℚ) → (a + neg p * b) + neg q * (c + neg p * d) ≡ (a - p * b) - q * (c - p * d)
+fourth-sign a b c d p q = ring (reify atom) unfold alike in tt
+
+-- The entries of the four halves of halves, from those of the quarters.
+pub split-value :
+    (r : ℕ → ℚ) (n d j i : ℕ) (f : ℕ → ℚ) (s t it : ℚ) → s ≡ r j → t ≡ r (2 N.* j) → it ≡ r (2 N.* j N.+ 1) →
+    let g = red r (4 N.* n) d j f in
+    let e = g i + s * g (i N.+ 2 N.* n) in
+    let o = g (i N.+ n) + s * g (i N.+ 3 N.* n) in
+    let e' = g i - s * g (i N.+ 2 N.* n) in
+    let o' = g (i N.+ n) - s * g (i N.+ 3 N.* n) in
+    (red r n (suc (suc d)) (4 N.* j) f i ≡ e + t * o) × (red r n (suc (suc d)) (4 N.* j N.+ 1) f i ≡ e - t * o)
+    × (red r n (suc (suc d)) (4 N.* j N.+ 2) f i ≡ e' + it * o') × (red r n (suc (suc d)) (4 N.* j N.+ 3) f i ≡ e' - it * o')
+split-value r n d j i f s t it is-s is-t is-it =
+    (one (4 N.* j) (2 N.* j) 0 0 omega omega omega omega ∙ plain is-s is-t,
+      one (4 N.* j N.+ 1) (2 N.* j) 1 0 omega omega omega omega ∙ taken is-s is-t,
+      one (4 N.* j N.+ 2) (2 N.* j N.+ 1) 0 1 omega omega omega omega ∙ turned is-s is-it,
+      one (4 N.* j N.+ 3) (2 N.* j N.+ 1) 1 1 omega omega omega omega ∙ both is-s is-it)
+  where
+    g : ℕ → ℚ
+    g = red r (4 N.* n) d j f
+
+    -- Node `c` is child `u` of node `h`, which is child `v` of node `j`.
+    one : (c h u v : ℕ) → c % 2 ≡ u → c / 2 ≡ h → h % 2 ≡ v → h / 2 ≡ j →
+        red r n (suc (suc d)) c f i
+        ≡ (g i + turn v (r j) * g (i N.+ 2 N.* n)) + turn u (r h) * (g (i N.+ n) + turn v (r j) * g (i N.+ 3 N.* n))
+    one c h u v cu ch hv hj =
+        let four : 2 N.* (2 N.* n) ≡ 4 N.* n = omega in
+        let three : (i N.+ n) N.+ 2 N.* n ≡ i N.+ 3 N.* n = omega in
+        let up : (c / 2) / 2 ≡ j = ap (λ (x : ℕ). x / 2) ch ∙ hj in
+        let side : point r (c / 2) ≡ turn v (r j) = ap₂ (λ (x : ℕ) (y : ℕ). turn x (r y)) (ap (λ (x : ℕ). x % 2) ch ∙ hv) up in
+        let mine : point r c ≡ turn u (r h) = ap₂ (λ (x : ℕ) (y : ℕ). turn x (r y)) cu ch in
+        let same : (k : ℕ) → red r (2 N.* (2 N.* n)) d ((c / 2) / 2) f k ≡ g k = λ k. ap₂ (λ (x y : ℕ). red r x d y f k) four up in
+        ap₂ (λ (p q : ℚ). (red r (2 N.* (2 N.* n)) d ((c / 2) / 2) f i + p * red r (2 N.* (2 N.* n)) d ((c / 2) / 2) f (i N.+ 2 N.* n))
+            + q * (red r (2 N.* (2 N.* n)) d ((c / 2) / 2) f (i N.+ n) + p * red r (2 N.* (2 N.* n)) d ((c / 2) / 2) f ((i N.+ n) N.+ 2 N.* n))) side mine
+        ∙ lin (same i & multiple (turn v (r j)) (same (i N.+ 2 N.* n)) & multiple (turn u (r h)) (same (i N.+ n))
+            & multiple (turn u (r h) * turn v (r j)) (same ((i N.+ n) N.+ 2 N.* n) ∙ ap g three)) (reify atom) unfold follows in tt
+
+    A : ℚ
+    A = g i
+
+    B : ℚ
+    B = g (i N.+ 2 N.* n)
+
+    C : ℚ
+    C = g (i N.+ n)
+
+    D : ℚ
+    D = g (i N.+ 3 N.* n)
+
+    plain : s ≡ r j → t ≡ r (2 N.* j) → (A + r j * B) + r (2 N.* j) * (C + r j * D) ≡ (A + s * B) + t * (C + s * D)
+    plain x y = sym (ap₂ (λ (p q : ℚ). (A + p * B) + q * (C + p * D)) x y)
+
+    taken : s ≡ r j → t ≡ r (2 N.* j) → (A + r j * B) + neg (r (2 N.* j)) * (C + r j * D) ≡ (A + s * B) - t * (C + s * D)
+    taken x y = second-sign A B C D (r j) (r (2 N.* j)) ∙ sym (ap₂ (λ (p q : ℚ). (A + p * B) - q * (C + p * D)) x y)
+
+    turned : s ≡ r j → it ≡ r (2 N.* j N.+ 1) → (A + neg (r j) * B) + r (2 N.* j N.+ 1) * (C + neg (r j) * D) ≡ (A - s * B) + it * (C - s * D)
+    turned x y = third-sign A B C D (r j) (r (2 N.* j N.+ 1)) ∙ sym (ap₂ (λ (p q : ℚ). (A - p * B) + q * (C - p * D)) x y)
+
+    both : s ≡ r j → it ≡ r (2 N.* j N.+ 1) → (A + neg (r j) * B) + neg (r (2 N.* j N.+ 1)) * (C + neg (r j) * D) ≡ (A - s * B) - it * (C - s * D)
+    both x y = fourth-sign A B C D (r j) (r (2 N.* j N.+ 1)) ∙ sym (ap₂ (λ (p q : ℚ). (A - p * B) - q * (C - p * D)) x y)

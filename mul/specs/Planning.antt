@@ -1,0 +1,388 @@
+-- The pieces that `plan` chooses.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul.specs.Nodes use some-power
+from Rattle.mul.specs.Pieces use Chained, Planned, Served, offset, round-of
+from Rattle.mul.specs.Leaves use is-inside
+from Rattle.mul.specs.Plans use inner-same
+from Rattle.mul.specs.Polys use power
+from Rattle.mul.specs.Residues use Whole
+from Rattle.mul.specs.Tables use Rooted
+from Rattle.mul.specs.Vectors use Setting, lane
+from RattleFloats.Ieee use Float
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Value use val
+from std.Bool use false, true
+from RattleFloats.Solve.Rat use atom, follows, lin
+from native.List use get_elem?, length, length-append
+from native.Nat use mul-le-mul
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙
+from std.List use List, [], ◌++◌, ◌∷◌
+use std.Option
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub power-sum : (a b : ℕ) → 2 ^ (a + b) ≡ 2 ^ a * 2 ^ b
+power-sum zero b = omega
+power-sum (suc a) b = let ih = power-sum a b in let flat : 2 * 2 ^ a * 2 ^ b ≡ 2 * (2 ^ a * 2 ^ b) = grind in omega (ih, flat)
+
+doubled : (e : ℕ) → 2 ^ suc e ≡ 2 * 2 ^ e
+doubled e = omega
+
+-- A smaller power of two divides a larger one.
+pub between : (a b : ℕ) → 2 ^ a ≤ 2 ^ b → (d : ℕ) × (b ≡ a + d)
+between zero b h = (b, omega)
+between (suc a) zero h = absurd (omega (h, some-power a))
+between (suc a) (suc b) h = let (d, is) = between a b (omega h) in (d, omega is)
+
+pub exponent-most : (a b : ℕ) → 2 ^ a < 2 * 2 ^ b → 2 ^ a ≤ 2 ^ b
+exponent-most zero b h = omega (some-power b)
+exponent-most (suc a) zero h = absurd (omega (h, some-power a))
+exponent-most (suc a) (suc b) h = omega (exponent-most a b (omega h))
+
+pub turns-one : (node e : ℕ) → node < 2 → (node ≡ 0) ⊎ (1 ≤ e) → power (round-of node) (2 ^ e) ≡ 𝟙
+turns-one zero e small side = ones (2 ^ e)
+  where
+    ones : (n : ℕ) → power 𝟙 n ≡ 𝟙
+    ones zero = refl
+    ones (suc n) = lin (ones n) (reify atom) unfold follows in tt
+turns-one (suc zero) zero small side = absurd (elim side [ inl h ↦ omega h | inr h ↦ omega h ])
+turns-one (suc zero) (suc e) small side = ap (power (neg 𝟙)) (doubled e) ∙ twos (2 ^ e)
+  where
+    twos : (n : ℕ) → power (neg 𝟙) (2 * n) ≡ 𝟙
+    twos zero = refl
+    twos (suc n) =
+        let next : 2 * suc n ≡ suc (suc (2 * n)) = omega in
+        ap (power (neg 𝟙)) next ∙ (lin (twos n) (reify atom) unfold follows in tt)
+turns-one (suc (suc k)) e small side = absurd (omega small)
+
+-- ---- Lists with one more at the end
+
+pub last-read : {A : Type 0} (ps : List A) (x p : A) (i : ℕ) → get_elem? (ps ++ (x ∷ [])) i ≡ some p → (get_elem? ps i ≡ some p × (i < length ps)) ⊎ ((i ≡ length ps) × (p ≡ x))
+last-read [] x p zero is = inr (refl, some-same is)
+  where
+    some-same : {A : Type 0} {x y : A} → some x ≡ some y → y ≡ x
+    some-same {x = x} h = sym (ap (λ o. elim o [ some v ↦ v | std.Option.none ↦ x ]) h)
+last-read [] x p (suc i) is = absurd (grind is)
+last-read (y ∷ ps) x p zero is = inl (is, omega)
+last-read (y ∷ ps) x p (suc i) is = elim (last-read ps x p i is) [ inl (h, less) ↦ inl (h, omega less) | inr (h, same) ↦ inr (omega h, same) ]
+
+pub offset-low : {A : Type 0} (len : A → ℕ) (ps : List A) (x : A) (i : ℕ) → i ≤ length ps → offset len (ps ++ (x ∷ [])) i ≡ offset len ps i
+offset-low len ps x zero h = refl
+offset-low len [] x (suc i) h = absurd (omega h)
+offset-low len (p ∷ ps) x (suc i) h = ap (λ (t : ℕ). len p + t) (offset-low len ps x i (omega h))
+
+pub offset-end : {A : Type 0} (len : A → ℕ) (ps : List A) (x : A) → offset len (ps ++ (x ∷ [])) (length ps + 1) ≡ offset len ps (length ps) + len x
+offset-end len [] x = omega
+offset-end len (p ∷ ps) x =
+    let place : length (p ∷ ps) + 1 ≡ suc (length ps + 1) = omega in
+    ap (offset len (p ∷ (ps ++ (x ∷ [])))) place ∙ ap (λ (t : ℕ). len p + t) (offset-end len ps x) ∙ sum (len p) (offset len ps (length ps)) (len x)
+  where
+    sum : (a b c : ℕ) → a + (b + c) ≡ a + b + c
+    sum a b c = omega
+
+-- ---- The state of the loop
+
+-- The pieces so far leave room for `M` vectors after them, and each is a number of times as long.
+pub record Building {A : Type 0} (len node : A → ℕ) (ps : List A) (least M : ℕ) : Type 0 where
+  pub unit : (k : ℕ) × (M ≡ least * 2 ^ k)
+  pub each : (i : ℕ) (p : A) → get_elem? ps i ≡ some p →
+      (node p ≡ 1) × ((e : ℕ) × (len p ≡ M * 2 ^ e)) × (len p ≤ 2 ^ 24) × (offset len ps (length ps) + M ≤ offset len ps i + 2 * len p)
+  pub pairs : (i j : ℕ) (p q : A) → i < j → get_elem? ps i ≡ some p → get_elem? ps j ≡ some q → (t : ℕ) × (len p ≡ t * len q) × (power (round-of (node q)) t ≡ 𝟙)
+
+pub record Plan {A : Type 0} (len node : A → ℕ) (ps : List A) (terms least : ℕ) : Type 0 where
+  pub planned : Planned len node ps
+  pub chained : Chained len node ps
+  pub some-piece : 0 < length ps
+  pub covered : terms ≤ 4 * offset len ps (length ps)
+  pub small : (i : ℕ) (p : A) → get_elem? ps i ≡ some p → len p ≤ 2 ^ 24
+  pub rows : (i : ℕ) (p : A) → get_elem? ps i ≡ some p → (e : ℕ) × (len p ≡ least * 2 ^ e)
+
+pub building-none : {A : Type 0} (len node : A → ℕ) (least k : ℕ) → Building len node [] least (least * 2 ^ k)
+building-none len node least k = record { unit = (k, refl); each = λ i p is. absurd (grind is); pairs = λ i j p q less is is'. absurd (grind is); }
+
+times-powers : (l a b : ℕ) → l * 2 ^ a * 2 ^ b ≡ l * 2 ^ (a + b)
+times-powers l a b = let s = power-sum a b in let flat : l * 2 ^ a * 2 ^ b ≡ l * (2 ^ a * 2 ^ b) = grind in flat ∙ ap (λ (t : ℕ). l * t) (sym s)
+
+-- The shortest length from `left` on is no longer than any other such length.
+pub shortest : (least left k e : ℕ) → 0 < least → left ≤ least * 2 ^ k → (e ≡ 0) ⊎ (least * 2 ^ e < 2 * left) → (d : ℕ) × (least * 2 ^ k ≡ least * 2 ^ e * 2 ^ d)
+shortest least left k e some-least room side =
+    let most : 2 ^ e ≤ 2 ^ k = elim side [
+            inl none ↦ omega (ap (λ (t : ℕ). 2 ^ t) none, some-power k)
+          | inr less ↦ exponent-most e k (cancel (2 ^ e) (2 * 2 ^ k) (let flat : least * (2 * 2 ^ k) ≡ 2 * (least * 2 ^ k) = grind in omega (less, room, flat)))
+          ] in
+    let (d, is) = between e k most in
+    (d, ap (λ (t : ℕ). least * 2 ^ t) is ∙ sym (times-powers least e d))
+  where
+    cancel : (x y : ℕ) → least * x < least * y → x < y
+    cancel x y h = elim (side' x y) [ inl less ↦ less | inr more ↦ let up : least * y ≤ least * x = mul-le-mul (le-self least) more in absurd (omega (h, up)) ]
+      where
+        side' : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+        side' x y = omega
+
+        le-self : (n : ℕ) → n ≤ n
+        le-self n = omega
+
+mod _ {A : Type 0} (len node : A → ℕ) (ps : List A) (x : A) (least left M e : ℕ) (a : ℕ) (four : least ≡ 4 * 2 ^ a) (building : Building len node ps least M) (room : left ≤ M)
+    (small : left ≤ 2 ^ 24) (least-small : least ≤ 2 ^ 24) (tight : (e ≡ 0) ⊎ (least * 2 ^ e < 2 * left)) where
+
+  L : ℕ
+  L = least * 2 ^ e
+
+  positive : 0 < least
+  positive = omega (four, some-power a)
+
+  divides : (d : ℕ) × (M ≡ L * 2 ^ d)
+  unfolding L
+  divides =
+      let (k, is) = building.unit in
+      let (d, same) = shortest least left k e positive (omega (room, is)) tight in
+      (d, is ∙ same)
+
+  -- A power of two that is less than twice 2^24 is at most that.
+  pub length-small : least * 2 ^ e ≤ 2 ^ 24
+  length-small = elim tight [
+        inl none ↦ let one : least * 2 ^ e ≡ least = ap (λ (t : ℕ). least * 2 ^ t) none ∙ omega in omega (one, least-small)
+      | inr less ↦
+          let is : least * 2 ^ e ≡ 4 * 2 ^ (a + e) = let flat : 4 * 2 ^ a * 2 ^ e ≡ 4 * 2 ^ (a + e) = times-powers 4 a e in ap (λ (t : ℕ). t * 2 ^ e) four ∙ flat in
+          let up : 2 ^ (a + e) ≤ 2 ^ 22 = exponent-most (a + e) 22 (omega (is, less, small)) in
+          omega (is, up)
+      ]
+
+  -- One more piece, of half the length.
+  pub building-next : 2 * least ≤ least * 2 ^ e → node x ≡ 1 → 2 * len x ≡ least * 2 ^ e → Building len node (ps ++ (x ∷ [])) least (len x)
+  unfolding L
+  building-next long one half =
+      let (e', is-e) = more-than-one e long in
+      let mine : len x ≡ least * 2 ^ e' =
+            let up : least * 2 ^ e ≡ 2 * (least * 2 ^ e') = let flat : least * (2 * 2 ^ e') ≡ 2 * (least * 2 ^ e') = grind in ap (λ (t : ℕ). least * 2 ^ t) is-e ∙ ap (λ (t : ℕ). least * t) (doubled e') ∙ flat in omega (up, half) in
+      let (d, whole) = divides in
+      let M-is : M ≡ 2 * len x * 2 ^ d = whole ∙ ap (λ (t : ℕ). t * 2 ^ d) (sym half) in
+      let M-long : 2 * len x ≤ M = let up : 2 * len x * 1 ≤ 2 * len x * 2 ^ d = mul-le-mul (le-self (2 * len x)) (some-power' d) in omega (up, M-is) in
+      let count : length (ps ++ (x ∷ [])) ≡ length ps + 1 = length-append ps (x ∷ []) in
+      let total : offset len (ps ++ (x ∷ [])) (length (ps ++ (x ∷ []))) ≡ offset len ps (length ps) + len x = ap (offset len (ps ++ (x ∷ []))) count ∙ offset-end len ps x in
+      let many : (i : ℕ) (p : A) → get_elem? ps i ≡ some p → (g : ℕ) × (len p ≡ len x * 2 ^ suc g) = λ i p here.
+            let (_, (f, times), _, _) = building.each i p here in
+            let flat : 2 * len x * 2 ^ d * 2 ^ f ≡ len x * (2 * (2 ^ d * 2 ^ f)) = grind in
+            (d + f, times ∙ ap (λ (t : ℕ). t * 2 ^ f) M-is ∙ flat ∙ ap (λ (t : ℕ). len x * (2 * t)) (sym (power-sum d f)) ∙ ap (λ (t : ℕ). len x * t) (sym (doubled (d + f)))) in
+      record {
+        unit = (e', mine);
+        each = λ i p is. elim (last-read ps x p i is) [
+            inl (here, inside) ↦
+              let (one', (f, times), under, after) = building.each i p here in
+              let (g, again) = many i p here in
+              (one', (suc g, again), under, omega (after, total, M-long, offset-low len ps x i (omega inside)))
+          | inr (at, same) ↦
+              let it : len p ≡ len x = ap len same in
+              (ap node same ∙ one, (0, it ∙ omega), omega (it, half, length-small), omega (it, total, ap (offset len (ps ++ (x ∷ []))) at, offset-low len ps x (length ps) (le-self (length ps))))
+          ];
+        pairs = λ i j p q less is-p is-q. elim (last-read ps x p i is-p) [
+            inr (at, _) ↦ absurd (elim (last-read ps x q j is-q) [ inl (_, inside) ↦ omega (at, less, inside) | inr (at', _) ↦ omega (at, less, at') ])
+          | inl (here, inside) ↦ elim (last-read ps x q j is-q) [
+                inl (there, inside') ↦ building.pairs i j p q less here there
+              | inr (_, same) ↦
+                  let (g, again) = many i p here in
+                  (2 ^ suc g, again ∙ swap (len x) (2 ^ suc g) ∙ ap (λ (t : ℕ). 2 ^ suc g * t) (sym (ap len same)), turns-one (node q) (suc g) (omega (ap node same, one)) (inr omega))
+              ]
+          ];
+      }
+    where
+      swap : (x y : ℕ) → x * y ≡ y * x
+      swap x y = grind
+
+      le-self : (n : ℕ) → n ≤ n
+      le-self n = omega
+
+      some-power' : (d : ℕ) → 1 ≤ 2 ^ d
+      some-power' d = omega (some-power d)
+
+      more-than-one : (e : ℕ) → 2 * least ≤ least * 2 ^ e → (e' : ℕ) × (e ≡ suc e')
+      more-than-one zero h = absurd (omega (h, positive))
+      more-than-one (suc e') h = (e', refl)
+
+  -- The last piece.
+  pub plan-end : (terms : ℕ) → node x ≡ 0 → len x ≡ least * 2 ^ e → left ≤ least * 2 ^ e → terms ≤ 4 * (offset len ps (length ps) + left) → Plan len node (ps ++ (x ∷ [])) terms least
+  unfolding L
+  plan-end terms none long enough cover =
+      record {
+        planned = λ i p is. (four-of p (rows-of i p is), let n = node-of i p is in omega n);
+        chained = (pairs, after);
+        some-piece = omega count;
+        covered = omega (cover, total, enough, long);
+        small = λ i p is. elim (last-read ps x p i is) [ inl (here, _) ↦ (building.each i p here).2 | inr (_, same) ↦ omega (ap len same, long, length-small) ];
+        rows = rows-of;
+      }
+    where
+      count : length (ps ++ (x ∷ [])) ≡ length ps + 1
+      count = length-append ps (x ∷ [])
+
+      total : offset len (ps ++ (x ∷ [])) (length (ps ++ (x ∷ []))) ≡ offset len ps (length ps) + len x
+      total = ap (offset len (ps ++ (x ∷ []))) count ∙ offset-end len ps x
+
+      rows-of : (i : ℕ) (p : A) → get_elem? (ps ++ (x ∷ [])) i ≡ some p → (f : ℕ) × (len p ≡ least * 2 ^ f)
+      rows-of i p is = elim (last-read ps x p i is) [
+            inl (here, _) ↦
+              let (k, unit) = building.unit in
+              let (_, (f, times), _, _) = building.each i p here in
+              (k + f, times ∙ ap (λ (t : ℕ). t * 2 ^ f) unit ∙ times-powers least k f)
+          | inr (_, same) ↦ (e, ap len same ∙ long)
+          ]
+
+      four-of : (p : A) → ((f : ℕ) × (len p ≡ least * 2 ^ f)) → (b : ℕ) × (len p ≡ 4 * 2 ^ b)
+      four-of p (f, is) = (a + f, is ∙ ap (λ (t : ℕ). t * 2 ^ f) four ∙ times-powers 4 a f)
+
+      node-of : (i : ℕ) (p : A) → get_elem? (ps ++ (x ∷ [])) i ≡ some p → node p ≤ 1
+      node-of i p is = elim (last-read ps x p i is) [ inl (here, _) ↦ omega (building.each i p here).0 | inr (_, same) ↦ omega (ap node same, none) ]
+
+      M-long : len x ≤ M
+      M-long = let (d, whole) = divides in let up : L * 1 ≤ L * 2 ^ d = mul-le-mul (le-self L) (some-power' d) in omega (up, whole, long)
+        where
+          le-self : (n : ℕ) → n ≤ n
+          le-self n = omega
+
+          some-power' : (d : ℕ) → 1 ≤ 2 ^ d
+          some-power' d = omega (some-power d)
+
+      after : (i : ℕ) (p : A) → get_elem? (ps ++ (x ∷ [])) i ≡ some p → offset len (ps ++ (x ∷ [])) (length (ps ++ (x ∷ []))) ≤ offset len (ps ++ (x ∷ [])) i + 2 * len p
+      after i p is = elim (last-read ps x p i is) [
+            inl (here, inside) ↦ omega ((building.each i p here).3, total, M-long, offset-low len ps x i (omega inside))
+          | inr (at, same) ↦ omega (ap len same, total, ap (offset len (ps ++ (x ∷ []))) at, offset-low len ps x (length ps) omega)
+          ]
+
+      pairs : (i j : ℕ) (p q : A) → i < j → get_elem? (ps ++ (x ∷ [])) i ≡ some p → get_elem? (ps ++ (x ∷ [])) j ≡ some q →
+          (node p ≡ 1) × ((t : ℕ) × (len p ≡ t * len q) × (power (round-of (node q)) t ≡ 𝟙))
+      pairs i j p q less is-p is-q = elim (last-read ps x p i is-p) [
+            inr (at, _) ↦ absurd (elim (last-read ps x q j is-q) [ inl (_, inside) ↦ omega (at, less, inside) | inr (at', _) ↦ omega (at, less, at') ])
+          | inl (here, inside) ↦
+              let (one, (f, times), _, _) = building.each i p here in
+              (one, elim (last-read ps x q j is-q) [
+                  inr (_, same) ↦
+                    let (d, whole) = divides in
+                    (2 ^ (d + f), times ∙ ap (λ (t : ℕ). t * 2 ^ f) whole ∙ times-powers (least * 2 ^ e) d f ∙ swap (least * 2 ^ e) (2 ^ (d + f)) ∙ ap (λ (t : ℕ). 2 ^ (d + f) * t) (sym long ∙ sym (ap len same)),
+                      turns-one (node q) (d + f) (omega (ap node same, none)) (inl (ap node same ∙ none)))
+                | inl (there, inside') ↦ building.pairs i j p q less here there
+                ])
+          ]
+        where
+          swap : (x y : ℕ) → x * y ≡ y * x
+          swap x y = grind
+
+-- ---- The roots that the pieces need
+
+-- A prime that is 1 more than a multiple of 2^26 has the roots for every piece.
+pub served :
+    {A : Type 0} (len node : A → ℕ) (ps : List A) (terms least m c count : ℕ) → Plan len node ps terms least → m ≡ c * 2 ^ 26 + 1 →
+    ((i : ℕ) (p : A) → get_elem? ps i ≡ some p → len p * (node p + 1) / 2 ≤ count) → Served len node ps m count
+served len node ps terms least m c count plan is enough i p here =
+    let ((a, four), _) = plan.planned i p here in
+    let small = plan.small i p here in
+    let most : 2 ^ a ≤ 2 ^ 22 = omega (four, small) in
+    let (d, sum) = between a 22 most in
+    let whole : 2 ^ 26 ≡ 2 ^ d * (4 * len p) =
+          let cut : 2 ^ 22 ≡ 2 ^ a * 2 ^ d = ap (λ (t : ℕ). 2 ^ t) sum ∙ power-sum a d in
+          let flat : 16 * (2 ^ a * 2 ^ d) ≡ 2 ^ d * (4 * (4 * 2 ^ a)) = grind in
+          let up : 2 ^ 26 ≡ 16 * 2 ^ 22 = omega in
+          up ∙ ap (λ (t : ℕ). 16 * t) cut ∙ flat ∙ ap (λ (t : ℕ). 2 ^ d * (4 * t)) (sym four) in
+    let assoc : c * (2 ^ d * (4 * len p)) ≡ c * 2 ^ d * (4 * len p) = grind in
+    let even : len p * (node p + 1) ≡ 2 * (2 * 2 ^ a * (node p + 1)) = let flat : 4 * 2 ^ a * (node p + 1) ≡ 2 * (2 * 2 ^ a * (node p + 1)) = grind in ap (λ (t : ℕ). t * (node p + 1)) four ∙ flat in
+    ((c * 2 ^ d, is ∙ ap (λ (t : ℕ). c * t + 1) whole ∙ ap (λ (t : ℕ). t + 1) assoc), omega (enough i p here, even))
+
+-- The prime of transform `k`.
+unfoldable pub prime_of : ℕ → ℕ
+prime_of zero = 1050501621743617
+prime_of (suc zero) = 1050500883546113
+prime_of (suc (suc k)) = 1050497595211777
+
+pub prime-shape : (k : ℕ) → (prime_of k ≤ 956 * 2 ^ 40) × (2 ^ 49 < prime_of k) × ((c : ℕ) × (prime_of k ≡ c * 2 ^ 26 + 1))
+unfolding prime_of
+prime-shape zero = (omega, omega, (15653694, omega))
+prime-shape (suc zero) = (omega, omega, (15653683, omega))
+prime-shape (suc (suc k)) = (omega, omega, (15653634, omega))
+
+-- What a transform is ready with.
+pub record Armed (m : ℕ) (minus inverse rounder prime : List Float) (roots back : List (List Float)) : Type 0 where
+  pub setting : Setting m minus inverse rounder
+  pub primes : (i : ℕ) → i < 4 → Good (lane prime i) × (val (lane prime i) ≡ nat m)
+  pub generator : ℚ
+  pub whole : Whole generator
+  pub forwards : Rooted m generator false roots
+  pub backwards : Rooted m generator true back
+
+-- Three transforms, ready for some pieces.
+abbrev pub Stocked :
+    {A P : Type 0} (prime : A → ℕ) (minus inverse rounder plain : A → List Float) (roots back : A → List (List Float)) (len node : P → ℕ) (ts : List A) (ps : List P) → Type 0
+Stocked {A = A} {P = P} prime minus inverse rounder plain roots back len node ts ps =
+    (k : ℕ) (t : A) → get_elem? ts k ≡ some t →
+    Armed (prime t) (minus t) (inverse t) (rounder t) (plain t) (roots t) (back t) × (prime t ≡ prime_of k) ×
+    ((i : ℕ) (p : P) → get_elem? ps i ≡ some p → (len p * (node p + 1) / 2 ≤ length (roots t)) × (len p * (node p + 1) / 2 ≤ length (back t)))
+
+-- What the outer loop of `plan` keeps.
+abbrev pub Planning : {A : Type 0} (len node : A → ℕ) (ps : List A) (terms least left : ℕ) → Type 0
+Planning len node ps terms least left = ((M : ℕ) × Building len node ps least M × (left ≤ M)) × (left ≤ 2 ^ 24) × (terms ≤ 4 * (offset len ps (length ps) + left))
+
+abbrev pub Doubling : (least left size : ℕ) → Type 0
+Doubling least left size = (e : ℕ) × (size ≡ least * 2 ^ e) × ((e ≡ 0) ⊎ (least * 2 ^ e < 2 * left))
+
+pub planning-start : {A : Type 0} (len node : A → ℕ) (terms least left a : ℕ) → least ≡ 4 * 2 ^ a → terms ≤ 2 ^ 26 → left ≡ (terms + 3) / 4 → Planning len node [] terms least left
+planning-start len node terms least left a four few is = ((least * 2 ^ 24, building-none len node least 24, omega (four, some-power a, few, is)), omega (few, is), omega is)
+
+pub doubling-next : (least left size : ℕ) → size < left → Doubling least left size → Doubling least left (size * 2)
+doubling-next least left size less (e, is, _) =
+    let up : least * 2 ^ suc e ≡ 2 * (least * 2 ^ e) = let flat : least * (2 * 2 ^ e) ≡ 2 * (least * 2 ^ e) = grind in ap (λ (t : ℕ). least * t) (doubled e) ∙ flat in
+    (suc e, omega (is, up), inr (omega (is, less, up)))
+
+pub doubling-long : (least left size : ℕ) → 0 < least → 2 * least ≤ size → Doubling least left size → (size < 2 * left) × (size ≡ 2 * (size / 2))
+doubling-long least left size some-least long (zero, is, _) = absurd (omega (is, long, some-least))
+doubling-long least left size some-least long (suc e, is, side) =
+    let up : least * 2 ^ suc e ≡ 2 * (least * 2 ^ e) = let flat : least * (2 * 2 ^ e) ≡ 2 * (least * 2 ^ e) = grind in ap (λ (t : ℕ). least * t) (doubled e) ∙ flat in
+    (elim side [ inl none ↦ absurd (omega none) | inr less ↦ omega (is, less) ], omega (is, up))
+
+pub planning-next :
+    {A : Type 0} (len node : A → ℕ) (ps : List A) (x : A) (terms least left size a : ℕ) → least ≡ 4 * 2 ^ a → least ≤ 2 ^ 24 → node x ≡ 1 → len x ≡ size / 2 → left ≤ size → 2 * least ≤ size →
+    Doubling least left size → Planning len node ps terms least left → Planning len node (ps ++ (x ∷ [])) terms least (left - size / 2)
+planning-next len node ps x terms least left size a four small one half enough long doubling ((M, building, room), few, cover) =
+    let (e, is, tight) = doubling in
+    let (less, even) = doubling-long least left size (omega (four, some-power a)) long doubling in
+    let count : length (ps ++ (x ∷ [])) ≡ length ps + 1 = length-append ps (x ∷ []) in
+    let total : offset len (ps ++ (x ∷ [])) (length (ps ++ (x ∷ []))) ≡ offset len ps (length ps) + len x = ap (offset len (ps ++ (x ∷ []))) count ∙ offset-end len ps x in
+    ((len x, building-next len node ps x least left M e a four building room few small tight (omega (long, is)) one (omega (half, even, is)), omega (half, enough, even)), omega few,
+      omega (cover, total, half, less, even))
+
+pub planning-end :
+    {A : Type 0} (len node : A → ℕ) (ps : List A) (x : A) (terms least left size a : ℕ) → least ≡ 4 * 2 ^ a → least ≤ 2 ^ 24 → node x ≡ 0 → len x ≡ size → left ≤ size →
+    Doubling least left size → Planning len node ps terms least left → Plan len node (ps ++ (x ∷ [])) terms least
+planning-end len node ps x terms least left size a four small none long enough (e, is, tight) ((M, building, room), few, cover) =
+    plan-end len node ps x least left M e a four building room few small tight terms none (long ∙ is) (omega (enough, is)) cover
+
+-- The count is enough for the first `i` pieces.
+abbrev pub Enough : {P : Type 0} (len node : P → ℕ) (ps : List P) (i count : ℕ) → Type 0
+Enough {P = P} len node ps i count = (j : ℕ) (p : P) → j < i → get_elem? ps j ≡ some p → len p * (node p + 1) / 2 ≤ count
+
+pub armed :
+    (k m q : ℕ) (minus inverse rounder plain : List Float) (roots back : List (List Float)) → m ≡ q → q ≡ prime_of k →
+    (q ≤ 956 * 2 ^ 40 → 2 ^ 49 < q → Setting q minus inverse rounder) → (q ≤ 956 * 2 ^ 40 → (i : ℕ) → i < 4 → Good (lane plain i) × (val (lane plain i) ≡ nat q)) →
+    (q ≤ 956 * 2 ^ 40 → 2 ^ 49 < q → (g : ℚ) × Whole g × Rooted q g false roots × Rooted q g true back) → Armed m minus inverse rounder plain roots back × (m ≡ prime_of k)
+armed k m q minus inverse rounder plain roots back same is setting primes rooted =
+    let (top, least, _) = prime-shape k in
+    let t : q ≤ 956 * 2 ^ 40 = omega (is, top) in
+    let l : 2 ^ 49 < q = omega (is, least) in
+    let (g, hg, there, again) = rooted t l in
+    (subst (λ (m : ℕ). Armed m minus inverse rounder plain roots back) (sym same)
+      record { setting = setting t l; primes = primes t; generator = g; whole = hg; forwards = there; backwards = again; },
+      same ∙ is)
+
+pub three : {A : Type 0} (P : ℕ → A → Type 0) (x y z : A) → P 0 x → P 1 y → P 2 z → (k : ℕ) (t : A) → get_elem? (x ∷ y ∷ z ∷ []) k ≡ some t → P k t
+three P x y z a b c zero t is = subst (P 0) (inner-same is) a
+three P x y z a b c (suc zero) t is = subst (P 1) (inner-same is) b
+three P x y z a b c (suc (suc zero)) t is = subst (P 2) (inner-same is) c
+three P x y z a b c (suc (suc (suc k))) t is = absurd (grind is)
+
+pub enough-for : {P : Type 0} (len node : P → ℕ) (ps : List P) (i count a b : ℕ) → length ps ≤ i → Enough len node ps i count → count ≤ a → count ≤ b →
+    (j : ℕ) (p : P) → get_elem? ps j ≡ some p → (len p * (node p + 1) / 2 ≤ a) × (len p * (node p + 1) / 2 ≤ b)
+enough-for len node ps i count a b over all ha hb j p is =
+    let h = all j p (omega (over, is-inside ps j p is)) is in (omega (h, ha), omega (h, hb))
+
+pub prime-values : (1050501621743617 ≡ prime_of 0) × (1050500883546113 ≡ prime_of 1) × (1050497595211777 ≡ prime_of 2)
+unfolding prime_of
+prime-values = (refl, refl, refl)

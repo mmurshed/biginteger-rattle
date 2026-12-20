@@ -1,0 +1,79 @@
+-- The loops of `lanes` that take the two halves of a slice of vectors together.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.mul.specs.Vectors use Vector, vector
+from RattleFloats.Ieee use Float
+from native.List use drop, get_elem?, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take, length, length-drop, length-take_of_le, set, take
+from reals.Rational.Rat use ℚ
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The first `h` vectors have the numbers `P`, and the next `h` the numbers `N`.
+abbrev pub Halves : (m : ℕ) (b : ℚ) (x : List (List Float)) (h : ℕ) (P N : ℕ → ℚ) → Type 0
+Halves m b x h P N = (k : ℕ) → k < h → Vector m b (vector x k) (λ j. P (4 * k + j)) × Vector m b (vector x (h + k)) (λ j. N (4 * k + j))
+
+-- The places below `i` are done, and the others as they were.
+abbrev pub Pair : (m : ℕ) (b : ℚ) (old x0 x1 : List (List Float)) (h i : ℕ) (P N : ℕ → ℚ) → Type 0
+Pair m b old x0 x1 h i P N =
+    (k : ℕ) → k < h → (k < i → Vector m b (vector x0 k) (λ j. P (4 * k + j)) × Vector m b (vector x1 k) (λ j. N (4 * k + j)))
+    × (i ≤ k → (vector x0 k ≡ vector old k) × (vector x1 k ≡ vector old (h + k)))
+
+pub halves-length : (h : ℕ) (old x0 x1 : List (List Float)) → length old ≡ 2 * h → x0 ≡ take h old → x1 ≡ drop h old → (length x0 ≡ h) × (length x1 ≡ h)
+halves-length h old x0 x1 size is0 is1 = (ap length is0 ∙ length-take_of_le h old (omega size), ap length is1 ∙ length-drop h old ∙ omega size)
+
+pub pair-start :
+    (m : ℕ) (b : ℚ) (old x0 x1 : List (List Float)) (h : ℕ) (P N : ℕ → ℚ) → x0 ≡ take h old → x1 ≡ drop h old → Pair m b old x0 x1 h 0 P N
+pair-start m b old x0 x1 h P N is0 is1 k inside =
+    (λ none. absurd (omega none), λ _. (ap (λ l. vector l k) is0 ∙ get_or-take h old k [] inside, ap (λ l. vector l k) is1 ∙ get_or-drop h old k []))
+
+pub pair-next :
+    (m : ℕ) (b : ℚ) (old x0 x1 : List (List Float)) (r0 r1 : List Float) (h i : ℕ) (P N : ℕ → ℚ) → length x0 ≡ h → length x1 ≡ h → i < h →
+    Vector m b r0 (λ j. P (4 * i + j)) → Vector m b r1 (λ j. N (4 * i + j)) → Pair m b old x0 x1 h i P N → Pair m b old (set x0 i r0) (set x1 i r1) h (i + 1) P N
+pair-next m b old x0 x1 r0 r1 h i P N l0 l1 inside new0 new1 before k less = (done, kept)
+  where
+    there0 : i ≢ k → vector (set x0 i r0) k ≡ vector x0 k
+    there0 other = get_or-set-ne x0 i k r0 [] other
+
+    there1 : i ≢ k → vector (set x1 i r1) k ≡ vector x1 k
+    there1 other = get_or-set-ne x1 i k r1 [] other
+
+    Done : ℕ → Type 0
+    Done k = Vector m b (vector (set x0 i r0) k) (λ j. P (4 * k + j)) × Vector m b (vector (set x1 i r1) k) (λ j. N (4 * k + j))
+
+    done : k < i + 1 → Done k
+    done h' = elim side [
+          inl is ↦ subst Done (sym is)
+              (subst (λ (l : List Float). Vector m b l (λ j. P (4 * i + j))) (sym (get_or-set_same x0 i r0 [] (omega (l0, inside)))) new0,
+                subst (λ (l : List Float). Vector m b l (λ j. N (4 * i + j))) (sym (get_or-set_same x1 i r1 [] (omega (l1, inside)))) new1)
+        | inr other ↦
+            let apart : i ≢ k = λ e. absurd (omega (e, other)) in
+            (subst (λ (l : List Float). Vector m b l (λ j. P (4 * k + j))) (sym (there0 apart)) ((before k less).0 other).0,
+              subst (λ (l : List Float). Vector m b l (λ j. N (4 * k + j))) (sym (there1 apart)) ((before k less).0 other).1)
+        ]
+      where
+        side : (k ≡ i) ⊎ (k < i)
+        side = omega h'
+
+    kept : i + 1 ≤ k → (vector (set x0 i r0) k ≡ vector old k) × (vector (set x1 i r1) k ≡ vector old (h + k))
+    kept h' =
+        let apart : i ≢ k = λ e. absurd (omega (e, h')) in
+        (there0 apart ∙ ((before k less).1 (omega h')).0, there1 apart ∙ ((before k less).1 (omega h')).1)
+
+pub pair-end :
+    (m : ℕ) (b : ℚ) (old new x0 x1 : List (List Float)) (h i : ℕ) (P N : ℕ → ℚ) → length x0 ≡ h → h ≤ i → new ≡ x0 ++ x1 →
+    Pair m b old x0 x1 h i P N → Halves m b new h P N
+pair-end m b old new x0 x1 h i P N l0 all back pair k inside =
+    (subst (λ (l : List Float). Vector m b l (λ j. P (4 * k + j))) (sym (ap (λ l. vector l k) back ∙ get_or-append x0 x1 [] k (omega (l0, inside)))) ((pair k inside).0 (omega (all, inside))).0,
+      subst (λ (l : List Float). Vector m b l (λ j. N (4 * k + j)))
+        (sym (ap (λ l. vector l (h + k)) back ∙ get_or-append_right x0 x1 [] (h + k) (omega l0) ∙ ap (vector x1) place)) ((pair k inside).0 (omega (all, inside))).1)
+  where
+    place : (h + k) - length x0 ≡ k
+    place = omega l0
+
+-- What every item of a slice has, its vector at a place has.
+pub item-length : (l : List (List Float)) → ((i : ℕ) (x : List Float) → get_elem? l i ≡ some x → length x ≡ 4) → (i : ℕ) → i < length l → length (vector l i) ≡ 4
+item-length [] each i h = absurd (omega h)
+item-length (y ∷ l) each zero h = each 0 y refl
+item-length (y ∷ l) each (suc i) h = item-length l (λ k x is. each (suc k) x is) i (omega h)

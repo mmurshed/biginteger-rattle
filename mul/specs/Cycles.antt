@@ -1,0 +1,226 @@
+-- The product of two numbers modulo `x^n - 1` or `x^n + 1`, as the code takes it: the numbers folded, their
+-- transforms multiplied, and the entries brought out of Montgomery's form.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Field use Same
+from Rattle.mul.specs.Folds use at-other, at-same, coefficients, folded-product, folds, product-poly, product_of, spun, wholes-folds, wholes-spun
+from Rattle.mul.specs.Forms use Odd, alike-mul, cancel, of-same, power-add, power-mul, whole-power
+from Rattle.mul.specs.Grids use root_of
+from Rattle.mul.specs.Polys use alike-same, alike-scale, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat, whole-neg
+from Rattle.mul.specs.Stages use IsProduct, Wholes, product-stage, stage, turns-back, wholes-stage
+from Rattle.mul.specs.Blocks use stands-alike
+from Rattle.mul.specs.States use Held, Stands, held-same, holds-kept, holds-set
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from native.Nat use div-add-mod'
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙, ◌*◌, ◌+◌
+use reals.Rational.Rat as Q
+from reals.Rational.RatLaws use nat-mul
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- What `x^n` counts as, and the number whose `n`-th power that is.
+abbrev pub sign : Bool → ℚ
+sign false = 𝟙
+sign true = neg 𝟙
+
+abbrev pub spin : (p : ℕ) (g : ℚ) (n : ℕ) → Bool → ℚ
+spin p g n false = 𝟙
+spin p g n true = root_of p g (2 N.* n)
+
+pub whole-sign : (b : Bool) → Whole (sign b)
+whole-sign false = whole-nat 1
+whole-sign true = whole-neg _ (whole-nat 1)
+
+pub whole-spin : (p : ℕ) (g : ℚ) (n : ℕ) (b : Bool) → Whole g → Whole (spin p g n b)
+whole-spin p g n false hg = whole-nat 1
+whole-spin p g n true hg = whole-power g ((p N.- 1) / (2 N.* n)) hg
+
+-- The second factor of a product, which without one is a square.
+abbrev pub factor : {A : Type 0} → (A → List ℕ) → List ℕ → Option A → List ℕ
+factor get a none = a
+factor get a (some b) = get b
+
+-- `x` is below the prime and is `v` modulo it, not in the form.
+abbrev pub Plain : (p x : ℕ) (v : ℚ) → Type 0
+Plain p x v = (x < p) × Whole v × Alike p (nat x) v
+
+abbrev pub Plains : (p : ℕ) (l : List ℕ) (f : ℕ → ℚ) → Type 0
+Plains p l f = (i : ℕ) → i < length l → Plain p (get_or l i 0) (f i)
+
+-- The coefficients of a product of two numbers, modulo `x^n - 1` or `x^n + 1`.
+abbrev pub cycle : (negative : Bool) (n : ℕ) (a b : List ℕ) → ℕ → ℚ
+cycle negative n a b = folds (sign negative) n (length a N.+ length b) (λ i. nat (product_of a b i))
+
+pub plain-same : (p x : ℕ) (u v : ℚ) → Alike p u v → Whole v → Plain p x u → Plain p x v
+plain-same p x u v is hv (less, hu, value) = (less, hv, alike-trans p _ _ _ value is)
+
+-- A product with one factor in the form and one not is not in the form.
+pub plain-mul :
+    (p n r a b : ℕ) (u v : ℚ) → Odd p n → (r < p) × Same p (r N.* 2 ^ 64) (a N.* b) → Held p a u → Plain p b v → Plain p r (u * v)
+plain-mul p n r a b u v odd (less, same) (a-less, hu, form) (b-less, hv, value) =
+    (less, whole-mul _ _ hu hv, cancel p n (nat r) (u * v) odd (whole-nat r) (whole-mul _ _ hu hv)
+      (alike-trans p _ _ _ (alike-same p _ _ (sym (nat-mul r (2 ^ 64))))
+        (alike-trans p _ _ _ (of-same p _ _ same)
+          (alike-trans p _ _ _ (alike-same p _ _ (nat-mul a b))
+            (alike-trans p _ _ _ (alike-mul p _ _ _ _ (whole-nat a) hv form value) (alike-same p _ _ (ring (reify atom) unfold alike in tt)))))))
+
+pub plain-turn :
+    (p n r a b : ℕ) (u v : ℚ) → Odd p n → (r < p) × Same p (r N.* 2 ^ 64) (a N.* b) → Plain p a u → Held p b v → Plain p r (u * v)
+plain-turn p n r a b u v odd same plain held =
+    plain-same p r (v * u) (u * v) (alike-same p _ _ (ring (reify atom) unfold alike in tt)) (whole-mul _ _ plain.1 held.1)
+      (plain-mul p n r b a v u odd (subst (λ (t : ℕ). (r < p) × Same p (r N.* 2 ^ 64) t) swap same) held plain)
+  where
+    swap : a N.* b ≡ b N.* a
+    swap = omega
+
+-- ---- Entries out of the form, each times the next power
+
+abbrev pub Leaving : (p : ℕ) (l : List ℕ) (f g : ℕ → ℚ) (i : ℕ) → Type 0
+Leaving p l f g i = (j : ℕ) → j < length l → (j < i → Plain p (get_or l j 0) (g j)) × (i ≤ j → Held p (get_or l j 0) (f j))
+
+pub leaving-start : (p : ℕ) (l : List ℕ) (f g : ℕ → ℚ) → Stands p l f → Leaving p l f g 0
+leaving-start p l f g all j inside = (λ below. absurd omega, λ from. all j inside)
+
+pub leaving-end : (p : ℕ) (l : List ℕ) (f g : ℕ → ℚ) (i : ℕ) → length l ≤ i → Leaving p l f g i → Plains p l g
+leaving-end p l f g i over all j inside = (all j inside).0 omega
+
+pub leaving-next :
+    (p : ℕ) (l : List ℕ) (f g : ℕ → ℚ) (i x : ℕ) → i < length l → Plain p x (g i) → Leaving p l f g i → Leaving p (set l i x) f g (i N.+ 1)
+leaving-next p l f g i x here plain all j inside =
+    (λ below. elim (which below) [
+        inl before ↦ subst (λ (t : ℕ). Plain p t (g j)) (sym (get_or-set-ne l i j x 0 (omega before))) ((all j inside').0 before)
+      | inr is ↦ subst (λ (t : ℕ). Plain p (get_or (set l i x) t 0) (g t)) (sym is) (subst (λ (t : ℕ). Plain p t (g i)) (sym (get_or-set_same l i x 0 here)) plain)
+      ],
+      λ from. subst (λ (t : ℕ). Held p t (f j)) (sym (get_or-set-ne l i j x 0 (omega from))) ((all j inside').1 (omega from)))
+  where
+    inside' : j < length l
+    inside' = omega (inside, length-set l i x)
+    which : j < i N.+ 1 → (j < i) ⊎ (j ≡ i)
+    which below = omega
+
+pub power-one : (n : ℕ) → power 𝟙 n ≡ 𝟙
+power-one zero = ring (reify atom) unfold alike in tt
+power-one (suc n) = lin (power-one n) (reify atom) unfold follows in tt
+
+-- The length and the powers of `v` come off again.
+pub cleared :
+    (p x i : ℕ) (N F v u t : ℚ) → Whole N → Whole F → Whole v → Whole u → Whole t → Alike p (N * u) 𝟙 → Alike p (v * t) 𝟙 →
+    Plain p x ((N * (F * power v i)) * (u * power t i)) → Plain p x F
+cleared p x i N F v u t hN hF hv hu ht one one' =
+    plain-same p x _ F
+      (alike-trans p _ (F * ((N * u) * (power v i * power t i))) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans p _ (F * (𝟙 * 𝟙)) _
+          (alike-scale p F _ _ hF (alike-mul p _ _ _ _ (whole-mul _ _ hN hu) (whole-nat 1) one (turns-back p i v t hv ht one')))
+          (alike-same p _ _ (ring (reify atom) unfold alike in tt)))) hF
+
+-- ---- Folding
+
+sign-square : power (neg 𝟙) 2 ≡ 𝟙
+sign-square = ring (reify atom) unfold alike in tt
+
+minus-power : (q r : ℕ) → q % 2 ≡ r → power (neg 𝟙) q ≡ power (neg 𝟙) r
+minus-power q r odd =
+    let parts : q ≡ 2 N.* (q / 2) N.+ r = omega (div-add-mod' q 2, odd) in
+    ap (power (neg 𝟙)) parts ∙ power-add (neg 𝟙) (2 N.* (q / 2)) r
+    ∙ ap (λ (t : ℚ). t * power (neg 𝟙) r) (power-mul (neg 𝟙) 2 (q / 2) ∙ ap (λ (t : ℚ). power t (q / 2)) sign-square ∙ power-one (q / 2))
+    ∙ ring (reify atom) unfold alike in tt
+
+-- A limb is taken away where the sign is negative and it has gone round an odd number of times, and else added.
+pub taken-away : (q : ℕ) (negative : Bool) (x f : ℚ) → negative ≡ true → q % 2 ≡ 1 → Q.◌-◌ x f ≡ x + power (sign negative) q * f
+taken-away q negative x f is odd =
+    lin (multiple (neg f) (ap (λ (b : Bool). power (sign b) q) is ∙ minus-power q 1 odd)) (reify atom) unfold follows in tt
+
+pub added-even : (q : ℕ) (negative : Bool) (x f : ℚ) → q % 2 ≢ 1 → x + f ≡ x + power (sign negative) q * f
+added-even q false x f even = lin (multiple (neg f) (power-one q)) (reify atom) unfold follows in tt
+added-even q true x f even = lin (multiple (neg f) (minus-power q 0 (omega even))) (reify atom) unfold follows in tt
+
+pub added-plain : (q : ℕ) (negative : Bool) (x f : ℚ) → negative ≡ false → x + f ≡ x + power (sign negative) q * f
+added-plain q negative x f is = lin (multiple (neg f) (ap (λ (b : Bool). power (sign b) q) is ∙ power-one q)) (reify atom) unfold follows in tt
+
+pub fold-start : (p n : ℕ) (s : ℚ) (f : ℕ → ℚ) (l : List ℕ) → 0 < p → ((j : ℕ) → j < length l → get_or l j 0 ≡ 0) → Stands p l (folds s n 0 f)
+fold-start p n s f l positive zeros j inside =
+    subst (λ (t : ℕ). Held p t (folds s n 0 f j)) (sym (zeros j inside)) (positive, whole-nat 0, alike-same p _ _ (ring (reify atom) unfold alike in tt))
+
+pub fold-next :
+    (p n i y : ℕ) (s : ℚ) (f : ℕ → ℚ) (l : List ℕ) → i % n < length l → Whole s → Wholes f → Stands p l (folds s n i f) →
+    Held p y (folds s n i f (i % n) + power s (i / n) * f i) → Stands p (set l (i % n) y) (folds s n (suc i) f)
+fold-next p n i y s f l inside hs hf all held j inner = elim which [
+      inl here ↦
+        subst (λ (t : ℕ). Held p (get_or (set l (i % n) y) t 0) (folds s n (suc i) f t)) here
+          (holds-set p l (i % n) y _ inside
+            (held-same p y _ _ (alike-same p _ _ (lin (multiple (neg (power s (i / n) * f i)) (at-same (i % n))) (reify atom) unfold follows in tt))
+              (wholes-folds s n (suc i) f hs hf (i % n)) held))
+    | inr other ↦
+        holds-kept p l (i % n) j y _ other
+          (held-same p _ _ _ (alike-same p _ _ (lin (multiple (neg (power s (i / n) * f i)) (at-other (i % n) j other)) (reify atom) unfold follows in tt))
+            (wholes-folds s n (suc i) f hs hf j) (all j (omega (inner, length-set l (i % n) y))))
+    ]
+  where
+    which : (i % n ≡ j) ⊎ (i % n ≢ j)
+    which = omega
+
+-- Entry by entry, a product of what two arrays stand for.
+pub wholes-product : (f g : ℕ → ℚ) → Wholes f → Wholes g → Wholes (λ i. f i * g i)
+wholes-product f g hf hg i = whole-mul _ _ (hf i) (hg i)
+
+pub spin-turning : (p : ℕ) (g : ℚ) (n : ℕ) (b : Bool) → b ≡ true → spin p g n b ≡ root_of p g (2 N.* n)
+spin-turning p g n b is = ap (spin p g n) is
+
+pub spin-plain : (p : ℕ) (g : ℚ) (n : ℕ) (b : Bool) → b ≡ false → spin p g n b ≡ 𝟙
+spin-plain p g n b is = ap (spin p g n) is
+
+pub spin-root-turning :
+    (p n : ℕ) (g : ℚ) (b : Bool) → b ≡ true → Alike p (power (root_of p g (2 N.* n)) (2 N.* n / 2)) (neg 𝟙) → Alike p (power (spin p g n b) n) (sign b)
+spin-root-turning p n g b is root =
+    let half : 2 N.* n / 2 ≡ n = omega in
+    alike-trans p _ _ _ (alike-same p _ _ (ap (λ (t : ℚ). power t n) (spin-turning p g n b is) ∙ ap (power (root_of p g (2 N.* n))) (sym half)))
+      (alike-trans p _ _ _ root (alike-same p _ _ (sym (ap sign is))))
+
+pub spin-root-plain : (p n : ℕ) (g : ℚ) (b : Bool) → b ≡ false → Alike p (power (spin p g n b) n) (sign b)
+spin-root-plain p n g b is = alike-same p _ _ (ap (λ (t : ℚ). power t n) (spin-plain p g n b is) ∙ power-one n ∙ sym (ap sign is))
+
+-- The transform of a folded product is the product of the transforms, entry by entry.
+pub multiplied :
+    (p n k : ℕ) (w s v : ℚ) (a b : List ℕ) (l : List ℕ) → length l ≡ n → 0 < n → n ≡ 2 N.* (n / 2) → n ≡ 2 ^ k → Whole w → Whole s → Whole v →
+    Alike p (power w (n / 2)) (neg 𝟙) → Alike p (power v n) s →
+    Stands p l (λ i. stage k (n / 2) w (spun s v n (length a) (coefficients a)) i * stage k (n / 2) w (spun s v n (length b) (coefficients b)) i) →
+    Stands p l (stage k (n / 2) w (spun s v n (length a N.+ length b) (λ i. nat (product_of a b i))))
+multiplied p n k w s v a b l size positive even power-of hw hs hv root root' =
+    let A = spun s v n (length a) (coefficients a) in
+    let B = spun s v n (length b) (coefficients b) in
+    let C = spun s v n (length a N.+ length b) (λ i. nat (product_of a b i)) in
+    let cA : Wholes (coefficients a) = λ i. whole-nat _ in
+    let cB : Wholes (coefficients b) = λ i. whole-nat _ in
+    let cC : Wholes (λ i. nat (product_of a b i)) = λ i. whole-nat _ in
+    let hA = wholes-spun s v n (length a) (coefficients a) hs hv cA in
+    let hB = wholes-spun s v n (length b) (coefficients b) hs hv cB in
+    let hC = wholes-spun s v n (length a N.+ length b) (λ i. nat (product_of a b i)) hs hv cC in
+    let product = folded-product p n (length a) (length b) (length a N.+ length b) s v (coefficients a) (coefficients b) (λ i. nat (product_of a b i))
+        positive hs hv cA cB cC root' (product-poly a b) in
+    let product' = subst (λ (t : ℕ). IsProduct p t A B C) even product in
+    stands-alike p l _ _ (λ i inside.
+      (product-stage p k (n / 2) i w A B C hw hA hB hC root (sym even ∙ power-of) (omega (inside, size, power-of)) product',
+        wholes-stage k (n / 2) w C hw hC i))
+
+pub next-turn : (u t : ℚ) (i : ℕ) → (u * power t i) * t ≡ u * power t (i N.+ 1)
+next-turn u t i =
+    let next : i N.+ 1 ≡ suc i = omega in
+    sym (ap (λ (j : ℕ). u * power t j) next ∙ ring (reify atom) unfold alike in tt)
+
+pub next-still : (u t : ℚ) (i : ℕ) → t ≡ 𝟙 → u * power t i ≡ u * power t (i N.+ 1)
+next-still u t i is =
+    let at = λ (j : ℕ). ap (λ (x : ℚ). u * power x j) is ∙ ap (λ (x : ℚ). u * x) (power-one j) in
+    at i ∙ sym (at (i N.+ 1))
+
+pub unspun : (p : ℕ) (g : ℚ) (n : ℕ) (b : Bool) → b ≡ false → (x : ℚ) (i : ℕ) → x ≡ x * power (spin p g n b) i
+unspun p g n b is x i =
+    sym (ap (λ (t : ℚ). x * power t i) (spin-plain p g n b is) ∙ ap (λ (t : ℚ). x * t) (power-one i) ∙ ring (reify atom) unfold alike in tt)
+
+pub unspun-one : (p : ℕ) (g : ℚ) (n : ℕ) (b : Bool) → b ≡ false → spin p g n b * 𝟙 ≡ 𝟙
+unspun-one p g n b is = ap (λ (t : ℚ). t * 𝟙) (spin-plain p g n b is) ∙ ring (reify atom) unfold alike in tt

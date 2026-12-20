@@ -1,0 +1,446 @@
+-- A transform as a matrix: the loops over its rows and over its columns, one row or column at a time.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul.specs.Blocks use after-entry, front-entry, middle-entry, piece-entry, stands-alike
+from Rattle.mul.specs.Forms use Form, power-mul, whole-power
+from Rattle.mul.specs.Grids use Entire, Gathered, Grid, Scattered, by_column, root_of
+from Rattle.mul.specs.Matrix use by-columns, by-rows, turned
+from Rattle.mul.specs.Polys use alike-neg, alike-same, alike-scale, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat, whole-neg
+from Rattle.mul.specs.Stages use Wholes, pick, stage, turns-back, wholes-stage
+from Rattle.mul.specs.States use Held, Stands, held-same
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from native.List use drop, get_or, length, length-append, length-drop, length-take_of_le, take
+from native.Nat use div-add-mod', div-eq_of_eq-mul_left, mod-lt, mul-le-mul
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙
+use reals.Rational.Rat as Q
+from reals.Rational.RatLaws use nat-mul
+from std.Bool use Bool, false, true
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One row lent and given back
+
+-- The rows below `row` stand for `G`, and the rest for `F`.
+abbrev pub RowsDone : (p : ℕ) (l : List ℕ) (R C : ℕ) (F G : ℕ → ℕ → ℚ) (row : ℕ) → Type 0
+RowsDone p l R C F G row =
+    (r c : ℕ) → r < R → c < C → (r < row → Held p (get_or l (r * C + c) 0) (G r c)) × (row ≤ r → Held p (get_or l (r * C + c) 0) (F r c))
+
+pub rows-start : (p : ℕ) (l : List ℕ) (R C : ℕ) (F G : ℕ → ℕ → ℚ) → Grid p l R C F → RowsDone p l R C F G 0
+rows-start p l R C F G all r c r-in c-in = (λ below. absurd omega, λ above. all r c r-in c-in)
+
+pub rows-end : (p : ℕ) (l : List ℕ) (R C : ℕ) (F G : ℕ → ℕ → ℚ) (row : ℕ) → R ≤ row → RowsDone p l R C F G row → Grid p l R C G
+rows-end p l R C F G row over all r c r-in c-in = (all r c r-in c-in).0 omega
+
+pub part-size : (l part : List ℕ) (C row : ℕ) → (row + 1) * C ≤ length l → part ≡ drop (row * C) (take ((row + 1) * C) l) → length part ≡ C
+part-size l part C row fits is =
+    let inner : length (take ((row + 1) * C) l) ≡ (row + 1) * C = length-take_of_le ((row + 1) * C) l fits in
+    let next : (row + 1) * C ≡ row * C + C = omega in
+    ap length is ∙ length-drop (row * C) (take ((row + 1) * C) l) ∙ omega (inner, next)
+
+pub row-lent :
+    (p : ℕ) (l part : List ℕ) (R C : ℕ) (F G : ℕ → ℕ → ℚ) (row : ℕ) → row < R → (row + 1) * C ≤ length l →
+    part ≡ drop (row * C) (take ((row + 1) * C) l) → RowsDone p l R C F G row → Stands p part (F row)
+row-lent p l part R C F G row inside fits is all c less =
+    let size = part-size l part C row fits is in
+    let next : (row + 1) * C ≡ row * C + C = omega in
+    let entry : get_or part c 0 ≡ get_or l (row * C + c) 0 =
+        ap (λ (t : List ℕ). get_or t c 0) is ∙ piece-entry l (row * C) ((row + 1) * C) c (omega (size, less, next)) in
+    subst (λ (x : ℕ). Held p x (F row c)) (sym entry) ((all row c inside (omega (size, less))).1 omega)
+
+pub row-back :
+    (p : ℕ) (l new lent : List ℕ) (R C : ℕ) (F G : ℕ → ℕ → ℚ) (row : ℕ) → row < R → (row + 1) * C ≤ length l → length new ≡ C →
+    lent ≡ (take (row * C) (take ((row + 1) * C) l) ++ new) ++ drop ((row + 1) * C) l → Stands p new (G row) →
+    RowsDone p l R C F G row → RowsDone p lent R C F G (row + 1)
+row-back p l new lent R C F G row inside fits size back done all r c r-in c-in =
+    (λ below. elim (which below) [
+        inl before ↦
+          let up : (r + 1) * C ≤ row * C = mul-le-mul omega omega in
+          let entry = at (r * C + c) ∙ front-entry l new (row * C) ((row + 1) * C) (r * C + c) order fits (omega up) in
+          subst (λ (x : ℕ). Held p x (G r c)) (sym entry) ((all r c r-in c-in).0 before)
+      | inr here ↦
+          let entry = ap (λ (t : ℕ). get_or lent (t * C + c) 0) here ∙ at (row * C + c)
+              ∙ middle-entry l new (row * C) ((row + 1) * C) c order fits (omega size) in
+          subst (λ (x : ℕ). Held p x (G r c)) (sym entry) (subst (λ (t : ℕ). Held p (get_or new c 0) (G t c)) (sym here) (done c (omega size)))
+      ],
+      λ above.
+        let up : (row + 1) * C ≤ r * C = mul-le-mul above omega in
+        let entry = at (r * C + c) ∙ after-entry l new (row * C) ((row + 1) * C) (r * C + c) order fits (omega (size, next)) (omega up) in
+        subst (λ (x : ℕ). Held p x (F r c)) (sym entry) ((all r c r-in c-in).1 omega))
+  where
+    next : (row + 1) * C ≡ row * C + C
+    next = omega
+    order : row * C ≤ (row + 1) * C
+    order = omega next
+    which : r < row + 1 → (r < row) ⊎ (r ≡ row)
+    which below = omega
+    at : (t : ℕ) → get_or lent t 0 ≡ get_or ((take (row * C) (take ((row + 1) * C) l) ++ new) ++ drop ((row + 1) * C) l) t 0
+    at t = ap (λ (m : List ℕ). get_or m t 0) back
+
+pub back-length :
+    (l new lent : List ℕ) (C row : ℕ) → (row + 1) * C ≤ length l → length new ≡ C →
+    lent ≡ (take (row * C) (take ((row + 1) * C) l) ++ new) ++ drop ((row + 1) * C) l → length lent ≡ length l
+back-length l new lent C row fits size back =
+    let e = (row + 1) * C in
+    let next : e ≡ row * C + C = omega in
+    let inner : length (take e l) ≡ e = length-take_of_le e l fits in
+    omega (ap length back, length-append (take (row * C) (take e l) ++ new) (drop e l), length-append (take (row * C) (take e l)) new,
+      length-take_of_le (row * C) (take e l) (omega (inner, next)), length-drop e l, size, next)
+
+-- An array as a grid, and back.
+pub to-grid : (p : ℕ) (l : List ℕ) (R C : ℕ) (f : ℕ → ℚ) → length l ≡ R * C → Stands p l f → Grid p l R C (λ r c. f (r * C + c))
+to-grid p l R C f size all r c r-in c-in =
+    let most : (r + 1) * C ≤ R * C = mul-le-mul omega omega in
+    all (r * C + c) (omega (most, size))
+
+pub from-grid : (p : ℕ) (l : List ℕ) (R C : ℕ) (f : ℕ → ℚ) → length l ≡ R * C → 0 < C → Grid p l R C (λ r c. f (r * C + c)) → Stands p l f
+from-grid p l R C f size some all i inside =
+    let parts : i / C * C + i % C ≡ i = div-add-mod' i C in
+    let least : i % C < C = mod-lt i some in
+    let below : i / C < R = elim (side (i / C) R) [
+          inl is ↦ is
+        | inr over ↦
+            let most : R * C ≤ i / C * C = mul-le-mul over omega in
+            absurd (omega (most, parts, size, inside))
+        ] in
+    subst (λ (t : ℕ). Held p (get_or l t 0) (f t)) parts (all (i / C) (i % C) below least)
+  where
+    side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    side x y = omega
+
+pub grid-same : (p : ℕ) (l : List ℕ) (R C : ℕ) (F G : ℕ → ℕ → ℚ) → ((r c : ℕ) → r < R → c < C → Alike p (F r c) (G r c) × Whole (G r c)) →
+    Grid p l R C F → Grid p l R C G
+grid-same p l R C F G same all r c r-in c-in =
+    held-same p _ (F r c) (G r c) (same r c r-in c-in).0 (same r c r-in c-in).1 (all r c r-in c-in)
+
+-- ---- Roots of the three orders
+
+-- The root of order `R` is the one of order `R · C` to the power `C`.
+pub root-power : (p R C n : ℕ) (g : ℚ) → n ≡ R * C → 0 < R → (p - 1) / n * n + 1 ≡ p → root_of p g R ≡ power (root_of p g n) C
+root-power p R C n g size some divides =
+    let q = (p - 1) / n in
+    let whole : p - 1 ≡ q * C * R = omega (divides, ap (λ (t : ℕ). q * t) size) in
+    let exponent : (p - 1) / R ≡ q * C = div-eq_of_eq-mul_left some whole in
+    ap (power g) exponent ∙ power-mul g q C
+
+-- What has -1 among its powers has an inverse.
+pub inverse-exists : (p h : ℕ) (w : ℚ) → Whole w → Alike p (power w (suc h)) (neg 𝟙) → (v : ℚ) × Whole v × Alike p (Q.◌*◌ w v) 𝟙
+inverse-exists p h w hw root =
+    (neg (power w h), whole-neg _ (whole-power w h hw),
+      alike-trans p _ (neg (power w (suc h))) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans p _ _ _ (alike-neg p _ _ root) (alike-same p _ _ (ring (reify atom) unfold alike in tt))))
+
+-- ---- The rows of the transform
+
+pick-scaled : (k : ℕ) (c a b a' b' : ℚ) → a ≡ Q.◌*◌ c a' → b ≡ Q.◌*◌ c b' → pick k a b ≡ Q.◌*◌ c (pick k a' b')
+pick-scaled zero c a b a' b' u v = u
+pick-scaled (suc k) c a b a' b' u v = v
+
+pub scaled-stage : (d h : ℕ) (w c : ℚ) (f : ℕ → ℚ) (i : ℕ) → stage d h w (λ t. Q.◌*◌ c (f t)) i ≡ Q.◌*◌ c (stage d h w f i)
+scaled-stage zero h w c f i = ring (reify atom) unfold alike in tt
+scaled-stage (suc d) h w c f i =
+    let m = h / 2 ^ d in
+    let x = power (power w (2 ^ d)) (i % m) in
+    let here = scaled-stage d h w c f i in
+    pick-scaled (i / m % 2) c _ _ _ _
+      (lin (here & scaled-stage d h w c f (i + m)) (reify atom) unfold follows in tt)
+      (lin (multiple x here & multiple x (scaled-stage d h w c f (i - m))) (reify atom) unfold follows in tt)
+
+-- Row `r` after the columns, turned, is that row of the whole transform after as many levels.
+pub column-turned :
+    (a r c C T : ℕ) (w : ℚ) (f : ℕ → ℚ) → 2 ^ a ≡ 2 * T → c < C →
+    Q.◌*◌ (stage a T (power w C) (λ t. f (t * C + c)) r) (power (power w (turned a r)) c) ≡ stage a (T * C) w f (r * C + c)
+column-turned a r c C T w f size inside =
+    let one : 1 * 2 ^ a ≡ 2 * T = omega size in
+    let place : r * 1 + 0 ≡ r = omega in
+    let swap : c * turned a r ≡ turned a r * c = omega in
+    let is = by-columns a 1 r 0 c C T w f one omega inside in
+    sym (ap (λ (t : ℕ). stage a (T * C) w f (t * C + c)) (sym place) ∙ is
+      ∙ ap (λ (t : ℕ). Q.◌*◌ (stage a T (power w C) (λ t'. f (t' * C + c)) t) (power w (c * turned a r))) place
+      ∙ ap (λ (x : ℚ). Q.◌*◌ (stage a T (power w C) (λ t'. f (t' * C + c)) r) x) (ap (power w) swap ∙ power-mul w (turned a r) c))
+
+pub row-finished :
+    (a b r c C T : ℕ) (w : ℚ) (f : ℕ → ℚ) → 2 ^ b ≡ C → c < C → 2 ^ a ≡ 2 * T →
+    stage b (C / 2) (power w (2 ^ a)) (λ c'. stage a (T * C) w f (r * C + c')) c ≡ stage (a + b) (T * C) w f (r * C + c)
+row-finished a b r c C T w f size inside size' =
+    let one : 1 * 2 ^ b ≡ C = omega size in
+    let place : c * 1 + 0 ≡ c = omega in
+    let whole : 2 * (T * C) ≡ C * 2 ^ a = omega (ap (λ (t : ℕ). C * t) size') in
+    let is = by-rows b a 1 c 0 r C (T * C) w f one (omega (size, inside)) omega whole in
+    sym (ap (λ (t : ℕ). stage (a + b) (T * C) w f (r * C + t)) (sym place) ∙ is
+      ∙ ap (stage b (C / 2) (power w (2 ^ a)) (λ c'. stage a (T * C) w f (r * C + c'))) place)
+
+-- ---- Powers of two
+
+pub two-split : (a C k : ℕ) → 2 ^ a * C ≡ 2 ^ k → (b : ℕ) × (C ≡ 2 ^ b) × (a + b ≡ k)
+two-split zero C k is =
+    let one : 2 ^ 0 * C ≡ C = omega in
+    (k, omega (is, one), omega)
+two-split (suc a) C zero is =
+    let next : 2 ^ suc a * C ≡ 2 * (2 ^ a * C) = omega in
+    let one : 2 ^ 0 ≡ 1 = omega in
+    absurd (omega (is, next, one))
+two-split (suc a) C (suc k) is =
+    let next : 2 ^ suc a * C ≡ 2 * (2 ^ a * C) = omega in
+    let up : 2 ^ suc k ≡ 2 * 2 ^ k = omega in
+    let (b, C-is, sum) = two-split a C k (omega (is, next, up)) in
+    (b, C-is, omega sum)
+
+-- ---- A row on the way there, and on the way back
+
+pub row-forward :
+    (p a b C T row rev ratio : ℕ) (w : ℚ) (f : ℕ → ℚ) (entries between done : List ℕ) →
+    2 ^ a ≡ 2 * T → 2 ^ b ≡ C → length between ≡ C → length done ≡ C → Whole w → Wholes f → rev ≡ turned a row →
+    ((v : ℚ) (g : ℕ → ℚ) → Held p ratio v → Stands p entries g → Stands p between (λ i. Q.◌*◌ (g i) (power v i))) →
+    Held p ratio (power w rev) →
+    ((g : ℕ → ℚ) → Wholes g → Stands p between g → Stands p done (stage b (C / 2) (power w (2 ^ a)) g)) →
+    Stands p entries (λ c. stage a T (power w C) (λ t. f (t * C + c)) row) → Stands p done (λ c. stage (a + b) (T * C) w f (row * C + c))
+row-forward p a b C T row rev ratio w f entries between done size-a size-b size-m size-d hw hf rev-is turn held transform before =
+    let Y : ℕ → ℚ = λ c. stage a (T * C) w f (row * C + c) in
+    let hY : Wholes Y = λ c. wholes-stage a (T * C) w f hw hf (row * C + c) in
+    let middle = stands-alike p between _ Y (λ c inside.
+          (alike-same p _ _ (ap (λ (t : ℕ). Q.◌*◌ (stage a T (power w C) (λ t'. f (t' * C + c)) row) (power (power w t) c)) rev-is
+              ∙ column-turned a row c C T w f size-a (omega (size-m, inside))), hY c)) (turn _ _ held before) in
+    stands-alike p done _ _ (λ c inside.
+        (alike-same p _ _ (row-finished a b row c C T w f size-b (omega (size-d, inside)) size-a),
+          wholes-stage (a + b) (T * C) w f hw hf (row * C + c))) (transform Y hY middle)
+
+pub row-backward :
+    (p a b C T row rev ratio : ℕ) (w u : ℚ) (f : ℕ → ℚ) (entries between done : List ℕ) →
+    2 ^ a ≡ 2 * T → 2 ^ b ≡ C → length entries ≡ C → length done ≡ C → Whole w → Whole u → Wholes f → Alike p (Q.◌*◌ w u) 𝟙 → rev ≡ turned a row →
+    ((g : ℕ → ℚ) → Wholes g → Stands p entries (stage b (C / 2) (power w (2 ^ a)) g) → Stands p between (λ i. Q.◌*◌ (nat C) (g i))) →
+    ((v : ℚ) (g : ℕ → ℚ) → Held p ratio v → Stands p between g → Stands p done (λ i. Q.◌*◌ (g i) (power v i))) →
+    Held p ratio (power u rev) →
+    Stands p entries (λ c. stage (a + b) (T * C) w f (row * C + c)) →
+    Stands p done (λ c. Q.◌*◌ (nat C) (stage a T (power w C) (λ t. f (t * C + c)) row))
+row-backward p a b C T row rev ratio w u f entries between done size-a size-b size-e size-d hw hu hf inverse rev-is transform turn held before =
+    let Y : ℕ → ℚ = λ c. stage a (T * C) w f (row * C + c) in
+    let hY : Wholes Y = λ c. wholes-stage a (T * C) w f hw hf (row * C + c) in
+    let ht = whole-power w rev hw in
+    let hs = whole-power u rev hu in
+    let hcol : (c : ℕ) → Whole (stage a T (power w C) (λ t. f (t * C + c)) row) =
+        λ c. wholes-stage a T (power w C) _ (whole-power w C hw) (λ t. hf (t * C + c)) row in
+    let start = stands-alike p entries _ (stage b (C / 2) (power w (2 ^ a)) Y) (λ c inside.
+          (alike-same p _ _ (sym (row-finished a b row c C T w f size-b (omega (size-e, inside)) size-a)),
+            wholes-stage b (C / 2) (power w (2 ^ a)) Y (whole-power w (2 ^ a) hw) hY c)) before in
+    stands-alike p done _ _ (λ c inside.
+        let Z = stage a T (power w C) (λ t. f (t * C + c)) row in
+        let one = turns-back p c (power w rev) (power u rev) ht hs (turns-back p rev w u hw hu inverse) in
+        let is = ap (λ (t : ℕ). Q.◌*◌ Z (power (power w t) c)) rev-is ∙ column-turned a row c C T w f size-a (omega (size-d, inside)) in
+        (alike-trans p _ (Q.◌*◌ (Q.◌*◌ (nat C) Z) (Q.◌*◌ (power (power w rev) c) (power (power u rev) c))) _
+            (alike-same p _ _ (lin (multiple (Q.◌*◌ (nat C) (power (power u rev) c)) is) (reify atom) unfold follows in tt))
+            (alike-trans p _ _ _ (alike-scale p (Q.◌*◌ (nat C) Z) _ _ (whole-mul _ _ (whole-nat C) (hcol c)) one)
+              (alike-same p _ _ (ring (reify atom) unfold alike in tt))), whole-mul _ _ (whole-nat C) (hcol c)))
+      (turn _ _ held (transform Y hY start))
+
+-- ---- Columns, some at a time
+
+-- The columns before `first` stand for `V`, and the rest for `U`.
+abbrev pub ColumnsDone : (p : ℕ) (l : List ℕ) (R C : ℕ) (U V : ℕ → ℕ → ℚ) (first : ℕ) → Type 0
+ColumnsDone p l R C U V first =
+    (r c : ℕ) → r < R → c < C → (c < first → Held p (get_or l (r * C + c) 0) (V r c)) × (first ≤ c → Held p (get_or l (r * C + c) 0) (U r c))
+
+pub columns-out :
+    (p : ℕ) (x out : List ℕ) (R C first count : ℕ) (U V : ℕ → ℕ → ℚ) → first + count ≤ C → Gathered x out R C first count →
+    ColumnsDone p x R C U V first → Grid p out count R (λ j r. U r (first + j))
+columns-out p x out R C first count U V fits copied all j r j-in r-in =
+    subst (λ (t : ℕ). Held p t (U r (first + j))) (sym (copied r j r-in j-in)) ((all r (first + j) r-in omega).1 omega)
+
+pub columns-in :
+    (p : ℕ) (x out new : List ℕ) (R C first count : ℕ) (U V : ℕ → ℕ → ℚ) → first + count ≤ C → Scattered x out new R C first count →
+    Grid p out count R (λ j r. V r (first + j)) → ColumnsDone p x R C U V first → ColumnsDone p new R C U V (first + count)
+columns-in p x out new R C first count U V fits (copied , kept) done all r c r-in c-in =
+    (λ below. elim (which below) [
+        inl before ↦ subst (λ (t : ℕ). Held p t (V r c)) (sym (kept r c r-in c-in (inl before))) ((all r c r-in c-in).0 before)
+      | inr (j , is , j-in) ↦
+          let entry = ap (λ (t : ℕ). get_or new (r * C + t) 0) is ∙ copied r j r-in j-in in
+          subst (λ (t : ℕ). Held p t (V r c)) (sym entry) (subst (λ (t : ℕ). Held p (get_or out (j * R + r) 0) (V r t)) (sym is) (done j r j-in r-in))
+      ],
+      λ above. subst (λ (t : ℕ). Held p t (U r c)) (sym (kept r c r-in c-in (inr above))) ((all r c r-in c-in).1 omega))
+  where
+    side : (c < first) ⊎ (first ≤ c)
+    side = omega
+    which : c < first + count → (c < first) ⊎ ((j : ℕ) × (c ≡ first + j) × (j < count))
+    which below = elim side [ inl before ↦ inl before | inr after ↦ inr (c - first, omega, omega) ]
+
+-- What the columns hold before and after, in either direction.
+abbrev pub Job : (p gen : ℕ) (back : Bool) (R : ℕ) (U V : ℕ → ℕ → ℚ) → Type 0
+Job p gen back R U V =
+    (k : ℕ) × (g : ℚ) × (F : ℕ → ℕ → ℚ) × (R ≡ 2 ^ k) × Whole g × Form p gen g × Entire F
+    × (((back ≡ false) × (U ≡ F) × (V ≡ by_column p k R g F)) ⊎ ((back ≡ true) × (U ≡ by_column p k R g F) × (V ≡ (λ r c. Q.◌*◌ (nat R) (F r c)))))
+
+-- ---- The shape of the matrix: `n = 2^k` entries in `R = 2^a` rows of `C`
+
+pub record Shape (n a k R C : ℕ) : Type 0 where
+  pub rows : R ≡ 2 ^ a
+  pub whole : R * C ≡ n
+  pub size : n ≡ 2 ^ k
+  pub b : ℕ
+  pub columns : C ≡ 2 ^ b
+  pub sum : a + b ≡ k
+  pub rows-even : R ≡ 2 * (R / 2)
+  pub columns-even : C ≡ 2 * (C / 2)
+  pub half : R / 2 * C ≡ n / 2
+
+even-of : (x a : ℕ) → 1 < x → x ≡ 2 ^ a → x ≡ 2 * (x / 2)
+even-of x zero more is =
+    let one : 2 ^ 0 ≡ 1 = omega in
+    absurd (omega (more, is, one))
+even-of x (suc a) more is =
+    let next : 2 ^ suc a ≡ 2 * 2 ^ a = omega in
+    omega (is, next)
+
+pub shape : (n a k R C : ℕ) → R ≡ 2 ^ a → R * C ≡ n → n ≡ 2 ^ k → 1 < R → 1 < C → Shape n a k R C
+shape n a k R C rows whole size some some' =
+    let product : 2 ^ a * C ≡ 2 ^ k = ap (λ (t : ℕ). t * C) (sym rows) ∙ whole ∙ size in
+    let (b, columns, sum) = two-split a C k product in
+    let even = even-of R a some rows in
+    let wide : R * C ≡ 2 * (R / 2 * C) = ap (λ (t : ℕ). t * C) even ∙ omega in
+    record {
+      rows = rows;
+      whole = whole;
+      size = size;
+      b = b;
+      columns = columns;
+      sum = sum;
+      rows-even = even;
+      columns-even = even-of C b some' columns;
+      half = omega (wide, whole);
+    }
+
+pub twos-of : (x a : ℕ) → 1 < x → x ≡ 2 ^ a → (k : ℕ) × (x ≡ 2 * 2 ^ k)
+twos-of x zero more is =
+    let one : 2 ^ 0 ≡ 1 = omega in
+    absurd (omega (more, is, one))
+twos-of x (suc a) more is =
+    let next : 2 ^ suc a ≡ 2 * 2 ^ a = omega in
+    (a, omega (is, next))
+
+-- By the roots of the whole, the columns have those of order `R`, and the rows those of order `C`.
+rows-root : (p n a k R C : ℕ) (g : ℚ) → Shape n a k R C → 1 < R → (p - 1) / n * n + 1 ≡ p → root_of p g R ≡ power (root_of p g n) C
+rows-root p n a k R C g s some divides = root-power p R C n g (sym s.whole) omega divides
+
+columns-root : (p n a k R C : ℕ) (g : ℚ) → Shape n a k R C → 1 < C → (p - 1) / n * n + 1 ≡ p → root_of p g C ≡ power (root_of p g n) (2 ^ a)
+columns-root p n a k R C g s some divides =
+    let swap : n ≡ C * R = omega (s.whole) in
+    root-power p C R n g swap omega divides ∙ ap (power (root_of p g n)) s.rows
+
+-- One turn of the loop over the rows, on the way there: `entries` is lent, turned, and transformed.
+pub step-forward :
+    (p n a k R C row rev ratio : ℕ) (g : ℚ) (f : ℕ → ℚ) (l entries between done lent roots : List ℕ) →
+    Shape n a k R C → 1 < R → 1 < C → row < R → (row + 1) * C ≤ length l → (p - 1) / n * n + 1 ≡ p → Whole g → Wholes f → rev ≡ turned a row →
+    entries ≡ drop (row * C) (take ((row + 1) * C) l) → lent ≡ (take (row * C) (take ((row + 1) * C) l) ++ done) ++ drop ((row + 1) * C) l →
+    length between ≡ length entries → length done ≡ length between →
+    ((v : ℚ) (h : ℕ → ℚ) → Held p ratio v → Stands p entries h → Stands p between (λ i. Q.◌*◌ (h i) (power v i))) →
+    Held p ratio (power (root_of p g n) rev) →
+    ((b : ℕ) (w : ℚ) (h : ℕ → ℚ) → length between ≡ 2 ^ b → Whole w → Wholes h → Stands p between h → Stands p roots (power w) →
+      Stands p done (stage b (length between / 2) w h)) →
+    Stands p roots (power (root_of p g C)) →
+    RowsDone p l R C (by_column p a R g (λ r c. f (r * C + c))) (λ r c. stage k (n / 2) (root_of p g n) f (r * C + c)) row →
+    RowsDone p lent R C (by_column p a R g (λ r c. f (r * C + c))) (λ r c. stage k (n / 2) (root_of p g n) f (r * C + c)) (row + 1)
+step-forward p n a k R C row rev ratio g f l entries between done lent roots s some some' inside fits divides hg hf rev-is lends back size-m size-d turn held transform
+    powers before =
+    let w = root_of p g n in
+    let hw = whole-power g ((p - 1) / n) hg in
+    let size-e = part-size l entries C row fits lends in
+    let size-m' = size-m ∙ size-e in
+    let size-d' = size-d ∙ size-m' in
+    let start = subst (λ (x : ℚ). Stands p entries (λ c. stage a (R / 2) x (λ t. f (t * C + c)) row)) (rows-root p n a k R C g s some divides)
+        (row-lent p l entries R C _ _ row inside fits lends before) in
+    let powers' = subst (λ (x : ℚ). Stands p roots (power x)) (columns-root p n a k R C g s some' divides) powers in
+    let finished = row-forward p a s.b C (R / 2) row rev ratio w f entries between done (sym s.rows ∙ s.rows-even) (sym s.columns) size-m' size-d' hw hf rev-is turn held
+        (λ h hh standing. subst (λ (t : ℕ). Stands p done (stage s.b (t / 2) (power w (2 ^ a)) h)) size-m'
+          (transform s.b (power w (2 ^ a)) h (size-m' ∙ s.columns) (whole-power w (2 ^ a) hw) hh standing powers')) start in
+    let finished' = subst (λ (t : ℕ). Stands p done (λ c. stage t (n / 2) w f (row * C + c))) s.sum
+        (subst (λ (t : ℕ). Stands p done (λ c. stage (a + s.b) t w f (row * C + c))) s.half finished) in
+    row-back p l done lent R C _ _ row inside fits size-d' back finished' before
+
+pub step-backward :
+    (p n a k R C row rev ratio : ℕ) (g u : ℚ) (f : ℕ → ℚ) (l entries between done lent roots : List ℕ) →
+    Shape n a k R C → 1 < R → 1 < C → row < R → (row + 1) * C ≤ length l → (p - 1) / n * n + 1 ≡ p → Whole g → Whole u → Wholes f →
+    Alike p (Q.◌*◌ (root_of p g n) u) 𝟙 → rev ≡ turned a row →
+    entries ≡ drop (row * C) (take ((row + 1) * C) l) → lent ≡ (take (row * C) (take ((row + 1) * C) l) ++ done) ++ drop ((row + 1) * C) l →
+    length between ≡ length entries → length done ≡ length between →
+    ((b : ℕ) (w v : ℚ) (h : ℕ → ℚ) → length entries ≡ 2 ^ b → Whole w → Whole v → Wholes h → Alike p (Q.◌*◌ w v) 𝟙 →
+      Stands p entries (stage b (length entries / 2) w h) → Stands p roots (power v) → Stands p between (λ i. Q.◌*◌ (nat (length entries)) (h i))) →
+    ((v : ℚ) → Whole v → Alike p (Q.◌*◌ (root_of p g C) v) 𝟙 → Stands p roots (power v)) →
+    ((v : ℚ) (h : ℕ → ℚ) → Held p ratio v → Stands p between h → Stands p done (λ i. Q.◌*◌ (h i) (power v i))) →
+    Held p ratio (power u rev) →
+    RowsDone p l R C (λ r c. stage k (n / 2) (root_of p g n) f (r * C + c)) (λ r c. Q.◌*◌ (nat C) (by_column p a R g (λ r' c'. f (r' * C + c')) r c)) row →
+    RowsDone p lent R C (λ r c. stage k (n / 2) (root_of p g n) f (r * C + c)) (λ r c. Q.◌*◌ (nat C) (by_column p a R g (λ r' c'. f (r' * C + c')) r c))
+      (row + 1)
+step-backward p n a k R C row rev ratio g u f l entries between done lent roots s some some' inside fits divides hg hu hf inverse rev-is lends back size-m size-d undo powers turn
+    held before =
+    let w = root_of p g n in
+    let hw = whole-power g ((p - 1) / n) hg in
+    let size-e = part-size l entries C row fits lends in
+    let size-d' = size-d ∙ size-m ∙ size-e in
+    let wt = power w (2 ^ a) in
+    let ut = power u (2 ^ a) in
+    let hwt = whole-power w (2 ^ a) hw in
+    let hut = whole-power u (2 ^ a) hu in
+    let one = turns-back p (2 ^ a) w u hw hu inverse in
+    let powers' = powers ut hut (subst (λ (x : ℚ). Alike p (Q.◌*◌ x ut) 𝟙) (sym (columns-root p n a k R C g s some' divides)) one) in
+    let lent-row = row-lent p l entries R C _ _ row inside fits lends before in
+    let start = subst (λ (t : ℕ). Stands p entries (λ c. stage (a + s.b) t w f (row * C + c))) (sym s.half)
+        (subst (λ (t : ℕ). Stands p entries (λ c. stage t (n / 2) w f (row * C + c))) (sym s.sum) lent-row) in
+    let finished = row-backward p a s.b C (R / 2) row rev ratio w u f entries between done (sym s.rows ∙ s.rows-even) (sym s.columns) size-e size-d' hw hu hf inverse rev-is
+        (λ h hh standing. subst (λ (t : ℕ). Stands p between (λ i. Q.◌*◌ (nat t) (h i))) size-e
+          (undo s.b wt ut h (size-e ∙ s.columns) hwt hut hh one
+            (subst (λ (t : ℕ). Stands p entries (stage s.b (t / 2) wt h)) (sym size-e) standing) powers'))
+        turn held start in
+    let finished' = subst (λ (x : ℚ). Stands p done (λ c. Q.◌*◌ (nat C) (stage a (R / 2) x (λ t. f (t * C + c)) row))) (sym (rows-root p n a k R C g s some divides)) finished in
+    row-back p l done lent R C _ _ row inside fits size-d' back finished' before
+
+-- The columns undone after the rows: each entry comes out `R · C` times over.
+pub rows-then-columns :
+    (p n a k R C : ℕ) (g : ℚ) (f : ℕ → ℚ) (l l' : List ℕ) → Shape n a k R C → 1 < C → length l' ≡ R * C → Whole g → Wholes f →
+    ((F : ℕ → ℕ → ℚ) → Entire F → Grid p l R C (by_column p a R g F) → Grid p l' R C (λ r c. Q.◌*◌ (nat R) (F r c))) →
+    Grid p l R C (λ r c. Q.◌*◌ (nat C) (by_column p a R g (λ r' c'. f (r' * C + c')) r c)) → Stands p l' (λ i. Q.◌*◌ (nat n) (f i))
+rows-then-columns p n a k R C g f l l' s some size hg hf undo before =
+    let hr = whole-power g ((p - 1) / R) hg in
+    let F : ℕ → ℕ → ℚ = λ r c. Q.◌*◌ (nat C) (f (r * C + c)) in
+    let hF : Entire F = λ r c. whole-mul _ _ (whole-nat C) (hf (r * C + c)) in
+    let ready = grid-same p l R C _ (by_column p a R g F) (λ r c r-in c-in.
+          (alike-same p _ _ (sym (scaled-stage a (R / 2) (root_of p g R) (nat C) (λ t. f (t * C + c)) r)),
+            wholes-stage a (R / 2) (root_of p g R) (λ t. F t c) hr (λ t. hF t c) r)) before in
+    let total : nat n ≡ Q.◌*◌ (nat R) (nat C) = ap nat (sym s.whole) ∙ nat-mul R C in
+    from-grid p l' R C (λ i. Q.◌*◌ (nat n) (f i)) size omega
+      (grid-same p l' R C _ (λ r c. Q.◌*◌ (nat n) (f (r * C + c))) (λ r c r-in c-in.
+          (alike-same p _ _ (lin (multiple (f (r * C + c)) total) (reify atom) unfold follows in tt), whole-mul _ _ (whole-nat n) (hf (r * C + c))))
+        (undo F hF ready))
+
+pub has-inverse : (p m : ℕ) (w : ℚ) → 0 < m → Whole w → Alike p (power w m) (neg 𝟙) → (v : ℚ) × Whole v × Alike p (Q.◌*◌ w v) 𝟙
+has-inverse p zero w some hw root = absurd omega
+has-inverse p (suc h) w some hw root = inverse-exists p h w hw root
+
+-- ---- One column, copied out, in either direction
+
+pub column-done :
+    (p gen : ℕ) (back : Bool) (R at : ℕ) (U V : ℕ → ℕ → ℚ) (column done roots : List ℕ) → length column ≡ R → 0 < R / 2 → Job p gen back R U V →
+    (back ≡ false → (k : ℕ) (w : ℚ) (f : ℕ → ℚ) → length column ≡ 2 ^ k → Whole w → Wholes f → Stands p column f → Stands p roots (power w) →
+      Stands p done (stage k (length column / 2) w f)) →
+    (back ≡ true → (k : ℕ) (w v : ℚ) (f : ℕ → ℚ) → length column ≡ 2 ^ k → Whole w → Whole v → Wholes f → Alike p (Q.◌*◌ w v) 𝟙 →
+      Stands p column (stage k (length column / 2) w f) → Stands p roots (power v) → Stands p done (λ i. Q.◌*◌ (nat (length column)) (f i))) →
+    ((g : ℚ) → Whole g → Form p gen g → Alike p (power (root_of p g R) (R / 2)) (neg 𝟙)) →
+    ((g : ℚ) → back ≡ false → Whole g → Form p gen g → Stands p roots (power (root_of p g R))) →
+    ((g v : ℚ) → back ≡ true → Whole g → Whole v → Form p gen g → Alike p (Q.◌*◌ (root_of p g R) v) 𝟙 → Stands p roots (power v)) →
+    Stands p column (λ r. U r at) → Stands p done (λ r. V r at)
+column-done p gen back R at U V column done roots size some (k, g, F, R-is, hg, form, hF, way) forward backward minus powers inverses before =
+    let w = root_of p g R in
+    let hw = whole-power g ((p - 1) / R) hg in
+    elim way [
+      inl (dir, U-is, V-is) ↦
+        let start = subst (λ (G : ℕ → ℕ → ℚ). Stands p column (λ r. G r at)) U-is before in
+        let end = forward dir k w (λ r. F r at) (size ∙ R-is) hw (λ r. hF r at) start (powers g dir hg form) in
+        subst (λ (G : ℕ → ℕ → ℚ). Stands p done (λ r. G r at)) (sym V-is)
+          (subst (λ (t : ℕ). Stands p done (stage k (t / 2) w (λ r. F r at))) size end)
+    | inr (dir, U-is, V-is) ↦
+        let (v, hv, one) = has-inverse p (R / 2) w some hw (minus g hg form) in
+        let start = subst (λ (G : ℕ → ℕ → ℚ). Stands p column (λ r. G r at)) U-is before in
+        let start' = subst (λ (t : ℕ). Stands p column (stage k (t / 2) w (λ r. F r at))) (sym size) start in
+        let end = backward dir k w v (λ r. F r at) (size ∙ R-is) hw hv (λ r. hF r at) one start' (inverses g v dir hg hv form one) in
+        subst (λ (G : ℕ → ℕ → ℚ). Stands p done (λ r. G r at)) (sym V-is)
+          (subst (λ (t : ℕ). Stands p done (λ i. Q.◌*◌ (nat t) (F i at))) size end)
+    ]

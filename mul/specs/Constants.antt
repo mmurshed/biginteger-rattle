@@ -1,0 +1,135 @@
+-- What `Transform::new` puts in every lane for a prime.
+
+from Prim.Native.Nat use ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Pointwise use whole-double
+from Rattle.mul.specs.Residues use Lane, within
+from Rattle.mul.specs.Slices use below-four
+from Rattle.mul.specs.Vectors use Setting, lane
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg, canonicalize_finite, in_range
+from RattleFloats.Proofs.Exact use //_same
+from RattleFloats.Proofs.FloatOps use div_val
+from RattleFloats.Proofs.Fractions use nat-mul-//
+from RattleSep.Proofs.Floats use rounded_same
+from RattleSep.Proofs.Ieee.Fits use div-fits
+from Rattle.mul.specs.Garner use nat_injective
+from RattleFloats.Proofs.Rounding use fl_error_in_binade
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite, fl, step, val
+from RattleIeee.Float use canonicalize
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64, of_int
+from RattleIntegers.Integer use pos
+from native.List use replicate
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌/◌, inv, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, mul-inv, nat_mono, ℚ_algebra
+from reals.Solver.Order use abs-≤
+from std.List use List
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+-- What each lane of a vector of one number has.
+pub each-lane : (P : Float → Type 0) (x : Float) → P x → (i : ℕ) → N.◌<◌ i 4 → P (lane (replicate 4 x) i)
+unfolding replicate
+each-lane P x h = below-four (λ i. P (lane (replicate 4 x) i)) h h h h
+
+pub finite-back : (r q : Float) → canonicalize r ≡ q → Good q → r ≡ q
+finite-back (F.nan s t p) q is good = absurd (subst IsFinite (sym is) good.0)
+finite-back (F.inf s) q is good = is
+finite-back (F.fin s m e) q is good = is
+
+pub inverse-law : (m : ℕ) → N.◌<◌ (2 ^ 49) m → (nat m * (1 // m) ≡ 𝟙) × (𝟘 ≤ 1 // m) × (1 // m ≤ 1 // (2 ^ 49 N.+ 1)) × (𝟙 / nat m ≡ 1 // m)
+inverse-law m least = (one, positive, small, quotient)
+  where
+    M : ℚ
+    M = nat m
+
+    one : M * (1 // m) ≡ 𝟙
+    one = nat-mul-// m 1 m ∙ //_same _ _ _ _ (omega least) omega omega
+
+    positive : 𝟘 ≤ 1 // m
+    positive = //_nonneg 1 m
+
+    large : nat (2 ^ 49 N.+ 1) ≤ M
+    large = nat_mono _ _ (omega least)
+
+    small : 1 // m ≤ 1 // (2 ^ 49 N.+ 1)
+    small = lin (large ✕ positive & one) (reify atom) unfold follows in tt
+
+    nonzero : ¬ (M ≡ 𝟘)
+    nonzero e = absurd (omega (least, nat_injective m 0 e))
+
+    quotient : 𝟙 / M ≡ 1 // m
+    quotient = lin (multiple (inv M) one & multiple (neg (1 // m)) (mul-inv M nonzero)) (reify atom) unfold follows in tt
+
+-- The quotient of 1 by the prime, rounded.
+pub inverted : (m : ℕ) (r p : Float) → N.◌≤◌ m (956 N.* 2 ^ 40) → N.◌<◌ (2 ^ 49) m → Good p → val p ≡ nat m →
+    canonicalize r ≡ F.div binary64 (of_int binary64 (pos 1)) p → Good r × (abs (val r * nat m - 𝟙) ≤ 1 // (2 ^ 53))
+inverted m r p top least good p-is is =
+    let (one, positive, small, quotient) = inverse-law m least in
+    let (unit, unit-is) = whole-double 1 omega in
+    let nonzero : ¬ (val p ≡ 𝟘) = λ e. absurd (omega (least, nat_injective m 0 (sym p-is ∙ e))) in
+    let exact : val (of_int binary64 (pos 1)) / val p ≡ 1 // m = ap₂ (λ (x y : ℚ). x / y) unit-is p-is ∙ quotient in
+    let size : abs (1 // m) ≤ 1 // m = abs-≤ ℚ_algebra _ _ (lin positive (reify atom) unfold follows in tt) (lin positive (reify atom) unfold follows in tt) in
+    let (finite, v) = div_val binary64 (of_int binary64 (pos 1)) p unit.0 good.0 nonzero
+          (in_range _ (subst (λ (x : ℚ). abs x ≤ nat (2 ^ 1020)) (sym exact) (lin (size & small) (reify atom) unfold follows in tt))) in
+    let made : Good (F.div binary64 (of_int binary64 (pos 1)) p) = (finite, div-fits binary64 (of_int binary64 (pos 1)) p) in
+    let same : r ≡ F.div binary64 (of_int binary64 (pos 1)) p = finite-back r _ is made in
+    let value : val r ≡ fl binary64 (1 // m) = ap val same ∙ v ∙ ap (fl binary64) exact in
+    let (below, above) = fl_error_in_binade binary64 972 (1 // m) (lin (size & small) (reify atom) unfold follows in tt) in
+    let M-top : nat m ≤ nat (956 N.* 2 ^ 40) = nat_mono _ _ top in
+    let M-in : 𝟘 ≤ nat m = nat_mono 0 m omega in
+    let e = fl binary64 (1 // m) - 1 // m in
+    let up : e ≤ 1 // (2 ^ 103) = lin (below & above) (reify atom) unfold follows in tt in
+    let down : neg e ≤ 1 // (2 ^ 103) = lin (below & above) (reify atom) unfold follows in tt in
+    let scaled : val r * nat m - 𝟙 ≡ e * nat m = lin (multiple (nat m) value & one) (reify atom) unfold follows in tt in
+    (subst Good (sym same) made, subst (λ (x : ℚ). abs x ≤ 1 // (2 ^ 53)) (sym scaled)
+      (within _ _ (lin (up ✕ M-in & M-top) (reify atom) unfold follows in tt) (lin (down ✕ M-in & M-top) (reify atom) unfold follows in tt)))
+
+pub lane-of : (m : ℕ) (r : Float) → N.◌≤◌ m (956 N.* 2 ^ 40) → N.◌<◌ (2 ^ 49) m → canonicalize r ≡ F.div binary64 (of_int binary64 (pos 1)) (of_int binary64 (pos m)) →
+    Lane m (F.neg (of_int binary64 (pos m))) r (of_int binary64 (pos (3 N.* 2 ^ 51)))
+lane-of m r top least is =
+    let (good, v) = whole-double m (omega top) in
+    let (minus, w) = Good-neg _ good in
+    let (inverse, near) = inverted m r _ top least good v is in
+    let (rounder, u) = whole-double (3 N.* 2 ^ 51) omega in
+    record {
+      size = top;
+      least = omega least;
+      minus-good = minus;
+      minus-is = w ∙ ap neg v;
+      inverse-good = inverse;
+      inverse-near = near;
+      rounder-good = rounder;
+      rounder-is = u;
+    }
+
+pub setting-of : (m : ℕ) (r : Float) → N.◌≤◌ m (956 N.* 2 ^ 40) → N.◌<◌ (2 ^ 49) m → canonicalize r ≡ F.div binary64 (of_int binary64 (pos 1)) (of_int binary64 (pos m)) →
+    Setting m (replicate 4 (F.neg (of_int binary64 (pos m)))) (replicate 4 r) (replicate 4 (of_int binary64 (pos (3 N.* 2 ^ 51))))
+unfolding replicate
+setting-of m r top least is =
+    let here = lane-of m r top least is in
+    below-four (λ i. Lane m (lane (replicate 4 (F.neg (of_int binary64 (pos m)))) i) (lane (replicate 4 r) i) (lane (replicate 4 (of_int binary64 (pos (3 N.* 2 ^ 51)))) i)) here here here here
+
+-- The divisor passes through a conversion, which keeps it.
+pub through : (m : ℕ) (r p : Float) → N.◌≤◌ m (2 ^ 53) → p ≡ of_int binary64 (pos m) → canonicalize r ≡ F.div binary64 (of_int binary64 (pos 1)) (F.rounded binary64 p) →
+    canonicalize r ≡ F.div binary64 (of_int binary64 (pos 1)) (of_int binary64 (pos m))
+through m r p small p-is is =
+    let (good, _) = whole-double m small in
+    is ∙ ap (λ (x : Float). F.div binary64 (of_int binary64 (pos 1)) (F.rounded binary64 x)) p-is
+    ∙ ap (F.div binary64 (of_int binary64 (pos 1))) (rounded_same binary64 _ good.1 ∙ canonicalize_finite _ good.0)
+
+abbrev pub Sound : Float → Type 0
+Sound x = Good x
+
+abbrev pub value-of : Float → ℚ
+value-of x = val x
+
+pub setting-from : (m : ℕ) (r p : Float) → N.◌≤◌ m (956 N.* 2 ^ 40) → N.◌<◌ (2 ^ 49) m → p ≡ of_int binary64 (pos m) →
+    canonicalize r ≡ F.div binary64 (of_int binary64 (pos 1)) (F.rounded binary64 p) →
+    Setting m (replicate 4 (F.neg p)) (replicate 4 r) (replicate 4 (of_int binary64 (pos (3 N.* 2 ^ 51))))
+setting-from m r p top least p-is is =
+    subst (λ (x : Float). Setting m (replicate 4 (F.neg x)) (replicate 4 r) (replicate 4 (of_int binary64 (pos (3 N.* 2 ^ 51))))) (sym p-is)
+      (setting-of m r top least (through m r p (omega top) p-is is))
+
+pub sound-from : (m : ℕ) (p : Float) → N.◌≤◌ m (956 N.* 2 ^ 40) → p ≡ of_int binary64 (pos m) → Sound p × (value-of p ≡ nat m)
+sound-from m p top is = subst (λ (x : Float). Sound x × (value-of x ≡ nat m)) (sym is) (whole-double m (omega top))

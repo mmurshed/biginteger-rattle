@@ -1,0 +1,353 @@
+-- The array after each level of the transform, entry by entry: what the loops of `forward` and
+-- `backward` keep, that it ends with the polynomial's values, and how one level is undone.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Forms use alike-mul, power-add, power-mul, whole-power
+from Rattle.mul.specs.Polys use alike-add, alike-neg, alike-refl, alike-same, alike-scale, alike-sym, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-add, whole-mul, whole-nat, whole-neg, whole-sub
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from RattleFloats.Support.Numbers use pow_pos
+from native.Nat use div-eq_of_eq-mul_left, div-eq_of_lt-le, mod-eq_of_lt, mul-add-mod_self_right
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- The first for 0, and the second for any other number.
+abbrev pub pick : ℕ → ℚ → ℚ → ℚ
+pick zero a b = a
+pick (suc n) a b = b
+
+-- One level on blocks of `2h` entries: the sums, then the differences times powers of the root.
+abbrev pub level : (h : ℕ) (w : ℚ) (f : ℕ → ℚ) → ℕ → ℚ
+level h w f i = pick (i / h % 2) (f i + f (i N.+ h)) ((f (i N.- h) - f i) * power w (i % h))
+
+-- After `d` levels, the first on halves of `h` entries.
+abbrev pub stage : (d h : ℕ) (w : ℚ) (f : ℕ → ℚ) → ℕ → ℚ
+stage zero h w f = f
+stage (suc d) h w f = level (h / 2 ^ d) (power w (2 ^ d)) (stage d h w f)
+
+-- ---- Places in an array of blocks
+
+pub block-at : (b h j : ℕ) → j < h → ((b N.* h N.+ j) / h ≡ b) × ((b N.* h N.+ j) % h ≡ j)
+block-at b h j less =
+    (div-eq_of_lt-le h omega omega, mul-add-mod_self_right b h j ∙ mod-eq_of_lt less)
+
+pub level-low :
+    (h b j : ℕ) (w : ℚ) (f : ℕ → ℚ) → j < h → level h w f (b N.* (2 N.* h) N.+ j) ≡ f (b N.* (2 N.* h) N.+ j) + f (b N.* (2 N.* h) N.+ h N.+ j)
+level-low h b j w f less =
+    let i = b N.* (2 N.* h) N.+ j in
+    let is : i ≡ (2 N.* b) N.* h N.+ j = omega in
+    let at : i / h ≡ 2 N.* b = ap (λ (t : ℕ). t / h) is ∙ (block-at (2 N.* b) h j less).0 in
+    let even : i / h % 2 ≡ 0 = omega at in
+    let move : i N.+ h ≡ b N.* (2 N.* h) N.+ h N.+ j = omega in
+    ap (λ (t : ℕ). pick t (f i + f (i N.+ h)) ((f (i N.- h) - f i) * power w (i % h))) even ∙ ap (λ (t : ℕ). f i + f t) move
+
+pub level-high :
+    (h b j : ℕ) (w : ℚ) (f : ℕ → ℚ) → j < h →
+    level h w f (b N.* (2 N.* h) N.+ h N.+ j) ≡ (f (b N.* (2 N.* h) N.+ j) - f (b N.* (2 N.* h) N.+ h N.+ j)) * power w j
+level-high h b j w f less =
+    let i = b N.* (2 N.* h) N.+ h N.+ j in
+    let is : i ≡ (2 N.* b N.+ 1) N.* h N.+ j = omega in
+    let here = block-at (2 N.* b N.+ 1) h j less in
+    let at : i / h ≡ 2 N.* b N.+ 1 = ap (λ (t : ℕ). t / h) is ∙ here.0 in
+    let odd : i / h % 2 ≡ 1 = omega at in
+    let rest : i % h ≡ j = ap (λ (t : ℕ). t % h) is ∙ here.1 in
+    let move : i N.- h ≡ b N.* (2 N.* h) N.+ j = omega in
+    ap (λ (t : ℕ). pick t (f i + f (i N.+ h)) ((f (i N.- h) - f i) * power w (i % h))) odd
+    ∙ ap (λ (t : ℕ). (f t - f i) * power w (i % h)) move ∙ ap (λ (t : ℕ). (f (b N.* (2 N.* h) N.+ j) - f i) * power w t) rest
+
+-- ---- Wholes
+
+abbrev pub Wholes : (ℕ → ℚ) → Type 0
+Wholes f = (i : ℕ) → Whole (f i)
+
+whole-pick : (k : ℕ) (a b : ℚ) → Whole a → Whole b → Whole (pick k a b)
+whole-pick zero a b ha hb = ha
+whole-pick (suc k) a b ha hb = hb
+
+pub wholes-level : (h : ℕ) (w : ℚ) (f : ℕ → ℚ) → Whole w → Wholes f → Wholes (level h w f)
+wholes-level h w f hw hf i =
+    whole-pick (i / h % 2) _ _ (whole-add _ _ (hf i) (hf (i N.+ h)))
+      (whole-mul _ _ (whole-sub _ _ (hf (i N.- h)) (hf i)) (whole-power w (i % h) hw))
+
+pub wholes-stage : (d h : ℕ) (w : ℚ) (f : ℕ → ℚ) → Whole w → Wholes f → Wholes (stage d h w f)
+wholes-stage zero h w f hw hf = hf
+wholes-stage (suc d) h w f hw hf = wholes-level (h / 2 ^ d) (power w (2 ^ d)) _ (whole-power w (2 ^ d) hw) (wholes-stage d h w f hw hf)
+
+-- ---- Polynomials: the `n` coefficients from `f o` on
+
+abbrev pub poly : (n : ℕ) (f : ℕ → ℚ) (o : ℕ) (z : ℚ) → ℚ
+poly zero f o z = 𝟘
+poly (suc n) f o z = f o + z * poly n f (suc o) z
+
+pub whole-poly : (n : ℕ) (f : ℕ → ℚ) (o : ℕ) (z : ℚ) → Wholes f → Whole z → Whole (poly n f o z)
+whole-poly zero f o z hf hz = whole-nat 0
+whole-poly (suc n) f o z hf hz = whole-add _ _ (hf o) (whole-mul _ _ hz (whole-poly n f (suc o) z hf hz))
+
+pub poly-split : (m n : ℕ) (f : ℕ → ℚ) (o : ℕ) (z : ℚ) → poly (m N.+ n) f o z ≡ poly m f o z + power z m * poly n f (o N.+ m) z
+poly-split zero n f o z =
+    let a : 0 N.+ n ≡ n = omega in
+    let b : o ≡ o N.+ 0 = omega in
+    ap (λ (t : ℕ). poly t f o z) a ∙ ap (λ (t : ℕ). poly n f t z) b ∙ ring (reify atom) unfold alike in tt
+poly-split (suc m) n f o z =
+    let a : suc m N.+ n ≡ suc (m N.+ n) = omega in
+    let b : suc o N.+ m ≡ o N.+ suc m = omega in
+    ap (λ (t : ℕ). poly t f o z) a
+    ∙ lin (multiple z (poly-split m n f (suc o) z) & multiple (z * power z m) (ap (λ (t : ℕ). poly n f t z) b)) (reify atom) unfold follows in tt
+
+-- The sums of two pieces, and their differences turned by `w`.
+poly-sum :
+    (n : ℕ) (g f : ℕ → ℚ) (o a b : ℕ) (z : ℚ) → ((i : ℕ) → i < n → g (o N.+ i) ≡ f (a N.+ i) + f (b N.+ i)) →
+    poly n g o z ≡ poly n f a z + poly n f b z
+poly-sum zero g f o a b z is = ring (reify atom) unfold alike in tt
+poly-sum (suc n) g f o a b z is =
+    let o' : o N.+ 0 ≡ o = omega in
+    let a' : a N.+ 0 ≡ a = omega in
+    let b' : b N.+ 0 ≡ b = omega in
+    let first : g o ≡ f a + f b = ap g (sym o') ∙ is 0 omega ∙ ap (λ (t : ℕ). f t + f (b N.+ 0)) a' ∙ ap (λ (t : ℕ). f a + f t) b' in
+    let rest = poly-sum n g f (suc o) (suc a) (suc b) z (λ i less.
+        let oi : suc o N.+ i ≡ o N.+ suc i = omega in
+        let ai : a N.+ suc i ≡ suc a N.+ i = omega in
+        let bi : b N.+ suc i ≡ suc b N.+ i = omega in
+        ap g oi ∙ is (suc i) omega ∙ ap (λ (t : ℕ). f t + f (b N.+ suc i)) ai ∙ ap (λ (t : ℕ). f (suc a N.+ i) + f t) bi) in
+    lin (first & multiple z rest) (reify atom) unfold follows in tt
+
+poly-turned :
+    (n : ℕ) (g f : ℕ → ℚ) (o a b : ℕ) (c w z : ℚ) → ((i : ℕ) → i < n → g (o N.+ i) ≡ (f (a N.+ i) - f (b N.+ i)) * (c * power w i)) →
+    poly n g o z ≡ c * (poly n f a (w * z) - poly n f b (w * z))
+poly-turned zero g f o a b c w z is = ring (reify atom) unfold alike in tt
+poly-turned (suc n) g f o a b c w z is =
+    let o' : o N.+ 0 ≡ o = omega in
+    let a' : a N.+ 0 ≡ a = omega in
+    let b' : b N.+ 0 ≡ b = omega in
+    let first : g o ≡ (f a - f b) * (c * power w 0) =
+        ap g (sym o') ∙ is 0 omega ∙ ap (λ (t : ℕ). (f t - f (b N.+ 0)) * (c * power w 0)) a' ∙ ap (λ (t : ℕ). (f a - f t) * (c * power w 0)) b' in
+    let rest = poly-turned n g f (suc o) (suc a) (suc b) (c * w) w z (λ i less.
+        let oi : suc o N.+ i ≡ o N.+ suc i = omega in
+        let ai : a N.+ suc i ≡ suc a N.+ i = omega in
+        let bi : b N.+ suc i ≡ suc b N.+ i = omega in
+        ap g oi ∙ is (suc i) omega ∙ ap (λ (t : ℕ). (f t - f (b N.+ suc i)) * (c * power w (suc i))) ai
+        ∙ ap (λ (t : ℕ). (f (suc a N.+ i) - f t) * (c * power w (suc i))) bi ∙ ring (reify atom) unfold alike in tt) in
+    lin (first & multiple z rest) (reify atom) unfold follows in tt
+
+-- ---- The point whose value ends at place `b`
+
+abbrev pub point : (d : ℕ) (w : ℚ) (b : ℕ) → ℚ
+point zero w b = 𝟙
+point (suc d) w b = point d w (b / 2) * pick (b % 2) 𝟙 (power w (2 ^ d))
+
+pub whole-point : (d : ℕ) (w : ℚ) (b : ℕ) → Whole w → Whole (point d w b)
+whole-point zero w b hw = whole-nat 1
+whole-point (suc d) w b hw = whole-mul _ _ (whole-point d w (b / 2) hw) (whole-pick (b % 2) _ _ (whole-nat 1) (whole-power w (2 ^ d) hw))
+
+power-prod : (x y : ℚ) (n : ℕ) → power (x * y) n ≡ power x n * power y n
+power-prod x y zero = ring (reify atom) unfold alike in tt
+power-prod x y (suc n) = lin (multiple (x * y) (power-prod x y n)) (reify atom) unfold follows in tt
+
+parity : (b : ℕ) → (b ≡ 2 N.* (b / 2)) × (b % 2 ≡ 0) ⊎ (b ≡ 2 N.* (b / 2) N.+ 1) × (b % 2 ≡ 1)
+parity b = omega
+
+-- Block `b` of `m` entries after `d` levels, as a polynomial at `z`, is the first one at `point d b · z`.
+pub blocks :
+    (p d h m b : ℕ) (w z : ℚ) (f : ℕ → ℚ) → Whole w → Wholes f → Alike p (power w h) (neg 𝟙) →
+    m N.* 2 ^ d ≡ 2 N.* h → 0 < m → Whole z → Alike p (power z m) 𝟙 →
+    Alike p (poly m (stage d h w f) (b N.* m) z) (poly (2 N.* h) f 0 (point d w b * z)) ⊎ (2 ^ d ≤ b)
+blocks p zero h m b w z f hw hf root size pos hz one = elim (first b) [
+      inl is ↦
+        let m' : m ≡ 2 N.* h = omega size in
+        let o : b N.* m ≡ 0 = ap (λ (t : ℕ). t N.* m) is ∙ none in
+        let z' : z ≡ 𝟙 * z = ring (reify atom) unfold alike in tt in
+        inl (alike-same p _ _ (ap (λ (t : ℕ). poly m f t z) o ∙ ap (λ (t : ℕ). poly t f 0 z) m' ∙ ap (poly (2 N.* h) f 0) z'))
+    | inr more ↦ inr more
+    ]
+  where
+    first : (b : ℕ) → (b ≡ 0) ⊎ (2 ^ 0 ≤ b)
+    first b = omega
+    none : 0 N.* m ≡ 0
+    none = omega
+blocks p (suc d) h m b w z f hw hf root size pos hz one =
+    elim (parity b) [
+      inl (is , even) ↦
+        elim (blocks p d h (2 N.* m) (b / 2) w z f hw hf root double omega hz (square z hz one)) [
+          inl parent ↦
+            let from : b N.* m ≡ c N.* (2 N.* m) = ap (λ (t : ℕ). t N.* m) is ∙ omega in
+            let sum = poly-sum m (stage (suc d) h w f) g (c N.* (2 N.* m)) (c N.* (2 N.* m)) (c N.* (2 N.* m) N.+ m) z
+                (λ i less. ap (λ (t : ℕ). level t v g (c N.* (2 N.* m) N.+ i)) half ∙ level-low m c i v g less) in
+            let same : point d w c * z ≡ point (suc d) w b * z =
+                lin (ap (λ (t : ℕ). point d w c * pick t 𝟙 v * z) (sym even)) (reify atom) unfold follows in tt in
+            inl (alike-trans p _ _ _ (alike-same p _ _ (ap (λ (t : ℕ). poly m (stage (suc d) h w f) t z) from ∙ sum))
+              (alike-trans p _ (A z + power z m * B z) _
+                (alike-trans p _ (A z + B z * 𝟙) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+                  (alike-trans p _ (A z + B z * power z m) _
+                    (alike-add p _ _ _ _ (alike-refl p (A z)) (alike-scale p (B z) _ _ (wB z hz) (alike-sym p _ _ one)))
+                    (alike-same p _ _ (ring (reify atom) unfold alike in tt))))
+                (alike-trans p _ _ _ (alike-same p _ _ (sym (whole-block z)))
+                  (alike-trans p _ _ _ parent (alike-same p _ _ (ap (poly (2 N.* h) f 0) same))))))
+        | inr more ↦ inr (omega (more, is))
+        ]
+    | inr (is , odd) ↦
+        let hz' = whole-mul v z hv hz in
+        let minus : Alike p (power (v * z) m) (neg 𝟙) =
+            alike-trans p _ _ _ (alike-same p _ _ (power-prod v z m))
+              (alike-trans p _ _ _ (alike-mul p _ _ _ _ (whole-power v m hv) (whole-nat 1) turned one)
+                (alike-same p _ _ (ring (reify atom) unfold alike in tt))) in
+        let unity : Alike p (power (v * z) (2 N.* m)) 𝟙 =
+            alike-trans p _ _ _ (alike-same p _ _ (twice (v * z)))
+              (alike-trans p _ _ _ (alike-mul p _ _ _ _ (whole-power _ m hz') (whole-neg _ (whole-nat 1)) minus minus)
+                (alike-same p _ _ (ring (reify atom) unfold alike in tt))) in
+        elim (blocks p d h (2 N.* m) (b / 2) w (v * z) f hw hf root double omega hz' unity) [
+          inl parent ↦
+            let from : b N.* m ≡ c N.* (2 N.* m) N.+ m = ap (λ (t : ℕ). t N.* m) is ∙ omega in
+            let diff = poly-turned m (stage (suc d) h w f) g (c N.* (2 N.* m) N.+ m) (c N.* (2 N.* m)) (c N.* (2 N.* m) N.+ m) 𝟙 v z
+                (λ i less. ap (λ (t : ℕ). level t v g (c N.* (2 N.* m) N.+ m N.+ i)) half ∙ level-high m c i v g less
+                  ∙ ring (reify atom) unfold alike in tt) in
+            let same : point d w c * (v * z) ≡ point (suc d) w b * z =
+                lin (ap (λ (t : ℕ). point d w c * pick t 𝟙 v * z) (sym odd)) (reify atom) unfold follows in tt in
+            inl (alike-trans p _ _ _ (alike-same p _ _ (ap (λ (t : ℕ). poly m (stage (suc d) h w f) t z) from ∙ diff))
+              (alike-trans p _ (A (v * z) + power (v * z) m * B (v * z)) _
+                (alike-trans p _ (A (v * z) + B (v * z) * neg 𝟙) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+                  (alike-trans p _ (A (v * z) + B (v * z) * power (v * z) m) _
+                    (alike-add p _ _ _ _ (alike-refl p _) (alike-scale p (B (v * z)) _ _ (wB (v * z) hz') (alike-sym p _ _ minus)))
+                    (alike-same p _ _ (ring (reify atom) unfold alike in tt))))
+                (alike-trans p _ _ _ (alike-same p _ _ (sym (whole-block (v * z))))
+                  (alike-trans p _ _ _ parent (alike-same p _ _ (ap (poly (2 N.* h) f 0) same))))))
+        | inr more ↦ inr (omega (more, is))
+        ]
+    ]
+  where
+    c : ℕ
+    c = b / 2
+    v : ℚ
+    v = power w (2 ^ d)
+    hv : Whole v
+    hv = whole-power w (2 ^ d) hw
+    g : ℕ → ℚ
+    g = stage d h w f
+    A : ℚ → ℚ
+    A y = poly m g (c N.* (2 N.* m)) y
+    B : ℚ → ℚ
+    B y = poly m g (c N.* (2 N.* m) N.+ m) y
+    wB : (y : ℚ) → Whole y → Whole (B y)
+    wB y hy = whole-poly m g _ y (wholes-stage d h w f hw hf) hy
+    doubled : 2 ^ suc d ≡ 2 N.* 2 ^ d
+    doubled = omega
+    double : (2 N.* m) N.* 2 ^ d ≡ 2 N.* h
+    double =
+        let next : m N.* 2 ^ suc d ≡ m N.* (2 N.* 2 ^ d) = ap (λ (t : ℕ). m N.* t) doubled in
+        omega (size, next)
+    h-is : h ≡ m N.* 2 ^ d
+    h-is = omega double
+    half : h / 2 ^ d ≡ m
+    half = div-eq_of_eq-mul_left (pow_pos d) h-is
+    twice : (y : ℚ) → power y (2 N.* m) ≡ power y m * power y m
+    twice y =
+        let is : 2 N.* m ≡ m N.+ m = omega in
+        ap (power y) is ∙ power-add y m m
+    square : (y : ℚ) → Whole y → Alike p (power y m) 𝟙 → Alike p (power y (2 N.* m)) 𝟙
+    square y hy one' =
+        alike-trans p _ _ _ (alike-same p _ _ (twice y))
+          (alike-trans p _ _ _ (alike-mul p _ _ _ _ (whole-power y m hy) (whole-nat 1) one' one') (alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+    turned : Alike p (power v m) (neg 𝟙)
+    turned =
+        let is : 2 ^ d N.* m ≡ h = omega h-is in
+        alike-trans p _ _ _ (alike-same p _ _ (sym (power-mul w (2 ^ d) m) ∙ ap (power w) is)) root
+    whole-block : (y : ℚ) → poly (2 N.* m) g (c N.* (2 N.* m)) y ≡ A y + power y m * B y
+    whole-block y =
+        let is : 2 N.* m ≡ m N.+ m = omega in
+        ap (λ (t : ℕ). poly t g (c N.* (2 N.* m)) y) is ∙ poly-split m m g (c N.* (2 N.* m)) y
+
+-- The last level ends with the values.
+pub ends :
+    (p k h b : ℕ) (w : ℚ) (f : ℕ → ℚ) → Whole w → Wholes f → Alike p (power w h) (neg 𝟙) → 2 N.* h ≡ 2 ^ k → b < 2 ^ k →
+    Alike p (stage k h w f b) (poly (2 N.* h) f 0 (point k w b))
+ends p k h b w f hw hf root size less =
+    let size' : 1 N.* 2 ^ k ≡ 2 N.* h = omega size in
+    elim (blocks p k h 1 b w 𝟙 f hw hf root size' omega (whole-nat 1) (alike-same p _ _ (ring (reify atom) unfold alike in tt))) [
+      inl values ↦
+        let place : b N.* 1 ≡ b = omega in
+        let here : point k w b * 𝟙 ≡ point k w b = ring (reify atom) unfold alike in tt in
+        alike-trans p _ _ _ (alike-same p _ _ (ap (stage k h w f) (sym place) ∙ ring (reify atom) unfold alike in tt))
+          (alike-trans p _ _ _ values (alike-same p _ _ (ap (poly (2 N.* h) f 0) here)))
+    | inr more ↦ absurd omega
+    ]
+
+-- Every point is a root of `x^n - 1`.
+pub point-power :
+    (p d h b : ℕ) (w : ℚ) → Whole w → Alike p (power w h) (neg 𝟙) → Alike p (power (point d w b) (2 N.* h)) 𝟙
+point-power p zero h b w hw root = alike-same p _ _ (ones (2 N.* h))
+  where
+    ones : (n : ℕ) → power 𝟙 n ≡ 𝟙
+    ones zero = ring (reify atom) unfold alike in tt
+    ones (suc n) = lin (ones n) (reify atom) unfold follows in tt
+point-power p (suc d) h b w hw root =
+    alike-trans p _ _ _ (alike-same p _ _ (power-prod (point d w (b / 2)) t n))
+      (alike-trans p _ _ _
+        (alike-mul p _ _ _ _ (whole-power _ n (whole-point d w (b / 2) hw)) (whole-nat 1) (point-power p d h (b / 2) w hw root) (turn (b % 2)))
+        (alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+  where
+    n : ℕ
+    n = 2 N.* h
+    t : ℚ
+    t = pick (b % 2) 𝟙 (power w (2 ^ d))
+    full : Alike p (power w n) 𝟙
+    full =
+        let is : n ≡ h N.+ h = omega in
+        alike-trans p _ _ _ (alike-same p _ _ (ap (power w) is ∙ power-add w h h))
+          (alike-trans p _ _ _ (alike-mul p _ _ _ _ (whole-power w h hw) (whole-neg _ (whole-nat 1)) root root)
+            (alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+    alike-power : (x : ℚ) (k : ℕ) → Whole x → Alike p x 𝟙 → Alike p (power x k) 𝟙
+    alike-power x zero hx one = alike-refl p 𝟙
+    alike-power x (suc k) hx one =
+        alike-trans p _ _ _ (alike-mul p _ _ _ _ hx (whole-nat 1) one (alike-power x k hx one)) (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+    ones : (k : ℕ) → power 𝟙 k ≡ 𝟙
+    ones zero = ring (reify atom) unfold alike in tt
+    ones (suc k) = lin (ones k) (reify atom) unfold follows in tt
+    turn : (q : ℕ) → Alike p (power (pick q 𝟙 (power w (2 ^ d))) n) 𝟙
+    turn zero = alike-same p _ _ (ones n)
+    turn (suc q) =
+        let swap : 2 ^ d N.* n ≡ n N.* 2 ^ d = omega in
+        alike-trans p _ _ _ (alike-same p _ _ (sym (power-mul w (2 ^ d) n) ∙ ap (power w) swap ∙ power-mul w n (2 ^ d)))
+          (alike-power (power w n) (2 ^ d) (whole-power w n hw) full)
+
+-- `c` is the product of `a` and `b` modulo `x^n - 1`, in that it has the values of it.
+abbrev pub IsProduct : (p n : ℕ) (a b c : ℕ → ℚ) → Type 0
+IsProduct p n a b c = (z : ℚ) → Whole z → Alike p (power z n) 𝟙 → Alike p (poly n c 0 z) (poly n a 0 z * poly n b 0 z)
+
+pub product-stage :
+    (p k h i : ℕ) (w : ℚ) (a b c : ℕ → ℚ) → Whole w → Wholes a → Wholes b → Wholes c → Alike p (power w h) (neg 𝟙) → 2 N.* h ≡ 2 ^ k → i < 2 ^ k →
+    IsProduct p (2 N.* h) a b c → Alike p (stage k h w a i * stage k h w b i) (stage k h w c i)
+product-stage p k h i w a b c hw ha hb hc root size less product =
+    let z = point k w i in
+    let hz = whole-point k w i hw in
+    alike-trans p _ _ _
+      (alike-mul p _ _ _ _ (wholes-stage k h w a hw ha i) (whole-poly (2 N.* h) b 0 z hb hz) (ends p k h i w a hw ha root size less) (ends p k h i w b hw hb root size less))
+      (alike-trans p _ _ _ (alike-sym p _ _ (product z hz (point-power p k h i w hw root))) (alike-sym p _ _ (ends p k h i w c hw hc root size less)))
+
+-- ---- Undoing a level, where each entry stands `c` times over
+
+pub turns-back : (p j : ℕ) (w v : ℚ) → Whole w → Whole v → Alike p (w * v) 𝟙 → Alike p (power w j * power v j) 𝟙
+turns-back p zero w v hw hv one = alike-same p _ _ (ring (reify atom) unfold alike in tt)
+turns-back p (suc j) w v hw hv one =
+    alike-trans p _ ((w * v) * (power w j * power v j)) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans p _ _ _ (alike-mul p _ _ _ _ (whole-mul _ _ hw hv) (whole-nat 1) one (turns-back p j w v hw hv one))
+        (alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+
+pub undo-low :
+    (p j : ℕ) (w v c a b : ℚ) → Whole w → Whole v → Whole c → Whole a → Whole b → Alike p (w * v) 𝟙 →
+    Alike p (c * (a + b) + (c * ((a - b) * power w j)) * power v j) ((nat 2 * c) * a)
+undo-low p j w v c a b hw hv hc ha hb one =
+    alike-trans p _ (c * (a + b) + (c * (a - b)) * (power w j * power v j)) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans p _ (c * (a + b) + (c * (a - b)) * 𝟙) _
+        (alike-add p _ _ _ _ (alike-refl p _) (alike-scale p _ _ _ (whole-mul _ _ hc (whole-sub _ _ ha hb)) (turns-back p j w v hw hv one)))
+        (alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+
+pub undo-high :
+    (p j : ℕ) (w v c a b : ℚ) → Whole w → Whole v → Whole c → Whole a → Whole b → Alike p (w * v) 𝟙 →
+    Alike p (c * (a + b) - (c * ((a - b) * power w j)) * power v j) ((nat 2 * c) * b)
+undo-high p j w v c a b hw hv hc ha hb one =
+    alike-trans p _ (c * (a + b) + neg ((c * (a - b)) * (power w j * power v j))) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans p _ (c * (a + b) + neg ((c * (a - b)) * 𝟙)) _
+        (alike-add p _ _ _ _ (alike-refl p _)
+          (alike-neg p _ _ (alike-scale p _ _ _ (whole-mul _ _ hc (whole-sub _ _ ha hb)) (turns-back p j w v hw hv one))))
+        (alike-same p _ _ (ring (reify atom) unfold alike in tt)))

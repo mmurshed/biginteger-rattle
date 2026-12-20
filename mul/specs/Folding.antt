@@ -1,0 +1,230 @@
+-- A polynomial folded into a shorter one, vector by vector.
+
+from Prim.Native.Nat use suc, ℕ, ◌^◌, ◌<◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Constants use each-lane
+from Rattle.mul.specs.Cycles use power-one, sign, whole-sign
+from Rattle.mul.specs.Folds use fold-block, folds
+from Rattle.mul.specs.Polys use alike-add, alike-same, alike-scale, power
+from Rattle.mul.specs.Garner use nat_injective
+from Rattle.mul.specs.Pointwise use whole-double
+from Rattle.mul.specs.Residues use Alike, Lane, Whole, whole-add, whole-mul, sides, whole_stays, within
+from Rattle.mul.specs.Vectors use Bears, Bounded, Near, Vector, bounded, lane, near-same, settled, split_size, vector
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg, mul_add_good
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use fl, val
+from RattleIeee.Float use canonicalize
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64, of_int
+from RattleIntegers.Integer use pos
+from native.List use get_or-set-ne, get_or-set_same, length, length-set, replicate, set
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The double 1 or -1.
+abbrev pub unit-of : Bool → Float
+unit-of true = F.neg (of_int binary64 (pos 1))
+unit-of false = of_int binary64 (pos 1)
+
+
+-- ---- One vector of one round
+
+pub fold-entry :
+    (s : ℚ) (n q i k j : ℕ) (f : ℕ → ℚ) → i < n → k < n → j < 4 →
+    (k ≡ i → folds s (4 N.* n) (4 N.* (q N.* n N.+ i N.+ 1)) f (4 N.* k N.+ j) ≡ folds s (4 N.* n) (4 N.* (q N.* n N.+ i)) f (4 N.* k N.+ j) + power s q * f (4 N.* (q N.* n N.+ i) N.+ j))
+    × (k ≢ i → folds s (4 N.* n) (4 N.* (q N.* n N.+ i N.+ 1)) f (4 N.* k N.+ j) ≡ folds s (4 N.* n) (4 N.* (q N.* n N.+ i)) f (4 N.* k N.+ j))
+fold-entry s n q i k j f hi hk hj = (same, other)
+  where
+    P : ℕ
+    P = 4 N.* k N.+ j
+
+    flat : q N.* (4 N.* n) ≡ 4 N.* (q N.* n)
+    flat = grind
+
+    before : 4 N.* (q N.* n N.+ i) ≡ q N.* (4 N.* n) N.+ 4 N.* i
+    before = omega flat
+
+    after : 4 N.* (q N.* n N.+ i N.+ 1) ≡ q N.* (4 N.* n) N.+ (4 N.* i N.+ 4)
+    after = omega flat
+
+    inside : P < 4 N.* n
+    inside = omega (hk, hj)
+
+    one : (P < 4 N.* i → folds s (4 N.* n) (q N.* (4 N.* n) N.+ 4 N.* i) f P ≡ folds s (4 N.* n) (q N.* (4 N.* n)) f P + power s q * f (q N.* (4 N.* n) N.+ P))
+      × (4 N.* i ≤ P → folds s (4 N.* n) (q N.* (4 N.* n) N.+ 4 N.* i) f P ≡ folds s (4 N.* n) (q N.* (4 N.* n)) f P)
+    one = fold-block s (4 N.* n) q (4 N.* i) P f (omega hi) (omega hi) inside
+
+    two : (P < 4 N.* i N.+ 4 → folds s (4 N.* n) (q N.* (4 N.* n) N.+ (4 N.* i N.+ 4)) f P ≡ folds s (4 N.* n) (q N.* (4 N.* n)) f P + power s q * f (q N.* (4 N.* n) N.+ P))
+      × (4 N.* i N.+ 4 ≤ P → folds s (4 N.* n) (q N.* (4 N.* n) N.+ (4 N.* i N.+ 4)) f P ≡ folds s (4 N.* n) (q N.* (4 N.* n)) f P)
+    two = fold-block s (4 N.* n) q (4 N.* i N.+ 4) P f (omega hi) (omega hi) inside
+
+    G : ℕ → ℚ
+    G c = folds s (4 N.* n) c f P
+
+    same : k ≡ i → G (4 N.* (q N.* n N.+ i N.+ 1)) ≡ G (4 N.* (q N.* n N.+ i)) + power s q * f (4 N.* (q N.* n N.+ i) N.+ j)
+    same is =
+        let place : q N.* (4 N.* n) N.+ P ≡ 4 N.* (q N.* n N.+ i) N.+ j = omega (flat, is) in
+        ap G after ∙ two.0 (omega (is, hj)) ∙ ap₂ (λ (x y : ℚ). x + y) (sym (ap G before ∙ one.1 (omega is))) (ap (λ (t : ℕ). power s q * f t) place)
+
+    other : k ≢ i → G (4 N.* (q N.* n N.+ i N.+ 1)) ≡ G (4 N.* (q N.* n N.+ i))
+    other not = elim side [
+          inl low ↦ ap G after ∙ two.0 (omega (low, hj)) ∙ sym (ap G before ∙ one.0 (omega (low, hj)))
+        | inr high ↦ ap G after ∙ two.1 (omega high) ∙ sym (ap G before ∙ one.1 (omega high))
+        ]
+      where
+        side : (k < i) ⊎ (i < k)
+        side = omega not
+
+-- What `x` has when `c` vectors of `a` have been folded in: `X + e · (…)`.
+abbrev pub mixed : (e s : ℚ) (n : ℕ) (A X : ℕ → ℚ) (c : ℕ) → ℕ → ℚ
+mixed e s n A X c k = X k + e * folds s (4 N.* n) (4 N.* c) A k
+
+pub mixed-start : (m : ℕ) (b e s : ℚ) (n : ℕ) (x : List (List Float)) (A X : ℕ → ℚ) → Bears m b x X → Bears m b x (mixed e s n A X 0)
+mixed-start m b e s n x A X hx i j hi hj = near-same m b _ _ _ (alike-same m _ _ (nothing _ _)) (hx i j hi hj)
+  where
+    nothing : (u v : ℚ) → u ≡ u + v * 𝟘
+    nothing u v = ring (reify atom) unfold alike in tt
+
+pub mixed-next :
+    (m : ℕ) (e s : ℚ) (n q i : ℕ) (x : List (List Float)) (r : List Float) (A X : ℕ → ℚ) (t : ℚ) → length x ≡ n → i < n → t ≡ e * power s q →
+    Vector m split_size r (λ j. mixed e s n A X (q N.* n N.+ i) (4 N.* i N.+ j) + t * A (4 N.* (q N.* n N.+ i) N.+ j)) →
+    Bears m split_size x (mixed e s n A X (q N.* n N.+ i)) → Bears m split_size (set x i r) (mixed e s n A X (q N.* n N.+ i N.+ 1))
+mixed-next m e s n q i x r A X t size hi is new before k j hk hj = elim side [
+      inl same ↦
+        subst (λ (l : List Float). Near m split_size (lane l j) (after k)) (sym (ap (vector (set x i r)) same ∙ get_or-set_same x i r [] (omega (size, hi))))
+          (near-same m split_size _ _ _ (alike-same m _ _ (here same)) (new j hj))
+    | inr other ↦
+        subst (λ (l : List Float). Near m split_size (lane l j) (after k)) (sym (get_or-set-ne x i k r [] (λ e. absurd (omega (e, other)))))
+          (near-same m split_size _ _ _ (alike-same m _ _ (ap (λ (y : ℚ). X (4 N.* k N.+ j) + e * y) (sym ((fold-entry s n q i k j A hi inside hj).1 other)))) (before k j (omega (inside, size)) hj))
+    ]
+  where
+    after : ℕ → ℚ
+    after k = mixed e s n A X (q N.* n N.+ i N.+ 1) (4 N.* k N.+ j)
+
+    inside : k < n
+    inside = omega (hk, length-set x i r, size)
+
+    side : (k ≡ i) ⊎ (k ≢ i)
+    side = omega
+
+    sum : (X F e p a t F' : ℚ) → t ≡ e * p → F' ≡ F + p * a → (X + e * F) + t * a ≡ X + e * F'
+    sum X F e p a t F' is is' = lin (multiple a is & multiple (neg e) is') (reify atom) unfold follows in tt
+
+    here : k ≡ i → mixed e s n A X (q N.* n N.+ i) (4 N.* i N.+ j) + t * A (4 N.* (q N.* n N.+ i) N.+ j) ≡ after k
+    here same =
+        ap (λ (c : ℕ). mixed e s n A X (q N.* n N.+ i) (4 N.* c N.+ j) + t * A (4 N.* (q N.* n N.+ i) N.+ j)) (sym same)
+        ∙ sum _ _ e (power s q) _ t _ is ((fold-entry s n q i k j A hi inside hj).0 same)
+
+unit-good : (t : Bool) → Good (unit-of t) × (val (unit-of t) ≡ sign t)
+unit-good true = ((Good-neg _ (whole-double 1 omega).0).0, (Good-neg _ (whole-double 1 omega).0).1 ∙ ap neg (whole-double 1 omega).1 ∙ ring (reify atom) unfold alike in tt)
+unit-good false = ((whole-double 1 omega).0, (whole-double 1 omega).1 ∙ ring (reify atom) unfold alike in tt)
+
+signed-size : (t : Bool) (x : ℚ) → (sign t * x Q.≤ abs x) × (neg (sign t * x) Q.≤ abs x)
+signed-size true x = (lin (sides x) (reify atom) unfold follows in tt, lin (sides x) (reify atom) unfold follows in tt)
+signed-size false x = (lin (sides x) (reify atom) unfold follows in tt, lin (sides x) (reify atom) unfold follows in tt)
+
+-- A fused product with 1 or -1 is exact.
+pub near-turned :
+    (m : ℕ) (minus inverse rounder x y r : Float) (t : Bool) (v w : ℚ) → Lane m minus inverse rounder → canonicalize r ≡ F.mul_add binary64 x (unit-of t) y →
+    Near m split_size x v → Near m split_size y w → Near m (22 // 5) r (w + sign t * v)
+unfolding Bounded
+near-turned m minus inverse rounder x y r t v w set is (X , wx , lx , sx) (Y , wy , ly , sy) =
+    let (top, least) = bounded m minus inverse rounder set in
+    let M = nat m in
+    let (E, e) = unit-good t in
+    let (up, down) = signed-size t (val x) in
+    let (yu, yd) = sides (val y) in
+    let sum : val x * val (unit-of t) + val y ≡ val y + sign t * val x = lin (multiple (val x) e) (reify atom) unfold follows in tt in
+    let size : abs (val y + sign t * val x) Q.≤ 22 // 5 * M = within _ _
+        (lin (up & yu & sx & sy) (reify atom) unfold follows in tt) (lin (down & yd & sx & sy) (reify atom) unfold follows in tt) in
+    let whole = whole-add _ _ wy (whole-mul _ _ (whole-sign t) wx) in
+    let (R, value) = mul_add_good x (unit-of t) y X E Y (subst (λ (z : ℚ). abs z Q.≤ nat (2 ^ 1020)) (sym sum) (lin (size & top) (reify atom) unfold follows in tt)) in
+    let exact = value ∙ ap (fl binary64) sum ∙ whole_stays _ whole (lin (size & top) (reify atom) unfold follows in tt) in
+    subst (λ (z : Float). Near m (22 // 5) z (w + sign t * v)) (sym (settled r _ is R))
+      (R, subst Whole (sym exact) whole,
+        subst (λ (z : ℚ). Alike m z (w + sign t * v)) (sym exact) (alike-add m _ _ _ _ ly (alike-scale m (sign t) _ _ (whole-sign t) lx)),
+        subst (λ (z : ℚ). abs z Q.≤ 22 // 5 * M) (sym exact) size)
+
+-- ---- The sign from one round to the next
+
+pub sign-start : (e s : ℚ) → e ≡ e * power s 0
+sign-start e s = ring (reify atom) unfold alike in tt
+
+pub sign-next-turned : (t negative : Bool) (e : ℚ) (q : ℕ) → negative ≡ true → sign t ≡ e * power (sign negative) q → (t' : Bool) → sign t' ≡ neg (sign t) → sign t' ≡ e * power (sign negative) (q N.+ 1)
+sign-next-turned t negative e q turns is t' other =
+    let next : q N.+ 1 ≡ suc q = omega in
+    other ∙ ap neg is ∙ (lin (multiple (neg (e * power (sign negative) q)) (ap sign turns)) (reify atom) unfold follows in tt) ∙ ap (λ (k : ℕ). e * power (sign negative) k) (sym next)
+
+pub sign-next-still : (t negative : Bool) (e : ℚ) (q : ℕ) → negative ≡ false → sign t ≡ e * power (sign negative) q → (t' : Bool) → sign t' ≡ sign t → sign t' ≡ e * power (sign negative) (q N.+ 1)
+sign-next-still t negative e q still is t' other =
+    let next : q N.+ 1 ≡ suc q = omega in
+    other ∙ is ∙ (lin (multiple (neg (e * power (sign negative) q)) (ap sign still)) (reify atom) unfold follows in tt) ∙ ap (λ (k : ℕ). e * power (sign negative) k) (sym next)
+
+-- Where nothing turns, the sign is that of the start.
+pub sign-plain : (t negative : Bool) (e : ℚ) (q : ℕ) → negative ≡ false → sign t ≡ e * power (sign negative) q → sign t ≡ e
+sign-plain t negative e q still is = is ∙ ap (λ (b : Bool). e * power (sign b) q) still ∙ ap (λ (x : ℚ). e * x) (power-one q) ∙ ring (reify atom) unfold alike in tt
+
+pub sign-of-false : sign false ≡ 𝟙
+sign-of-false = refl
+
+pub true-not-one : (t : Bool) → t ≡ true → sign t ≡ 𝟙 → ⊥
+true-not-one t is one = absurd (omega (nat_injective 2 0 (lin (sym (ap sign is) ∙ one) (reify atom) unfold follows in tt)))
+
+pub false-not-minus : (t : Bool) → t ≡ false → sign t ≡ neg 𝟙 → ⊥
+false-not-minus t is one = absurd (omega (nat_injective 2 0 (lin (sym (ap sign is) ∙ one) (reify atom) unfold follows in tt)))
+
+pub flipped : (t t' : Bool) → t ≡ true → t' ≡ false → (sign t' ≡ neg (sign t)) × (sign t ≡ neg (sign t'))
+flipped t t' a b = (ap sign b ∙ (ring (reify atom) unfold alike in tt) ∙ ap (λ (x : Bool). neg (sign x)) (sym a), ap sign a ∙ ap (λ (x : Bool). neg (sign x)) (sym b))
+
+-- `X + e · F`, for `e` of 1 and of -1.
+pub mixed-plus : (x f : ℚ) → x + 𝟙 * f ≡ x + f
+mixed-plus x f = ring (reify atom) unfold alike in tt
+
+pub mixed-less : (x f : ℚ) → x + neg 𝟙 * f ≡ x - f
+mixed-less x f = ring (reify atom) unfold alike in tt
+
+-- The sign of the next round of `fold` and of `unfold`.
+pub next-fold :
+    (t t' negative : Bool) (q : ℕ) → sign t ≡ 𝟙 * power (sign negative) q →
+    ((negative ≡ true) × (t ≡ false) × (t' ≡ true)) ⊎ (((negative ≡ false) ⊎ ((negative ≡ true) × (t ≡ true))) × (t' ≡ false)) → sign t' ≡ 𝟙 * power (sign negative) (q N.+ 1)
+next-fold t t' negative q is way = elim way [
+      inl (turns, a, b) ↦ sign-next-turned t negative 𝟙 q turns is t' (flipped t' t b a).1
+    | inr (rest, b) ↦ elim rest [
+          inl still ↦ sign-next-still t negative 𝟙 q still is t' (ap sign b ∙ sym (sign-plain t negative 𝟙 q still is))
+        | inr (turns, a) ↦ sign-next-turned t negative 𝟙 q turns is t' (flipped t t' a b).0
+        ]
+    ]
+
+pub next-unfold :
+    (t t' negative : Bool) (q : ℕ) → sign t ≡ neg 𝟙 * power (sign negative) q →
+    ((negative ≡ true) × (t ≡ true) × (t' ≡ false)) ⊎ (((negative ≡ false) ⊎ ((negative ≡ true) × (t ≡ false))) × (t' ≡ true)) → sign t' ≡ neg 𝟙 * power (sign negative) (q N.+ 1)
+next-unfold t t' negative q is way = elim way [
+      inl (turns, a, b) ↦ sign-next-turned t negative (neg 𝟙) q turns is t' (flipped t t' a b).0
+    | inr (rest, b) ↦ elim rest [
+          inl still ↦ sign-next-still t negative (neg 𝟙) q still is t' (ap sign b ∙ sym (sign-plain t negative (neg 𝟙) q still is))
+        | inr (turns, a) ↦ sign-next-turned t negative (neg 𝟙) q turns is t' (flipped t' t b a).1
+        ]
+    ]
+
+pub unit-lane : (s : List Float) (x : Float) (t : Bool) (j : ℕ) → s ≡ replicate 4 x → x ≡ unit-of t → j < 4 → lane s j ≡ unit-of t
+unit-lane s x t j is one hj = ap (λ (l : List Float). lane l j) is ∙ each-lane (λ (y : Float). y ≡ x) x refl j hj ∙ one
+
+-- A line of a round: from `start`, at most `n` long and to the end of `a` at most.
+pub line-parts : (least la n start : ℕ) → least ≡ N.min la (start N.+ n) → (least ≤ la) × (least ≤ start N.+ n) × ((least ≡ la) ⊎ (least ≡ start N.+ n))
+line-parts least la n start is = (omega is, omega is, omega is)
+
+-- Where a round ends.
+pub round-end :
+    (start n la least i long : ℕ) → start < la → (least ≤ la) × (least ≤ start N.+ n) × ((least ≡ la) ⊎ (least ≡ start N.+ n)) → long ≡ least N.- start →
+    i ≤ n → i ≤ la N.- start → (long ≤ i) ⊎ (n ≤ i) → (start N.+ i ≤ la) × (start N.+ n < la → start N.+ i ≡ start N.+ n) × (la ≤ start N.+ n → start N.+ i ≡ la)
+round-end start n la least i long more (a , b , c) is most most' over = elim over [
+      inl short ↦ elim c [
+          inl all ↦ (omega (more, most'), λ less. omega (is, all, short, more, most, less, most'), λ past. omega (is, all, short, more, most'))
+        | inr some ↦ (omega (more, most'), λ less. omega (is, some, short, most), λ past. omega (is, some, short, most, a, past))
+        ]
+    | inr full ↦ (omega (more, most'), λ less. omega (full, most), λ past. omega (full, most, past, most', more))
+    ]

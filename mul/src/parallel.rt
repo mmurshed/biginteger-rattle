@@ -11,6 +11,10 @@ use crate::ntt::{reversed, truncated, Field, Garner};
 use pool::Job;
 use std::sync::Arc;
 
+ghost { from Rattle.bigspec.specs use value };
+ghost { from Rattle.mul.specs.Cycles use factor as factor_of };
+ghost { from Rattle.mul.specs.Threads use Both, Factors, Shaped };
+
 /// How many columns are transformed together, so that reading them reads whole cache lines. A block is
 /// a multiple of this many columns wide.
 const TOGETHER: usize = 8;
@@ -26,6 +30,8 @@ struct Part {
     negative: bool,
     rows: usize,
     columns: usize,
+    /// The number of rows is this power of two.
+    row_bits: u32,
     /// How many columns a job takes, and how many rows.
     width: usize,
     height: usize,
@@ -40,26 +46,37 @@ struct Part {
     row_roots_back: Vec<u64>,
     column_roots: Vec<u64>,
     column_roots_back: Vec<u64>,
+    ghost shape: { Shaped n rows columns row_bits width height },
+    ghost counts: { (2 * length row_roots ≡ columns) × (2 * length row_roots_back ≡ columns) × (2 * length column_roots ≡ rows) × (2 * length column_roots_back ≡ rows) },
+    ghost factors: { Factors field.prime field.generator n negative root root_back weight weight_back scale },
+    ghost row_tables: { Both field.prime field.generator columns row_roots row_roots_back },
+    ghost column_tables: { Both field.prime field.generator rows column_roots column_roots_back },
 }
 
 impl Part {
     fn new(field: Field, n: usize, negative: bool, grain: usize) -> Part {
-        let rows = 1usize << (n.trailing_zeros() / 2);
+        let row_bits = n.trailing_zeros() / 2;
+        let rows = 1usize << row_bits;
         let columns = n / rows;
+        assert!(rows > 1 && columns > 1 && rows * columns == n && columns.is_power_of_two());
         let mut pieces = 1;
         while pieces * grain < n {
             pieces *= 2;
         }
         let root = field.root(n);
         let weight = if negative { field.root(2 * n) } else { field.enter(1) };
+        let width = (columns / pieces).max(TOGETHER);
+        let height = (rows / pieces).max(1);
+        assert!(columns % width == 0 && width % TOGETHER == 0 && rows % height == 0);
         Part {
             field,
             n,
             negative,
             rows,
             columns,
-            width: (columns / pieces).max(TOGETHER),
-            height: (rows / pieces).max(1),
+            row_bits,
+            width,
+            height,
             root,
             root_back: field.inverse(root),
             weight,
@@ -78,7 +95,6 @@ impl Part {
         let field = &self.field;
         let mut block = vec![0; self.rows * self.width];
         let mut together = vec![0; TOGETHER * self.rows];
-        let row_bits = self.rows.trailing_zeros();
         let row_weight = field.power(self.weight, self.columns as u64);
         let mut at = 0;
         while at < self.width {
@@ -122,7 +138,7 @@ impl Part {
                 let mut factor = ratio;
                 let mut row = 1;
                 while row < self.rows {
-                    let place = reversed(row, row_bits);
+                    let place = reversed(row, self.row_bits);
                     entries[place] = field.mul(entries[place], factor);
                     factor = field.mul(factor, ratio);
                     row += 1;
@@ -145,7 +161,9 @@ impl Part {
     }
 
     /// One row of the matrix, from the blocks of its columns.
-    fn gather(&self, blocks: &[Vec<u64>], row: usize, entries: &mut [u64]) {
+    fn gather(&self, blocks: &[Vec<u64>], row: usize, entries: &mut [u64])
+        ensures same_length { length entries.new ≡ length entries.old }
+    {
         let mut b = 0;
         while b < blocks.len() {
             let line = &blocks[b][row * self.width..(row + 1) * self.width];
@@ -160,7 +178,6 @@ impl Part {
         let field = &self.field;
         let mut block = vec![0; self.height * self.columns];
         let mut other = vec![0; self.columns];
-        let row_bits = self.rows.trailing_zeros();
         let mut i = 0;
         while i < self.height {
             let row = first + i;
@@ -179,7 +196,7 @@ impl Part {
                 }
             }
             field.backward(entries, &self.row_roots_back);
-            let ratio = field.power(self.root_back, reversed(row, row_bits) as u64);
+            let ratio = field.power(self.root_back, reversed(row, self.row_bits) as u64);
             let mut factor = ratio;
             let mut column = 1;
             while column < entries.len() {
@@ -322,7 +339,10 @@ fn add_at(r: &mut [u64], at: usize, c: &[u64; 3]) {
 
 /// `r = a · b`, or `a · a` without `b`, for a product of `terms` terms, on about `threads` threads.
 /// Returns whether it did, which it does not for a product that is too short.
-pub(crate) fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>, fields: &[Field; 3], terms: usize, threads: usize) -> bool {
+pub(crate) fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>, fields: &[Field; 3], terms: usize, threads: usize) -> bool
+    ensures same_length { length r.new ≡ length r.old }
+    ensures product { result ≡ true → value r.new ≡ value a.now * value (factor_of (λ r. r.now) a.now b) }
+{
     let mut n = 2;
     while n < terms {
         n *= 2;

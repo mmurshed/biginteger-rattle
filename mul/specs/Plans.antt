@@ -1,0 +1,231 @@
+-- The pieces of a product one after another, as `Transform::pieces` fills them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Cycles use sign
+from Rattle.mul.specs.Folds use folds, wholes-folds
+from Rattle.mul.specs.Layers use Inverse, Table, bears-alike, in_leaf, leaves, part-vector
+from Rattle.mul.specs.Leaves use is-inside
+from Rattle.mul.specs.Pieces use Convolves, Pieced, Planned, Served, cancelled, offset, piece-leaves, round-of
+from Rattle.mul.specs.Pointwise use whole-double
+from Rattle.mul.specs.Polys use alike-same
+from Rattle.mul.specs.Residues use Whole, whole-mul, whole-nat, whole-neg, within
+from Rattle.mul.specs.Slices use same-lanes
+from Rattle.mul.specs.Stages use Wholes
+from Rattle.mul.specs.Trees use Roots, point, red, whole-red
+from Rattle.mul.specs.Nodes use some-power
+from native.Nat use mod-eq_of_lt, mod-lt
+from Rattle.mul.specs.Vectors use Bears, Near, join_size, lane, split_size, vector
+from RattleFloats.Ieee use Float, binary64, of_int
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Value use val
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, length-drop, length-take_of_le, replicate, take
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌
+from reals.Rational.RatLaws use nat_mono
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- A part written back
+
+mod _ (x new y : List (List Float)) (s n : ℕ) (fits : s N.+ n ≤ length x) (long : length new ≡ n)
+    (back : y ≡ (take s (take (s N.+ n) x) ++ new) ++ drop (s N.+ n) x) where
+
+  cut : length (take (s N.+ n) x) ≡ s N.+ n
+  cut = length-take_of_le (s N.+ n) x fits
+
+  head : length (take s (take (s N.+ n) x)) ≡ s
+  head = length-take_of_le s (take (s N.+ n) x) (omega cut)
+
+  front : length (take s (take (s N.+ n) x) ++ new) ≡ s N.+ n
+  front = length-append (take s (take (s N.+ n) x)) new ∙ omega (head, long)
+
+  pub patch-size : length y ≡ length x
+  patch-size = ap length back ∙ length-append (take s (take (s N.+ n) x) ++ new) (drop (s N.+ n) x) ∙ omega (front, length-drop (s N.+ n) x, fits)
+
+  pub patch-low : (i : ℕ) → i < s → vector y i ≡ vector x i
+  patch-low i h =
+      ap (λ (l : List (List Float)). vector l i) back ∙ get_or-append (take s (take (s N.+ n) x) ++ new) (drop (s N.+ n) x) [] i (omega (front, h))
+      ∙ get_or-append (take s (take (s N.+ n) x)) new [] i (omega (head, h)) ∙ get_or-take s (take (s N.+ n) x) i [] h ∙ get_or-take (s N.+ n) x i [] (omega h)
+
+  pub patch-in : (k : ℕ) → k < n → vector y (s N.+ k) ≡ vector new k
+  patch-in k h =
+      let there : s N.+ k - length (take s (take (s N.+ n) x)) ≡ k = omega head in
+      ap (λ (l : List (List Float)). vector l (s N.+ k)) back ∙ get_or-append (take s (take (s N.+ n) x) ++ new) (drop (s N.+ n) x) [] (s N.+ k) (omega (front, h))
+      ∙ get_or-append_right (take s (take (s N.+ n) x)) new [] (s N.+ k) (omega head) ∙ ap (vector new) there
+
+  pub patch-high : (i : ℕ) → s N.+ n ≤ i → vector y i ≡ vector x i
+  patch-high i h =
+      let there : s N.+ n N.+ (i - length (take s (take (s N.+ n) x) ++ new)) ≡ i = omega (front, h) in
+      ap (λ (l : List (List Float)). vector l i) back ∙ get_or-append_right (take s (take (s N.+ n) x) ++ new) (drop (s N.+ n) x) [] i (omega (front, h))
+      ∙ get_or-drop (s N.+ n) x (i - length (take s (take (s N.+ n) x) ++ new)) [] ∙ ap (vector x) there
+
+-- ---- Zeros
+
+abbrev pub nought : List Float
+nought = replicate 4 (of_int binary64 (pos 0))
+
+-- From `at` on there is nothing yet.
+abbrev pub Blank : (x : List (List Float)) (at : ℕ) → Type 0
+Blank x at = (i : ℕ) → at ≤ i → i < length x → vector x i ≡ nought
+
+pub blank-bears : (m : ℕ) (x : List (List Float)) → Blank x 0 → Bears m split_size x (λ _. 𝟘)
+blank-bears m x blank i j hi hj = subst (λ (l : List Float). Near m split_size (lane l j) 𝟘) (sym (blank i omega hi)) (same-lanes m split_size _ 𝟘 zero-near j hj)
+  where
+    exact : val (of_int binary64 (pos 0)) ≡ nat 0
+    exact = (whole-double 0 omega).1
+
+    none : nat 0 ≡ 𝟘
+    none = ring (reify atom) unfold alike in tt
+
+    positive : Q.◌≤◌ 𝟘 (nat m)
+    positive = nat_mono 0 m omega
+
+    zero-near : Near m split_size (of_int binary64 (pos 0)) 𝟘
+    zero-near = ((whole-double 0 omega).0, subst Whole (sym exact) (whole-nat 0), alike-same m _ _ (exact ∙ none),
+      within _ _ (lin (exact & none & positive) (reify atom) unfold follows in tt) (lin (exact & none & positive) (reify atom) unfold follows in tt))
+
+-- ---- One operand's way there, and the product's way back
+
+pub way-there :
+    (m : ℕ) (r : ℕ → ℚ) (len la node a : ℕ) (sg : ℚ) (A : ℕ → ℚ) (old mid new : List (List Float)) → length old ≡ len → length mid ≡ length old → sg ≡ round-of node →
+    (Bears m split_size old (λ _. 𝟘) → Bears m split_size mid (λ k. 𝟘 + folds sg (4 N.* length old) (4 N.* la) A k)) →
+    ((d : ℕ) (f : ℕ → ℚ) → Bears m split_size mid (red r (4 N.* length mid) d node f) → Bears m split_size new (leaves r (d N.+ (a N.+ 4)) (node N.* (4 N.* length mid)) f)) →
+    Bears m split_size old (λ _. 𝟘) → Bears m split_size new (leaves r (a N.+ 4) (node N.* (4 N.* len)) (folds (round-of node) (4 N.* len) (4 N.* la) A))
+way-there m r len la node a sg A old mid new long long' turn fold forward blank =
+    let F = folds (round-of node) (4 N.* len) (4 N.* la) A in
+    let none : 0 N.+ (a N.+ 4) ≡ a N.+ 4 = omega in
+    subst₂ (λ (d l : ℕ). Bears m split_size new (leaves r d (node N.* (4 N.* l)) F)) none (long' ∙ long)
+      (forward 0 F (bears-alike m split_size mid _ _ (λ k less. alike-same m _ _ (plain _ ∙ ap (λ (s : ℚ). folds s (4 N.* length old) (4 N.* la) A k) turn ∙ ap (λ (l : ℕ). folds (round-of node) (4 N.* l) (4 N.* la) A k) long)) (fold blank)))
+  where
+    plain : (x : ℚ) → 𝟘 + x ≡ x
+    plain x = ring (reify atom) unfold alike in tt
+
+pub way-back :
+    (m l c : ℕ) (r : ℕ → ℚ) (len la lb lc node a : ℕ) (A B C : ℕ → ℚ) (old new : List (List Float)) → length old ≡ len → length new ≡ length old → len ≡ 4 N.* 2 ^ a → m ≡ c N.* (4 N.* len) N.+ 1 →
+    Roots m l r → node N.* (4 N.* len) N.+ 4 N.* len ≤ 2 N.* l → point r node ≡ round-of node → Whole (round-of node) → Wholes A → Wholes B → Wholes C → Convolves la lb lc A B C →
+    ((d : ℕ) (f : ℕ → ℚ) → Wholes f → Bears m join_size old (leaves r (d N.+ (a N.+ 4)) (node N.* (4 N.* length old)) f) → Bears m join_size new (λ k. nat (4 N.* length old) * red r (4 N.* length old) d node f k)) →
+    Bears m join_size old (λ k. neg (nat c) * (leaves r (a N.+ 4) (node N.* (4 N.* len)) (folds (round-of node) (4 N.* len) la A) k * leaves r (a N.+ 4) (node N.* (4 N.* len)) (folds (round-of node) (4 N.* len) lb B) k)) →
+    Bears m join_size new (folds (round-of node) (4 N.* len) lc C)
+way-back m l c r len la lb lc node a A B C old new long long' shape over roots fits is hs hA hB hC product backward there =
+    let e = neg (nat c) in
+    let he = whole-neg _ (whole-nat c) in
+    let F : ℕ → ℚ = folds (round-of node) (4 N.* len) lc C in
+    let hF = wholes-folds (round-of node) (4 N.* len) lc C hs hC in
+    let none : a N.+ 4 ≡ 0 N.+ (a N.+ 4) = omega in
+    let leaf = bears-alike m join_size old _ _ (λ k less. piece-leaves m l a node len la lb lc k r (round-of node) e A B C shape (omega (less, long)) roots fits is hs he hA hB hC product) there in
+    let back = backward 0 (λ i. e * F i) (λ i. whole-mul _ _ he (hF i))
+          (subst₂ (λ (d l : ℕ). Bears m join_size old (leaves r d (node N.* (4 N.* l)) (λ i. e * F i))) none (sym long) leaf) in
+    bears-alike m join_size new _ _ (λ k less. cancelled m c (4 N.* length old) (F k) (over ∙ ap (λ (l : ℕ). c N.* (4 N.* l) N.+ 1) (sym long)) (hF k)) back
+
+-- ---- From one piece to the next
+
+abbrev inner : {A : Type 0} → A → Option A → A
+inner x none = x
+inner x (some y) = y
+
+pub inner-same : {A : Type 0} {x y : A} → some x ≡ some y → x ≡ y
+inner-same {x = x} is = ap (inner x) is
+
+pub offset-next : {A : Type 0} (len : A → ℕ) (ps : List A) (i : ℕ) (p : A) → get_elem? ps i ≡ some p → offset len ps (i N.+ 1) ≡ offset len ps i N.+ len p
+offset-next len [] i p is = absurd (omega (is-inside [] i p is))
+offset-next len (q ∷ ps) zero p is = ap (λ (n : ℕ). n N.+ 0) (ap len (inner-same is)) ∙ omega
+offset-next len (q ∷ ps) (suc i) p is =
+    let next : suc i N.+ 1 ≡ suc (i N.+ 1) = omega in
+    ap (offset len (q ∷ ps)) next ∙ omega (offset-next len ps i p is)
+
+pub offset-before : {A : Type 0} (len : A → ℕ) (ps : List A) (j i : ℕ) (p : A) → get_elem? ps j ≡ some p → j < i → offset len ps j N.+ len p ≤ offset len ps i
+offset-before len [] j i p is less = absurd (omega (is-inside [] j p is))
+offset-before len (q ∷ ps) zero (suc i) p is less = omega (ap len (inner-same is))
+offset-before len (q ∷ ps) (suc j) (suc i) p is less = omega (offset-before len ps j i p is (omega less))
+offset-before len (q ∷ ps) j zero p is less = absurd (omega less)
+
+pub pieced-next :
+    {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (x new y : List (List Float)) (lc : ℕ) (C : ℕ → ℚ) (i s : ℕ) (p : A) → get_elem? ps i ≡ some p → s ≡ offset len ps i →
+    s N.+ len p ≤ length x → length new ≡ len p → y ≡ (take s (take (s N.+ len p) x) ++ new) ++ drop (s N.+ len p) x →
+    Bears m join_size new (folds (round-of (node p)) (4 N.* len p) lc C) → Pieced len node ps m x lc C i → Pieced len node ps m y lc C (i N.+ 1)
+pieced-next {A = A} len node ps m x new y lc C i s p is at fits long back bears before j q below is-q k l hk hl = elim side [
+      inl same ↦
+        let one : q ≡ p = inner-same (sym is-q ∙ ap (get_elem? ps) same ∙ is) in
+        subst Goal (sym one)
+          (subst (λ (v : List Float). Near m join_size (lane v l) (folds (round-of (node p)) (4 N.* len p) lc C (4 N.* k N.+ l)))
+            (sym (ap (λ (t : ℕ). vector y (t N.+ k)) (ap (offset len ps) same ∙ sym at) ∙ patch-in x new y s (len p) fits long back k (subst (λ (q : A). k < len q) one hk)))
+            (bears k l (omega (long, subst (λ (q : A). k < len q) one hk)) hl))
+    | inr less ↦
+        subst (λ (v : List Float). Near m join_size (lane v l) (folds (round-of (node q)) (4 N.* len q) lc C (4 N.* k N.+ l)))
+          (sym (patch-low x new y s (len p) fits long back (offset len ps j N.+ k) (omega (offset-before len ps j i q is-q less, at, hk)))) (before j q less is-q k l hk hl)
+    ]
+  where
+    Goal : A → Type 0
+    Goal q = Near m join_size (lane (vector y (offset len ps j N.+ k)) l) (folds (round-of (node q)) (4 N.* len q) lc C (4 N.* k N.+ l))
+
+    side : (j ≡ i) ⊎ (j < i)
+    side = omega below
+
+pub blank-next :
+    (x new y : List (List Float)) (s n : ℕ) → s N.+ n ≤ length x → length new ≡ n → y ≡ (take s (take (s N.+ n) x) ++ new) ++ drop (s N.+ n) x → Blank x s → Blank y (s N.+ n)
+blank-next x new y s n fits long back blank i from inside =
+    patch-high x new y s n fits long back i from ∙ blank i (omega from) (omega (inside, patch-size x new y s n fits long back))
+
+pub blank-part : (x part : List (List Float)) (s n : ℕ) → s N.+ n ≤ length x → part ≡ drop s (take (s N.+ n) x) → length part ≡ n → Blank x s → Blank part 0
+blank-part x part s n fits is long blank i from inside =
+    ap (λ (l : List (List Float)). vector l i) is ∙ part-vector x s (s N.+ n) i (omega (inside, long)) ∙ blank (s N.+ i) omega (omega (inside, long, fits))
+
+-- The sign and the size of each node.
+pub node-facts : (r : ℕ → ℚ) (node : ℕ) → node < 2 → r 0 ≡ 𝟙 → (point r node ≡ round-of node) × Whole (round-of node)
+node-facts r zero h one = (one, whole-nat 1)
+node-facts r (suc zero) h one = (ap neg one, whole-neg _ (whole-nat 1))
+node-facts r (suc (suc k)) h one = absurd (omega h)
+
+pub room : (len node count : ℕ) → len N.* (node N.+ 1) ≤ 2 N.* count → node N.* (4 N.* len) N.+ 4 N.* len ≤ 2 N.* (4 N.* count)
+room len node count h = let same : node N.* (4 N.* len) N.+ 4 N.* len ≡ 4 N.* (len N.* (node N.+ 1)) = grind in omega (same, h)
+
+-- The leaves of a node, again and again, which are whole at every place.
+abbrev pub round-leaves : (r : ℕ → ℚ) (a node len : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+round-leaves r a node len f k = leaves r (a N.+ 4) (node N.* (4 N.* len)) f (k N.% (4 N.* len))
+
+pub round-whole :
+    (m l : ℕ) (r : ℕ → ℚ) (a node len : ℕ) (f : ℕ → ℚ) → len ≡ 4 N.* 2 ^ a → Roots m l r → node N.* (4 N.* len) N.+ 4 N.* len ≤ 2 N.* l → Wholes f → Wholes (round-leaves r a node len f)
+round-whole m l r a node len f shape roots fits hf k =
+    let some : 0 < 4 N.* len = omega (shape, some-power a) in
+    let inside : k N.% (4 N.* len) < 4 N.* len = mod-lt k some in
+    let t : ℕ = k N.% (4 N.* len) in
+    let leaf : in_leaf t < 4 N.* len = omega (inside, shape) in
+    whole-red m l r 1 (a N.+ 4) (node N.* (4 N.* len) N.+ in_leaf t) f roots (omega (leaf, fits)) hf 0
+
+pub round-same : (r : ℕ → ℚ) (a node len : ℕ) (f : ℕ → ℚ) (k : ℕ) → k < 4 N.* len → leaves r (a N.+ 4) (node N.* (4 N.* len)) f k ≡ round-leaves r a node len f k
+round-same r a node len f k h = ap (leaves r (a N.+ 4) (node N.* (4 N.* len)) f) (sym (mod-eq_of_lt h))
+
+pub bears-round :
+    (m : ℕ) (b : ℚ) (x : List (List Float)) (r : ℕ → ℚ) (a node len : ℕ) (f : ℕ → ℚ) → length x ≡ len →
+    Bears m b x (leaves r (a N.+ 4) (node N.* (4 N.* len)) f) → Bears m b x (round-leaves r a node len f)
+bears-round m b x r a node len f long = bears-alike m b x _ _ (λ k less. alike-same m _ _ (round-same r a node len f k (omega (less, long))))
+
+pub bears-unround :
+    (m : ℕ) (b e : ℚ) (x : List (List Float)) (r : ℕ → ℚ) (a node len : ℕ) (f g : ℕ → ℚ) → length x ≡ len →
+    Bears m b x (λ k. e * (round-leaves r a node len f k * round-leaves r a node len g k)) →
+    Bears m b x (λ k. e * (leaves r (a N.+ 4) (node N.* (4 N.* len)) f k * leaves r (a N.+ 4) (node N.* (4 N.* len)) g k))
+bears-unround m b e x r a node len f g long =
+    bears-alike m b x _ _ (λ k less. alike-same m _ _
+      (ap₂ (λ (u v : ℚ). e * (u * v)) (sym (round-same r a node len f k (omega (less, long)))) (sym (round-same r a node len g k (omega (less, long))))))
+
+pub sign-node : (node : ℕ) → node < 2 → sign (eqb node 1) ≡ round-of node
+sign-node zero h = refl
+sign-node (suc zero) h = refl
+sign-node (suc (suc k)) h = absurd (omega h)
+
+pub offset-past : {A : Type 0} (len : A → ℕ) (ps : List A) (i : ℕ) → length ps ≤ i → offset len ps i ≡ offset len ps (length ps)
+offset-past len [] zero h = refl
+offset-past len [] (suc i) h = refl
+offset-past len (p ∷ ps) zero h = absurd (omega h)
+offset-past len (p ∷ ps) (suc i) h = ap (λ (t : ℕ). len p N.+ t) (offset-past len ps i (omega h))
+
+pub all-alike : (n i : ℕ) (v : List Float) → i < n → vector (replicate n v) i ≡ v
+unfolding replicate
+all-alike zero i v h = absurd (omega h)
+all-alike (suc n) zero v h = refl
+all-alike (suc n) (suc i) v h = all-alike n i v (omega h)

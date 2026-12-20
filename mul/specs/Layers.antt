@@ -1,0 +1,412 @@
+-- The levels of the transforms over a slice of vectors, whose nodes of one level lie one after another.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Polys use alike-add, alike-neg, alike-same, alike-scale, alike-trans
+from Rattle.mul.specs.Residues use Alike, Whole, whole-add, whole-mul, whole-nat, whole-sub
+from Rattle.mul.specs.Slices use below-four, div-place, four, join_of, mod-place, quartered, quotient-less, split_of
+from Rattle.mul.specs.Stages use Wholes
+from Rattle.mul.specs.Trees use Roots, red, split-value, whole-red
+from Rattle.mul.specs.Vectors use Bears, Near, lane, near-same, root_size, vector
+from RattleFloats.Ieee use Float
+from native.List use
+    drop, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, length-drop, length-take_of_le, take
+from native.Nat use div-add-mod', mod-lt
+from reals.Rational.Rat use nat, ℚ, 𝟙
+use reals.Rational.Rat as Q
+from RattleFloats.Solve.Rat use alike, atom, ring
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- The table has the numbers `r`.
+abbrev pub Table : (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) → Type 0
+Table m table r = (j : ℕ) → j < 4 * length table → Near m root_size (lane (vector table (j / 4)) (j % 4)) (r j)
+
+-- The nodes from `first` on, each of `n` entries, `d` levels below `f`.
+abbrev pub layer : (r : ℕ → ℚ) (n d first : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+layer r n d first f k = red r n d (first + k / n) f (k % n)
+
+-- ---- A part of the slice replaced by another
+
+pub part-vector : (r : List (List Float)) (s e i : ℕ) → s + i < e → vector (drop s (take e r)) i ≡ vector r (s + i)
+part-vector r s e i inside = get_or-drop s (take e r) i [] ∙ get_or-take e r (s + i) [] inside
+
+-- The vectors below `at` have the numbers `g`, and the others are as they were.
+abbrev pub Upto : (m : ℕ) (b : ℚ) (old x : List (List Float)) (g : ℕ → ℚ) (at : ℕ) → Type 0
+Upto m b old x g at =
+    (i : ℕ) → i < length old → (i < at → (j : ℕ) → j < 4 → Near m b (lane (vector x i) j) (g (4 * i + j))) × (at ≤ i → vector x i ≡ vector old i)
+
+pub upto-start : (m : ℕ) (b : ℚ) (old : List (List Float)) (g : ℕ → ℚ) → Upto m b old old g 0
+upto-start m b old g i inside = (λ none. absurd (omega none), λ _. refl)
+
+pub upto-end : (m : ℕ) (b : ℚ) (old x : List (List Float)) (g : ℕ → ℚ) (at : ℕ) → length x ≡ length old → length old ≤ at → Upto m b old x g at → Bears m b x g
+upto-end m b old x g at size all done i j inside hj = (done i (omega (size, inside))).0 (omega (size, inside, all)) j hj
+
+pub upto-next :
+    (m : ℕ) (b : ℚ) (old x y part new : List (List Float)) (g h : ℕ → ℚ) (s n : ℕ) → length x ≡ length old → s + n ≤ length x →
+    part ≡ drop s (take (s + n) x) → length new ≡ length part → y ≡ (take s (take (s + n) x) ++ new) ++ drop (s + n) x →
+    Bears m b new h → ((k : ℕ) → k < 4 * n → h k ≡ g (4 * s + k)) → Upto m b old x g s → (length y ≡ length old) × Upto m b old y g (s + n)
+upto-next m b old x y part new g h s n size fits is-part size-new back bears same before = (whole, each)
+  where
+    cut : length (take (s + n) x) ≡ s + n
+    cut = length-take_of_le (s + n) x fits
+
+    low : length (take s (take (s + n) x)) ≡ s
+    low = length-take_of_le s (take (s + n) x) (omega cut)
+
+    long : length new ≡ n
+    long = size-new ∙ ap length is-part ∙ length-drop s (take (s + n) x) ∙ omega cut
+
+    front : length (take s (take (s + n) x) ++ new) ≡ s + n
+    front = length-append _ new ∙ omega (low, long)
+
+    whole : length y ≡ length old
+    whole = ap length back ∙ length-append _ (drop (s + n) x) ∙ omega (front, length-drop (s + n) x, fits, size)
+
+    under : (i : ℕ) → i < s → vector y i ≡ vector x i
+    under i h =
+        ap (λ l. vector l i) back ∙ get_or-append _ (drop (s + n) x) [] i (omega (front, h)) ∙ get_or-append _ new [] i (omega (low, h))
+        ∙ get_or-take s (take (s + n) x) i [] h ∙ get_or-take (s + n) x i [] (omega h)
+
+    within : (i k : ℕ) → i ≡ s + k → k < n → vector y i ≡ vector new k
+    within i k is h =
+        let place : i N.- length (take s (take (s + n) x)) ≡ k = omega (low, is) in
+        ap (λ l. vector l i) back ∙ get_or-append _ (drop (s + n) x) [] i (omega (front, is, h)) ∙ get_or-append_right _ new [] i (omega (low, is))
+        ∙ ap (vector new) place
+
+    over : (i : ℕ) → s + n ≤ i → vector y i ≡ vector x i
+    over i h =
+        let place : (s + n) + (i N.- length (take s (take (s + n) x) ++ new)) ≡ i = omega (front, h) in
+        ap (λ l. vector l i) back ∙ get_or-append_right _ (drop (s + n) x) [] i (omega (front, h)) ∙ get_or-drop (s + n) x _ [] ∙ ap (vector x) place
+
+    each : Upto m b old y g (s + n)
+    each i inside = (λ less j hj. elim side [
+          inl low' ↦ subst (λ (l : List Float). Near m b (lane l j) (g (4 * i + j))) (sym (under i low')) ((before i inside).0 low' j hj)
+        | inr from ↦
+            let k = i N.- s in
+            let is : i ≡ s + k = omega from in
+            let hk : k < n = omega (less, from) in
+            let spot : 4 * s + (4 * k + j) ≡ 4 * i + j = omega is in
+            subst₂ (λ (l : List Float) (v : ℚ). Near m b (lane l j) v) (sym (within i k is hk)) (same (4 * k + j) (omega (hk, hj)) ∙ ap g spot)
+              (bears k j (omega (hk, long)) hj)
+        ], λ from. over i from ∙ (before i inside).1 (omega from))
+      where
+        side : (i < s) ⊎ (s ≤ i)
+        side = omega
+
+-- What lies in the part, when the slice has `f` there.
+pub part-bears :
+    (m : ℕ) (b : ℚ) (old x part : List (List Float)) (f g : ℕ → ℚ) (s n : ℕ) → length x ≡ length old → s + n ≤ length x → part ≡ drop s (take (s + n) x) →
+    Bears m b old f → Upto m b old x g s → (length part ≡ n) × Bears m b part (λ k. f (4 * s + k))
+part-bears m b old x part f g s n size fits is bears before = (long, each)
+  where
+    long : length part ≡ n
+    long = ap length is ∙ length-drop s (take (s + n) x) ∙ omega (length-take_of_le (s + n) x fits)
+
+    each : Bears m b part (λ k. f (4 * s + k))
+    each i j inside hj =
+        let hi : s + i < s + n = omega (inside, long) in
+        let there : s + i < length old = omega (hi, fits, size) in
+        let spot : 4 * (s + i) + j ≡ 4 * s + (4 * i + j) = omega in
+        subst₂ (λ (l : List Float) (v : ℚ). Near m b (lane l j) v)
+          (sym (ap (λ l. vector l i) is ∙ part-vector x s (s + n) i hi ∙ (before (s + i) there).1 omega)) (ap f spot) (bears (s + i) j there hj)
+
+-- ---- Two levels of every node
+
+-- Node `b` of a layer, and what it becomes.
+pub layer-node : (r : ℕ → ℚ) (n d first b k : ℕ) (f : ℕ → ℚ) → k < n → layer r n d first f (b * n + k) ≡ red r n d (first + b) f k
+layer-node r n d first b k f less =
+    ap₂ (λ (c i : ℕ). red r n d (first + c) f i) (div-place (b * n + k) n b k refl less) (mod-place (b * n + k) n b k refl less)
+
+-- The place `c * n + i` of node `b`, whose children of `n` entries are nodes `4b` to `4b + 3`.
+child : (r : ℕ → ℚ) (n d first b c i : ℕ) (f : ℕ → ℚ) → i < n →
+    layer r n (suc (suc d)) (4 * first) f (b * (4 * n) + (c * n + i)) ≡ red r n (suc (suc d)) (4 * (first + b) + c) f i
+child r n d first b c i f less =
+    let place : b * (4 * n) + (c * n + i) ≡ (4 * b + c) * n + i = grind in
+    let node : 4 * first + (4 * b + c) ≡ 4 * (first + b) + c = omega in
+    ap (layer r n (suc (suc d)) (4 * first) f) place ∙ layer-node r n (suc (suc d)) (4 * first) (4 * b + c) i f less ∙ ap (λ (t : ℕ). red r n (suc (suc d)) t f i) node
+
+-- The same place in its parent.
+parent : (r : ℕ → ℚ) (n d first b c i : ℕ) (f : ℕ → ℚ) → c < 4 → i < n →
+    layer r (4 * n) d first f (b * (4 * n) + (c * n + i)) ≡ red r (4 * n) d (first + b) f (i + c * n)
+parent r n d first b c i f hc less =
+    let within : c * n + i < 4 * n = below-four (λ c. c * n + i < 4 * n) omega omega omega omega c hc in
+    let turn : c * n + i ≡ i + c * n = omega in
+    layer-node r (4 * n) d first b (c * n + i) f within ∙ ap (red r (4 * n) d (first + b) f) turn
+
+pub split-part :
+    (r : ℕ → ℚ) (n d first b k : ℕ) (f : ℕ → ℚ) → k < 4 * n →
+    let j = first + b in
+    quartered n (split_of (r j) (r (2 * j)) (r (2 * j + 1))) (λ k. layer r (4 * n) d first f (b * (4 * n) + k)) k
+    ≡ layer r n (suc (suc d)) (4 * first) f (b * (4 * n) + k)
+split-part r n d first b k f less =
+    below-four (λ c. split_of (r j) (r (2 * j)) (r (2 * j + 1)) v c ≡ red r n (suc (suc d)) (4 * j + c) f i) zeroth all.1 all.2 all.3 (k / n) hc
+    ∙ sym (child r n d first b (k / n) i f hi) ∙ ap (λ (t : ℕ). layer r n (suc (suc d)) (4 * first) f (b * (4 * n) + t)) (div-add-mod' k n)
+  where
+    some : 0 < n
+    some = omega less
+
+    i : ℕ
+    i = k % n
+
+    hi : i < n
+    hi = mod-lt k some
+
+    hc : k / n < 4
+    hc = quotient-less k n less
+
+    j : ℕ
+    j = first + b
+
+    v : ℕ → ℚ
+    v c = layer r (4 * n) d first f (b * (4 * n) + (c * n + i))
+
+    g : ℕ → ℚ
+    g = red r (4 * n) d j f
+
+    v0 : v 0 ≡ g i
+    v0 = let p : i + 0 * n ≡ i = omega in parent r n d first b 0 i f omega hi ∙ ap g p
+
+    v1 : v 1 ≡ g (i + n)
+    v1 = let p : i + 1 * n ≡ i + n = omega in parent r n d first b 1 i f omega hi ∙ ap g p
+
+    v2 : v 2 ≡ g (i + 2 * n)
+    v2 = parent r n d first b 2 i f omega hi
+
+    v3 : v 3 ≡ g (i + 3 * n)
+    v3 = parent r n d first b 3 i f omega hi
+
+    w : ℕ → ℚ
+    w = four (g i) (g (i + n)) (g (i + 2 * n)) (g (i + 3 * n))
+
+    same : (c : ℕ) → split_of (r j) (r (2 * j)) (r (2 * j + 1)) v c ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w c
+    same c = ap₂ (λ (a e : ℚ). split_of (r j) (r (2 * j)) (r (2 * j + 1)) (four a e (v 2) (v 3)) c) v0 v1
+        ∙ ap₂ (λ (a e : ℚ). split_of (r j) (r (2 * j)) (r (2 * j + 1)) (four (g i) (g (i + n)) a e) c) v2 v3
+
+    Law : Type 0
+    Law = (red r n (suc (suc d)) (4 * j) f i ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w 0) × (red r n (suc (suc d)) (4 * j + 1) f i ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w 1)
+        × (red r n (suc (suc d)) (4 * j + 2) f i ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w 2) × (red r n (suc (suc d)) (4 * j + 3) f i ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w 3)
+
+    law : Law
+    law = split-value r n d j i f (r j) (r (2 * j)) (r (2 * j + 1)) refl refl refl
+
+    Goal : ℕ → Type 0
+    Goal c = split_of (r j) (r (2 * j)) (r (2 * j + 1)) v c ≡ red r n (suc (suc d)) (4 * j + c) f i
+
+    zeroth : Goal 0
+    zeroth = let p : 4 * j ≡ 4 * j + 0 = omega in same 0 ∙ sym law.0 ∙ ap (λ (t : ℕ). red r n (suc (suc d)) t f i) p
+
+    all : Goal 0 × Goal 1 × Goal 2 × Goal 3
+    all = (zeroth, same 1 ∙ sym law.1, same 2 ∙ sym law.2, same 3 ∙ sym law.3)
+
+-- ---- The way back
+
+-- What is left to prove of an entry `i` of node `j` when its children come back, with inverse roots.
+pub back-step :
+    (m : ℕ) (s t x s' t' x' c g0 g1 g2 g3 : ℚ) → Whole c → Whole g0 → Whole g1 → Whole g2 → Whole g3 → Whole s → Whole s' →
+    Alike m (s' Q.* s) 𝟙 → Alike m (t' Q.* t) 𝟙 → Alike m (x' Q.* x) 𝟙 →
+    let v = split_of s t x (four g0 g1 g2 g3) in
+    let w = join_of s' t' x' (λ k. c Q.* v k) in
+    Alike m (w 0) ((nat 4 Q.* c) Q.* g0) × Alike m (w 1) ((nat 4 Q.* c) Q.* g1) × Alike m (w 2) ((nat 4 Q.* c) Q.* g2) × Alike m (w 3) ((nat 4 Q.* c) Q.* g3)
+back-step m s t x s' t' x' c g0 g1 g2 g3 hc h0 h1 h2 h3 hs hs' is it ix = (zeroth, first, second, third)
+  where
+    o : ℚ
+    o = g1 Q.+ s Q.* g3
+
+    o' : ℚ
+    o' = g1 Q.- s Q.* g3
+
+    ho : Whole o
+    ho = whole-add _ _ h1 (whole-mul _ _ hs h3)
+
+    ho' : Whole o'
+    ho' = whole-sub _ _ h1 (whole-mul _ _ hs h3)
+
+    two : Whole (nat 2)
+    two = whole-nat 2
+
+    chained : (a b d : ℚ) → a ≡ b → Alike m b d → Alike m a d
+    chained a b d p q = alike-trans m _ _ _ (alike-same m _ _ p) q
+
+    -- `k` times a product with its inverse is `k`.
+    undo : (k p : ℚ) → Whole k → Alike m p 𝟙 → Alike m (k Q.* p) k
+    undo k p hk q = alike-trans m _ _ _ (alike-scale m k _ _ hk q) (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+
+    zeroth : Alike m ((c Q.* ((g0 Q.+ s Q.* g2) Q.+ t Q.* o) Q.+ c Q.* ((g0 Q.+ s Q.* g2) Q.- t Q.* o)) Q.+ (c Q.* ((g0 Q.- s Q.* g2) Q.+ x Q.* o') Q.+ c Q.* ((g0 Q.- s Q.* g2) Q.- x Q.* o'))) ((nat 4 Q.* c) Q.* g0)
+    zeroth = alike-same m _ _ (ring (reify atom) unfold alike in tt)
+
+    odd-low : Alike m (t' Q.* (c Q.* ((g0 Q.+ s Q.* g2) Q.+ t Q.* o) Q.- c Q.* ((g0 Q.+ s Q.* g2) Q.- t Q.* o))) ((nat 2 Q.* c) Q.* o)
+    odd-low = chained _ (((nat 2 Q.* c) Q.* o) Q.* (t' Q.* t)) _ (ring (reify atom) unfold alike in tt) (undo _ _ (whole-mul _ _ (whole-mul _ _ two hc) ho) it)
+
+    odd-high : Alike m (x' Q.* (c Q.* ((g0 Q.- s Q.* g2) Q.+ x Q.* o') Q.- c Q.* ((g0 Q.- s Q.* g2) Q.- x Q.* o'))) ((nat 2 Q.* c) Q.* o')
+    odd-high = chained _ (((nat 2 Q.* c) Q.* o') Q.* (x' Q.* x)) _ (ring (reify atom) unfold alike in tt) (undo _ _ (whole-mul _ _ (whole-mul _ _ two hc) ho') ix)
+
+    first : Alike m (t' Q.* (c Q.* ((g0 Q.+ s Q.* g2) Q.+ t Q.* o) Q.- c Q.* ((g0 Q.+ s Q.* g2) Q.- t Q.* o)) Q.+ x' Q.* (c Q.* ((g0 Q.- s Q.* g2) Q.+ x Q.* o') Q.- c Q.* ((g0 Q.- s Q.* g2) Q.- x Q.* o'))) ((nat 4 Q.* c) Q.* g1)
+    first = alike-trans m _ _ _ (alike-add m _ _ _ _ odd-low odd-high) (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+
+    second : Alike m (s' Q.* ((c Q.* ((g0 Q.+ s Q.* g2) Q.+ t Q.* o) Q.+ c Q.* ((g0 Q.+ s Q.* g2) Q.- t Q.* o)) Q.- (c Q.* ((g0 Q.- s Q.* g2) Q.+ x Q.* o') Q.+ c Q.* ((g0 Q.- s Q.* g2) Q.- x Q.* o')))) ((nat 4 Q.* c) Q.* g2)
+    second = chained _ (((nat 4 Q.* c) Q.* g2) Q.* (s' Q.* s)) _ (ring (reify atom) unfold alike in tt) (undo _ _ (whole-mul _ _ (whole-mul _ _ (whole-nat 4) hc) h2) is)
+
+    third : Alike m (s' Q.* (t' Q.* (c Q.* ((g0 Q.+ s Q.* g2) Q.+ t Q.* o) Q.- c Q.* ((g0 Q.+ s Q.* g2) Q.- t Q.* o)) Q.- x' Q.* (c Q.* ((g0 Q.- s Q.* g2) Q.+ x Q.* o') Q.- c Q.* ((g0 Q.- s Q.* g2) Q.- x Q.* o')))) ((nat 4 Q.* c) Q.* g3)
+    third =
+        alike-trans m _ _ _ (alike-scale m s' _ _ hs' (alike-trans m _ _ _ (alike-same m _ _ (ring (reify atom) unfold alike in tt)) (alike-add m _ _ _ _ odd-low (alike-neg m _ _ odd-high))))
+          (chained _ (((nat 4 Q.* c) Q.* g3) Q.* (s' Q.* s)) _ (ring (reify atom) unfold alike in tt) (undo _ _ (whole-mul _ _ (whole-mul _ _ (whole-nat 4) hc) h3) is))
+
+-- The table of the inverse roots.
+abbrev pub Inverse : (m n : ℕ) (r r' : ℕ → ℚ) → Type 0
+Inverse m n r r' = (j : ℕ) → j < n → Whole (r' j) × Alike m (r' j Q.* r j) 𝟙
+
+pub join-part :
+    (m l : ℕ) (r r' : ℕ → ℚ) (n d first b k : ℕ) (f : ℕ → ℚ) (c : ℚ) → k < 4 * n → Roots m l r → Inverse m l r r' → 2 * (first + b) + 1 < l → Wholes f → Whole c →
+    let j = first + b in
+    Alike m (quartered n (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1))) (λ k. c Q.* layer r n (suc (suc d)) (4 * first) f (b * (4 * n) + k)) k)
+      ((nat 4 Q.* c) Q.* layer r (4 * n) d first f (b * (4 * n) + k))
+join-part m l r r' n d first b k f c less roots inverse inside hf hc =
+    subst (λ (t : ℕ). Alike m (quartered n (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1))) (λ k. c Q.* layer r n (suc (suc d)) (4 * first) f (b * (4 * n) + k)) k)
+        ((nat 4 Q.* c) Q.* layer r (4 * n) d first f (b * (4 * n) + t))) (div-add-mod' k n)
+      (below-four Goal (near 0 omega g0 step.0) (near 1 omega g1 step.1) (near 2 omega g2 step.2) (near 3 omega g3 step.3) (k / n) hc')
+  where
+    some : 0 < n
+    some = omega less
+
+    i : ℕ
+    i = k % n
+
+    hi : i < n
+    hi = mod-lt k some
+
+    hc' : k / n < 4
+    hc' = quotient-less k n less
+
+    j : ℕ
+    j = first + b
+
+    g : ℕ → ℚ
+    g = red r (4 * n) d j f
+
+    hg : (e : ℕ) → Whole (g e)
+    hg = whole-red m l r (4 * n) d j f roots (omega inside) hf
+
+    v : ℕ → ℚ
+    v e = c Q.* layer r n (suc (suc d)) (4 * first) f (b * (4 * n) + (e * n + i))
+
+    w : ℕ → ℚ
+    w = split_of (r j) (r (2 * j)) (r (2 * j + 1)) (four (g i) (g (i + n)) (g (i + 2 * n)) (g (i + 3 * n)))
+
+    Law : Type 0
+    Law = (red r n (suc (suc d)) (4 * j) f i ≡ w 0) × (red r n (suc (suc d)) (4 * j + 1) f i ≡ w 1) × (red r n (suc (suc d)) (4 * j + 2) f i ≡ w 2)
+        × (red r n (suc (suc d)) (4 * j + 3) f i ≡ w 3)
+
+    law : Law
+    law = split-value r n d j i f (r j) (r (2 * j)) (r (2 * j + 1)) refl refl refl
+
+    entry : (e : ℕ) → red r n (suc (suc d)) (4 * j + e) f i ≡ w e → v e ≡ c Q.* w e
+    entry e is = ap (λ (t : ℚ). c Q.* t) (child r n d first b e i f hi ∙ is)
+
+    v0 : v 0 ≡ c Q.* w 0
+    v0 = let p : 4 * j + 0 ≡ 4 * j = omega in entry 0 (ap (λ (t : ℕ). red r n (suc (suc d)) t f i) p ∙ law.0)
+
+    alter : (e : ℕ) → join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) v e ≡ join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (λ e. c Q.* w e) e
+    alter e = ap₂ (λ (x y : ℚ). join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (four x y (v 2) (v 3)) e) v0 (entry 1 law.1)
+        ∙ ap₂ (λ (x y : ℚ). join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (four (c Q.* w 0) (c Q.* w 1) x y) e) (entry 2 law.2) (entry 3 law.3)
+
+    Step : Type 0
+    Step = Alike m (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (λ e. c Q.* w e) 0) ((nat 4 Q.* c) Q.* (g i)) × Alike m (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (λ e. c Q.* w e) 1) ((nat 4 Q.* c) Q.* (g (i + n))) × Alike m (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (λ e. c Q.* w e) 2) ((nat 4 Q.* c) Q.* (g (i + 2 * n))) × Alike m (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (λ e. c Q.* w e) 3) ((nat 4 Q.* c) Q.* (g (i + 3 * n)))
+
+    step : Step
+    step = back-step m (r j) (r (2 * j)) (r (2 * j + 1)) (r' j) (r' (2 * j)) (r' (2 * j + 1)) c (g i) (g (i + n)) (g (i + 2 * n)) (g (i + 3 * n)) hc
+        (hg i) (hg (i + n)) (hg (i + 2 * n)) (hg (i + 3 * n)) (roots j (omega inside)).0 (inverse j (omega inside)).0
+        (inverse j (omega inside)).1 (inverse (2 * j) (omega inside)).1 (inverse (2 * j + 1) inside).1
+
+    Goal : ℕ → Type 0
+    Goal e = Alike m (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) v e) ((nat 4 Q.* c) Q.* layer r (4 * n) d first f (b * (4 * n) + (e * n + i)))
+
+    g0 : g (i + 0 * n) ≡ g i
+    g0 = let p : i + 0 * n ≡ i = omega in ap g p
+
+    g1 : g (i + 1 * n) ≡ g (i + n)
+    g1 = let p : i + 1 * n ≡ i + n = omega in ap g p
+
+    g2 : g (i + 2 * n) ≡ g (i + 2 * n)
+    g2 = refl
+
+    g3 : g (i + 3 * n) ≡ g (i + 3 * n)
+    g3 = refl
+
+    near : (e : ℕ) → e < 4 → {x : ℚ} → g (i + e * n) ≡ x → Alike m (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (λ e. c Q.* w e) e) ((nat 4 Q.* c) Q.* x) → Goal e
+    near e he {x} is like =
+        alike-trans m _ _ _ (alike-same m _ _ (alter e))
+          (alike-trans m _ _ _ like (alike-same m _ _ (ap (λ (t : ℚ). (nat 4 Q.* c) Q.* t) (sym (parent r n d first b e i f he hi ∙ is)))))
+
+pub patched-length :
+    (x y part new : List (List Float)) (s n : ℕ) → s + n ≤ length x → part ≡ drop s (take (s + n) x) → length new ≡ length part →
+    y ≡ (take s (take (s + n) x) ++ new) ++ drop (s + n) x → length y ≡ length x
+patched-length x y part new s n fits is-part size-new back =
+    let cut : length (take (s + n) x) ≡ s + n = length-take_of_le (s + n) x fits in
+    let low : length (take s (take (s + n) x)) ≡ s = length-take_of_le s (take (s + n) x) (omega cut) in
+    let long : length new ≡ n = size-new ∙ ap length is-part ∙ length-drop s (take (s + n) x) ∙ omega cut in
+    let front : length (take s (take (s + n) x) ++ new) ≡ s + n = length-append _ new ∙ omega (low, long) in
+    ap length back ∙ length-append _ (drop (s + n) x) ∙ omega (front, length-drop (s + n) x, fits)
+
+pub four-times : (b n : ℕ) → 4 * (b * n) ≡ b * (4 * n)
+four-times b n = grind
+
+pub next-place : (b n at : ℕ) → at ≡ b * n → at + n ≡ (b + 1) * n
+next-place b n at is = is-next
+  where
+    is-next : at + n ≡ (b + 1) * n
+    is-next = let p : (b + 1) * n ≡ b * n + n = grind in omega (is, p)
+
+-- A number that the table has.
+pub from-table :
+    (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) (j : ℕ) (x : Float) → Table m table r → j < 4 * length table → x ≡ lane (vector table (j / 4)) (j % 4) →
+    Near m root_size x (r j)
+from-table m table r j x all inside is = subst (λ (t : Float). Near m root_size t (r j)) (sym is) (all j inside)
+
+-- The two laws at the places that a level's loop has.
+pub split-level-entry :
+    (r : ℕ → ℚ) (n d first b k at j long : ℕ) (f : ℕ → ℚ) → k < 4 * n → long ≡ n → 4 * at ≡ b * (4 * n) → j ≡ first + b →
+    quartered long (split_of (r j) (r (2 * j)) (r (2 * j + 1))) (λ k. layer r (4 * n) d first f (4 * at + k)) k ≡ layer r n (d + 2) (4 * first) f (4 * at + k)
+split-level-entry r n d first b k at j long f less is-long place is-j =
+    ap₂ (λ (l i : ℕ). quartered l (split_of (r i) (r (2 * i)) (r (2 * i + 1))) (λ k. layer r (4 * n) d first f (4 * at + k)) k) is-long is-j
+    ∙ ap (λ (p : ℕ). quartered n (split_of (r (first + b)) (r (2 * (first + b))) (r (2 * (first + b) + 1))) (λ k. layer r (4 * n) d first f (p + k)) k) place
+    ∙ split-part r n d first b k f less ∙ ap₂ (λ (p e : ℕ). layer r n e (4 * first) f (p + k)) (sym place) deep
+  where
+    deep : suc (suc d) ≡ d + 2
+    deep = omega
+
+pub join-level-entry :
+    (m l : ℕ) (r r' : ℕ → ℚ) (n d first b k at j long : ℕ) (f : ℕ → ℚ) (c : ℚ) → k < 4 * n → Roots m l r → Inverse m l r r' → 2 * j + 1 < l → Wholes f → Whole c →
+    long ≡ n → 4 * at ≡ b * (4 * n) → j ≡ first + b →
+    Alike m (quartered long (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1))) (λ k. c Q.* layer r n (d + 2) (4 * first) f (4 * at + k)) k)
+      ((nat 4 Q.* c) Q.* layer r (4 * n) d first f (4 * at + k))
+join-level-entry m l r r' n d first b k at j long f c less roots inverse inside hf hc is-long place is-j =
+    subst₂ (λ (x y : ℚ). Alike m x y)
+      (sym (ap₂ (λ (l i : ℕ). quartered l (join_of (r' i) (r' (2 * i)) (r' (2 * i + 1))) (λ k. c Q.* layer r n (d + 2) (4 * first) f (4 * at + k)) k) is-long is-j
+        ∙ ap₂ (λ (p e : ℕ). quartered n (join_of (r' (first + b)) (r' (2 * (first + b))) (r' (2 * (first + b) + 1))) (λ k. c Q.* layer r n e (4 * first) f (p + k)) k) place deep))
+      (ap (λ (p : ℕ). (nat 4 Q.* c) Q.* layer r (4 * n) d first f (p + k)) (sym place))
+      (join-part m l r r' n d first b k f c less roots inverse (omega (inside, is-j)) hf hc)
+  where
+    deep : d + 2 ≡ suc (suc d)
+    deep = omega
+
+pub bears-alike :
+    (m : ℕ) (b : ℚ) (x : List (List Float)) (f g : ℕ → ℚ) → ((k : ℕ) → k < 4 * length x → Alike m (f k) (g k)) → Bears m b x f → Bears m b x g
+bears-alike m b x f g like bears i j inside hj =
+    near-same m b (lane (vector x i) j) (f (4 * i + j)) (g (4 * i + j)) (like (4 * i + j) (omega (inside, hj))) (bears i j inside hj)
+
+-- ---- The last levels, in fours of vectors whose values are turned
+
+abbrev pub in_leaf : ℕ → ℕ
+in_leaf k = 16 * (k / 16) + (4 * (k % 4) + (k / 4) % 4)
+
+abbrev pub leaves : (r : ℕ → ℚ) (d base : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+leaves r d base f k = red r 1 d (base + in_leaf k) f 0
+
+pub table-vector :
+    (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) (i : ℕ) → Table m table r → i < length table → (j : ℕ) → j < 4 → Near m root_size (lane (vector table i) j) (r (4 * i + j))
+table-vector m table r i all inside j hj =
+    let top : (4 * i + j) / 4 ≡ i = omega hj in
+    let rest : (4 * i + j) % 4 ≡ j = omega hj in
+    subst₂ (λ (a b : ℕ). Near m root_size (lane (vector table a) b) (r (4 * i + j))) top rest (all (4 * i + j) (omega (hj, inside)))

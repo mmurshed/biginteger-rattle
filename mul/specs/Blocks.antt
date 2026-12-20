@@ -1,0 +1,345 @@
+-- What a level's loop does to one block of the array, which it borrows and gives back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul.specs.Polys use alike-same, alike-scale, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat
+from Rattle.mul.specs.Forms use power-mul, whole-power
+from Rattle.mul.specs.Stages use Wholes, level, level-high, level-low, undo-high, undo-low, wholes-level
+from RattleFloats.Solve.Rat use alike, atom, ring
+from Rattle.mul.specs.States use Held, Partly, Stands
+from RattleFloats.Support.Numbers use pow_pos
+from native.Nat use div-eq_of_eq-mul_left, mul-le-mul
+from native.List use
+    drop, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, length-drop, length-take_of_le, take
+from reals.Rational.Rat use nat, ℚ, 𝟙
+from reals.Rational.RatLaws use nat-mul
+use reals.Rational.Rat as Q
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub piece-entry : (r : List ℕ) (s e i : ℕ) → s + i < e → get_or (drop s (take e r)) i 0 ≡ get_or r (s + i) 0
+piece-entry r s e i inside = get_or-drop s (take e r) i 0 ∙ get_or-take e r (s + i) 0 inside
+
+pub front-entry : (r new : List ℕ) (s e i : ℕ) → s ≤ e → e ≤ length r → i < s → get_or ((take s (take e r) ++ new) ++ drop e r) i 0 ≡ get_or r i 0
+front-entry r new s e i order fits less =
+    let size : length (take s (take e r)) ≡ s = length-take_of_le s (take e r) omega' in
+    get_or-append (take s (take e r) ++ new) (drop e r) 0 i (omega (length-append (take s (take e r)) new, size))
+    ∙ get_or-append (take s (take e r)) new 0 i (omega size)
+    ∙ get_or-take s (take e r) i 0 less ∙ get_or-take e r i 0 omega
+  where
+    omega' : s ≤ length (take e r)
+    omega' = omega (length-take_of_le e r fits)
+
+pub middle-entry : (r new : List ℕ) (s e i : ℕ) → s ≤ e → e ≤ length r → i < length new → get_or ((take s (take e r) ++ new) ++ drop e r) (s + i) 0 ≡ get_or new i 0
+middle-entry r new s e i order fits less =
+    let inner : s ≤ length (take e r) = omega (length-take_of_le e r fits) in
+    let size : length (take s (take e r)) ≡ s = length-take_of_le s (take e r) inner in
+    let place : s + i - length (take s (take e r)) ≡ i = omega size in
+    get_or-append (take s (take e r) ++ new) (drop e r) 0 (s + i) (omega (length-append (take s (take e r)) new, size))
+    ∙ get_or-append_right (take s (take e r)) new 0 (s + i) (omega size) ∙ ap (λ (t : ℕ). get_or new t 0) place
+
+pub after-entry :
+    (r new : List ℕ) (s e i : ℕ) → s ≤ e → e ≤ length r → s + length new ≡ e → e ≤ i → get_or ((take s (take e r) ++ new) ++ drop e r) i 0 ≡ get_or r i 0
+after-entry r new s e i order fits sizes more =
+    let inner : s ≤ length (take e r) = omega (length-take_of_le e r fits) in
+    let size : length (take s (take e r) ++ new) ≡ e = omega (length-append (take s (take e r)) new, length-take_of_le s (take e r) inner) in
+    let place : i - length (take s (take e r) ++ new) ≡ i - e = omega size in
+    let back : e + (i - e) ≡ i = omega in
+    get_or-append_right (take s (take e r) ++ new) (drop e r) 0 i (omega size) ∙ ap (λ (t : ℕ). get_or (drop e r) t 0) place
+    ∙ get_or-drop e r (i - e) 0 ∙ ap (λ (t : ℕ). get_or r t 0) back
+
+-- The two halves as they are lent.
+pub lent-low :
+    (p : ℕ) (r part low : List ℕ) (old new : ℕ → ℚ) (s e h : ℕ) → e ≤ length r → s + 2 * h ≡ e → part ≡ drop s (take e r) → low ≡ take h part →
+    Partly p r old new s → Stands p low (λ j. old (s + j))
+lent-low p r part low old new s e h fits size is low-is all j less =
+    let part-size : length part ≡ e - s = ap length is ∙ length-drop s (take e r) ∙ ap (λ (t : ℕ). t - s) (length-take_of_le e r fits) in
+    let low-size : length low ≡ h = ap length low-is ∙ length-take_of_le h part (omega part-size) in
+    let entry : get_or low j 0 ≡ get_or r (s + j) 0 =
+        ap (λ (l : List ℕ). get_or l j 0) low-is ∙ get_or-take h part j 0 (omega low-size) ∙ ap (λ (l : List ℕ). get_or l j 0) is
+        ∙ piece-entry r s e j (omega low-size) in
+    subst (λ (x : ℕ). Held p x (old (s + j))) (sym entry) ((all (s + j) (omega low-size)).1 omega)
+
+pub lent-high :
+    (p : ℕ) (r part high : List ℕ) (old new : ℕ → ℚ) (s e h : ℕ) → e ≤ length r → s + 2 * h ≡ e → part ≡ drop s (take e r) → high ≡ drop h part →
+    Partly p r old new s → Stands p high (λ j. old (s + h + j))
+lent-high p r part high old new s e h fits size is high-is all j less =
+    let part-size : length part ≡ e - s = ap length is ∙ length-drop s (take e r) ∙ ap (λ (t : ℕ). t - s) (length-take_of_le e r fits) in
+    let high-size : length high ≡ h = ap length high-is ∙ length-drop h part ∙ omega part-size in
+    let place : s + (h + j) ≡ s + h + j = omega in
+    let entry : get_or high j 0 ≡ get_or r (s + h + j) 0 =
+        ap (λ (l : List ℕ). get_or l j 0) high-is ∙ get_or-drop h part j 0 ∙ ap (λ (l : List ℕ). get_or l (h + j) 0) is
+        ∙ piece-entry r s e (h + j) (omega high-size) ∙ ap (λ (t : ℕ). get_or r t 0) place in
+    subst (λ (x : ℕ). Held p x (old (s + h + j))) (sym entry) ((all (s + h + j) (omega high-size)).1 omega)
+
+-- And the array once they are back.
+pub given-back :
+    (p : ℕ) (r part-new lent low high : List ℕ) (old new : ℕ → ℚ) (s e h : ℕ) → e ≤ length r → s + 2 * h ≡ e →
+    length low ≡ h → length high ≡ h → part-new ≡ low ++ high → lent ≡ (take s (take e r) ++ part-new) ++ drop e r →
+    Stands p low (λ j. new (s + j)) → Stands p high (λ j. new (s + h + j)) → Partly p r old new s → Partly p lent old new e
+given-back p r part-new lent low high old new s e h fits size low-size high-size joined back lows highs all i inside =
+    (λ below. elim (place i) [
+        inl before ↦ subst (λ (x : ℕ). Held p x (new i)) (sym (at i ∙ front-entry r part-new s e i omega fits before)) ((all i omega).0 before)
+      | inr (inl (j , is , less)) ↦
+          let entry : get_or lent i 0 ≡ get_or low j 0 =
+              ap (λ (t : ℕ). get_or lent t 0) is ∙ at (s + j) ∙ middle-entry r part-new s e j omega fits (omega (both, less))
+              ∙ ap (λ (l : List ℕ). get_or l j 0) joined ∙ get_or-append low high 0 j (omega (low-size, less)) in
+          subst₂' entry is (lows j (omega (low-size, less)))
+      | inr (inr (inl (j , is , less))) ↦
+          let move : h + j - length low ≡ j = omega low-size in
+          let place' : s + h + j ≡ s + (h + j) = omega in
+          let entry : get_or lent i 0 ≡ get_or high j 0 =
+              ap (λ (t : ℕ). get_or lent t 0) (is ∙ place') ∙ at (s + (h + j)) ∙ middle-entry r part-new s e (h + j) omega fits (omega (both, less))
+              ∙ ap (λ (l : List ℕ). get_or l (h + j) 0) joined ∙ get_or-append_right low high 0 (h + j) (omega low-size)
+              ∙ ap (λ (t : ℕ). get_or high t 0) move in
+          subst₂' entry is (highs j (omega (high-size, less)))
+      | inr (inr (inr more)) ↦ absurd omega
+      ],
+      λ above. subst (λ (x : ℕ). Held p x (old i)) (sym (at i ∙ after-entry r part-new s e i omega fits (omega both) above)) ((all i whole).1 omega))
+  where
+    both : length part-new ≡ 2 * h
+    both = omega (ap length joined, length-append low high, low-size, high-size)
+    at : (t : ℕ) → get_or lent t 0 ≡ get_or ((take s (take e r) ++ part-new) ++ drop e r) t 0
+    at t = ap (λ (l : List ℕ). get_or l t 0) back
+    first : (i : ℕ) → (i < s) ⊎ ((s ≤ i) × (i < s + h)) ⊎ ((s + h ≤ i) × (i < e)) ⊎ (e ≤ i)
+    first i = omega
+    place : (i : ℕ) → (i < s) ⊎ ((j : ℕ) × (i ≡ s + j) × (j < h)) ⊎ ((j : ℕ) × (i ≡ s + h + j) × (j < h)) ⊎ (e ≤ i)
+    place i = elim (first i) [
+          inl a ↦ inl a
+        | inr (inl a) ↦ inr (inl (i - s, omega, omega))
+        | inr (inr (inl a)) ↦ inr (inr (inl (i - s - h, omega, omega)))
+        | inr (inr (inr a)) ↦ inr (inr (inr a))
+        ]
+    subst₂' : {x y k : ℕ} → x ≡ y → i ≡ k → Held p y (new k) → Held p x (new i)
+    subst₂' {x} {y} {k} u v held = subst (λ (t : ℕ). Held p x (new t)) (sym v) (subst (λ (t : ℕ). Held p t (new k)) (sym u) held)
+    lent-size : length lent ≡ length r
+    lent-size =
+        let inner : length (take e r) ≡ e = length-take_of_le e r fits in
+        omega (ap length back, length-append (take s (take e r) ++ part-new) (drop e r), length-append (take s (take e r)) part-new,
+          length-take_of_le s (take e r) (omega inner), length-drop e r, both)
+    whole : i < length r
+    whole = omega (lent-size, inside)
+
+-- ---- Other names for what an array stands for
+
+scaled-form : (p : ℕ) (u v : ℚ) → Alike p u v → Alike p (Q.◌*◌ u (nat (2 ^ 64))) (Q.◌*◌ v (nat (2 ^ 64)))
+scaled-form p u v same =
+    alike-trans p _ _ _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans p _ _ _ (alike-scale p (nat (2 ^ 64)) _ _ (whole-nat (2 ^ 64)) same) (alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+
+pub held-alike : (p x : ℕ) (u v : ℚ) → Alike p u v → Whole v → Held p x u → Held p x v
+held-alike p x u v same hv (less , hu , form) =
+    (less, hv, alike-trans p _ _ _ form (scaled-form p u v same))
+
+pub stands-alike : (p : ℕ) (l : List ℕ) (f g : ℕ → ℚ) → ((i : ℕ) → i < length l → Alike p (f i) (g i) × Whole (g i)) → Stands p l f → Stands p l g
+stands-alike p l f g same all i inside = held-alike p _ (f i) (g i) (same i inside).0 (same i inside).1 (all i inside)
+
+-- ---- Powers of two
+
+pub two-power : (a b : ℕ) → 2 ^ a ≡ 2 ^ b → a ≡ b
+two-power zero zero is = omega
+two-power zero (suc b) is =
+    let next : 2 ^ suc b ≡ 2 * 2 ^ b = omega in
+    let one : 2 ^ 0 ≡ 1 = omega in
+    absurd (omega (is, next, one))
+two-power (suc a) zero is =
+    let next : 2 ^ suc a ≡ 2 * 2 ^ a = omega in
+    let one : 2 ^ 0 ≡ 1 = omega in
+    absurd (omega (is, next, one))
+two-power (suc a) (suc b) is =
+    let u : 2 ^ suc a ≡ 2 * 2 ^ a = omega in
+    let v : 2 ^ suc b ≡ 2 * 2 ^ b = omega in
+    ap suc (two-power a b (omega (is, u, v)))
+
+-- ---- One turn of the loop over the blocks of a level
+
+-- The block from `s` to `e` is lent as `part`, cut into `low` and `high`, and comes back as `low'` and `high'`.
+pub record Turn (r part part-new lent low high low' high' : List ℕ) (s e h c : ℕ) : Type 0 where
+  pub start : s ≡ c * (2 * h)
+  pub end : s + 2 * h ≡ e
+  pub fits : e ≤ length r
+  pub lends : part ≡ drop s (take e r)
+  pub low-is : low ≡ take h part
+  pub high-is : high ≡ drop h part
+  pub low-size : length low' ≡ length low
+  pub high-size : length high' ≡ length high
+  pub joins : part-new ≡ low' ++ high'
+  pub back : lent ≡ (take s (take e r) ++ part-new) ++ drop e r
+
+turn-sizes : {r part part-new lent low high low' high' : List ℕ} {s e h c : ℕ} → Turn r part part-new lent low high low' high' s e h c →
+    (length low' ≡ h) × (length high' ≡ h)
+turn-sizes {r} {part} {s = s} {e = e} {h = h} t =
+    let inner : length (take e r) ≡ e = length-take_of_le e r t.fits in
+    let size : length part ≡ 2 * h = ap length t.lends ∙ length-drop s (take e r) ∙ omega (inner, t.end) in
+    (t.low-size ∙ ap length t.low-is ∙ length-take_of_le h part (omega size),
+      t.high-size ∙ ap length t.high-is ∙ length-drop h part ∙ omega size)
+
+turned-root : (w : ℚ) (j stride : ℕ) → power w (j * stride) ≡ power (power w stride) j
+turned-root w j stride =
+    let swap : j * stride ≡ stride * j = omega in
+    ap (power w) swap ∙ power-mul w stride j
+
+pub forward-turn :
+    (p : ℕ) {r part part-new lent low high low' high' : List ℕ} {s e h c : ℕ} (roots : List ℕ) (stride : ℕ) (w : ℚ) (f : ℕ → ℚ) →
+    Turn r part part-new lent low high low' high' s e h c → Whole w → Wholes f →
+    ((f g r : ℕ → ℚ) → Stands p low f → Stands p high g → Stands p roots r →
+      Stands p low' (λ i. Q.◌+◌ (f i) (g i)) × Stands p high' (λ i. Q.◌*◌ (Q.◌-◌ (f i) (g i)) (r (i * stride)))) →
+    Stands p roots (power w) → Partly p r f (level h (power w stride) f) s → Partly p lent f (level h (power w stride) f) e
+forward-turn p {r} {part} {part-new} {lent} {low} {high} {low'} {high'} {s} {e} {h} {c} roots stride w f t hw hf parted powers before =
+    let v = power w stride in
+    let next = wholes-level h v f (whole-power w stride hw) hf in
+    let lent-l = lent-low p r part low f (level h v f) s e h t.fits t.end t.lends t.low-is before in
+    let lent-h = lent-high p r part high f (level h v f) s e h t.fits t.end t.lends t.high-is before in
+    let done = parted (λ j. f (s + j)) (λ j. f (s + h + j)) (power w) lent-l lent-h powers in
+    let sizes = turn-sizes t in
+    given-back p r part-new lent low' high' f (level h v f) s e h t.fits t.end sizes.0 sizes.1 t.joins t.back
+      (stands-alike p low' _ _ (λ j inside.
+        let less : j < h = omega (sizes.0, inside) in
+        (alike-same p _ _ (sym (ap (λ (k : ℕ). level h v f (k + j)) t.start ∙ level-low h c j v f less
+            ∙ ap (λ (k : ℕ). Q.◌+◌ (f (k + j)) (f (k + h + j))) (sym t.start))), next (s + j))) done.0)
+      (stands-alike p high' _ _ (λ j inside.
+        let less : j < h = omega (sizes.1, inside) in
+        (alike-same p _ _ (ap (λ (x : ℚ). Q.◌*◌ (Q.◌-◌ (f (s + j)) (f (s + h + j))) x) (turned-root w j stride)
+            ∙ sym (ap (λ (k : ℕ). level h v f (k + h + j)) t.start ∙ level-high h c j v f less
+              ∙ ap (λ (k : ℕ). Q.◌*◌ (Q.◌-◌ (f (k + j)) (f (k + h + j))) (power v j)) (sym t.start))), next (s + h + j))) done.1)
+      before
+
+pub backward-turn :
+    (p : ℕ) {r part part-new lent low high low' high' : List ℕ} {s e h c : ℕ} (roots : List ℕ) (stride : ℕ) (w v : ℚ) (f : ℕ → ℚ) →
+    Turn r part part-new lent low high low' high' s e h c → Whole w → Whole v → Wholes f → Alike p (Q.◌*◌ (power w stride) (power v stride)) 𝟙 →
+    ((f g r : ℕ → ℚ) → Stands p low f → Stands p high g → Stands p roots r →
+      Stands p low' (λ i. Q.◌+◌ (f i) (Q.◌*◌ (g i) (r (i * stride)))) × Stands p high' (λ i. Q.◌-◌ (f i) (Q.◌*◌ (g i) (r (i * stride))))) →
+    Stands p roots (power v) →
+    Partly p r (λ i. Q.◌*◌ (nat h) (level h (power w stride) f i)) (λ i. Q.◌*◌ (nat (2 * h)) (f i)) s →
+    Partly p lent (λ i. Q.◌*◌ (nat h) (level h (power w stride) f i)) (λ i. Q.◌*◌ (nat (2 * h)) (f i)) e
+backward-turn p {r} {part} {part-new} {lent} {low} {high} {low'} {high'} {s} {e} {h} {c} roots stride w v f t hw hv hf inverse joined powers before =
+    let wt = power w stride in
+    let vt = power v stride in
+    let hwt = whole-power w stride hw in
+    let hvt = whole-power v stride hv in
+    let old : ℕ → ℚ = λ i. Q.◌*◌ (nat h) (level h wt f i) in
+    let new : ℕ → ℚ = λ i. Q.◌*◌ (nat (2 * h)) (f i) in
+    let next : Wholes new = λ i. whole-mul _ _ (whole-nat (2 * h)) (hf i) in
+    let lent-l = lent-low p r part low old new s e h t.fits t.end t.lends t.low-is before in
+    let lent-h = lent-high p r part high old new s e h t.fits t.end t.lends t.high-is before in
+    let done = joined (λ j. old (s + j)) (λ j. old (s + h + j)) (power v) lent-l lent-h powers in
+    let sizes = turn-sizes t in
+    let lows : (j : ℕ) → j < h → level h wt f (s + j) ≡ Q.◌+◌ (f (s + j)) (f (s + h + j)) = λ j less.
+        ap (λ (k : ℕ). level h wt f (k + j)) t.start ∙ level-low h c j wt f less ∙ ap (λ (k : ℕ). Q.◌+◌ (f (k + j)) (f (k + h + j))) (sym t.start) in
+    let highs : (j : ℕ) → j < h → level h wt f (s + h + j) ≡ Q.◌*◌ (Q.◌-◌ (f (s + j)) (f (s + h + j))) (power wt j) = λ j less.
+        ap (λ (k : ℕ). level h wt f (k + h + j)) t.start ∙ level-high h c j wt f less
+        ∙ ap (λ (k : ℕ). Q.◌*◌ (Q.◌-◌ (f (k + j)) (f (k + h + j))) (power wt j)) (sym t.start) in
+    given-back p r part-new lent low' high' old new s e h t.fits t.end sizes.0 sizes.1 t.joins t.back
+      (stands-alike p low' _ _ (λ j inside.
+        let less : j < h = omega (sizes.0, inside) in
+        (alike-trans p _ _ _
+            (alike-same p _ _ (ap (λ (x : ℚ). Q.◌+◌ (Q.◌*◌ (nat h) x) (Q.◌*◌ (old (s + h + j)) (power v (j * stride)))) (lows j less)
+              ∙ ap (λ (x : ℚ). Q.◌+◌ (Q.◌*◌ (nat h) (Q.◌+◌ (f (s + j)) (f (s + h + j)))) (Q.◌*◌ (Q.◌*◌ (nat h) x) (power v (j * stride)))) (highs j less)
+              ∙ ap (λ (x : ℚ). Q.◌+◌ (Q.◌*◌ (nat h) (Q.◌+◌ (f (s + j)) (f (s + h + j))))
+                  (Q.◌*◌ (Q.◌*◌ (nat h) (Q.◌*◌ (Q.◌-◌ (f (s + j)) (f (s + h + j))) (power wt j))) x)) (turned-root v j stride)))
+            (alike-trans p _ _ _ (undo-low p j wt vt (nat h) (f (s + j)) (f (s + h + j)) hwt hvt (whole-nat h) (hf (s + j)) (hf (s + h + j)) inverse)
+              (alike-same p _ _ (ap (λ (x : ℚ). Q.◌*◌ x (f (s + j))) (sym (nat-mul 2 h))))), next (s + j))) done.0)
+      (stands-alike p high' _ _ (λ j inside.
+        let less : j < h = omega (sizes.1, inside) in
+        (alike-trans p _ _ _
+            (alike-same p _ _ (ap (λ (x : ℚ). Q.◌-◌ (Q.◌*◌ (nat h) x) (Q.◌*◌ (old (s + h + j)) (power v (j * stride)))) (lows j less)
+              ∙ ap (λ (x : ℚ). Q.◌-◌ (Q.◌*◌ (nat h) (Q.◌+◌ (f (s + j)) (f (s + h + j)))) (Q.◌*◌ (Q.◌*◌ (nat h) x) (power v (j * stride)))) (highs j less)
+              ∙ ap (λ (x : ℚ). Q.◌-◌ (Q.◌*◌ (nat h) (Q.◌+◌ (f (s + j)) (f (s + h + j))))
+                  (Q.◌*◌ (Q.◌*◌ (nat h) (Q.◌*◌ (Q.◌-◌ (f (s + j)) (f (s + h + j))) (power wt j))) x)) (turned-root v j stride)))
+            (alike-trans p _ _ _ (undo-high p j wt vt (nat h) (f (s + j)) (f (s + h + j)) hwt hvt (whole-nat h) (hf (s + j)) (hf (s + h + j)) inverse)
+              (alike-same p _ _ (ap (λ (x : ℚ). Q.◌*◌ x (f (s + h + j))) (sym (nat-mul 2 h))))), next (s + h + j))) done.1)
+      before
+
+-- ---- The lengths of the levels
+
+abbrev pub Going : (half d n : ℕ) → Type 0
+Going half d n = ((e : ℕ) × (half ≡ 2 ^ e) × (2 ^ e * 2 ^ d * 2 ≡ n)) ⊎ ((half ≡ 0) × (2 ^ d ≡ n))
+
+pub going-start : (n r k half : ℕ) → 2 * r ≡ n → n ≡ 2 ^ k → half ≡ n / 2 → Going half 0 n
+going-start n r zero half even is half-is =
+    let one : 2 ^ 0 ≡ 1 = omega in
+    absurd (omega (even, is, one))
+going-start n r (suc k) half even is half-is =
+    let next : 2 ^ suc k ≡ 2 * 2 ^ k = omega in
+    inl (k, omega (is, next, half-is), omega (is, next))
+
+pub going-next : (half half' d n : ℕ) → 1 ≤ half → half' ≡ half / 2 → Going half d n → Going half' (suc d) n
+going-next half half' d n some half-is (inl (zero , is , size)) =
+    let next : 2 ^ suc d ≡ 2 * 2 ^ d = omega in
+    let one : 2 ^ 0 ≡ 1 = omega in
+    let size' : 1 * 2 ^ d * 2 ≡ n = ap (λ (t : ℕ). t * 2 ^ d * 2) (sym one) ∙ size in
+    inr (omega (is, one, half-is), omega (size', next))
+going-next half half' d n some half-is (inl (suc e , is , size)) =
+    let next : 2 ^ suc d ≡ 2 * 2 ^ d = omega in
+    let up : 2 ^ suc e ≡ 2 * 2 ^ e = omega in
+    let a : 2 ^ e * 2 ^ suc d * 2 ≡ 2 ^ e * (2 * 2 ^ d) * 2 = ap (λ (t : ℕ). 2 ^ e * t * 2) next in
+    let b : 2 ^ suc e * 2 ^ d * 2 ≡ 2 * 2 ^ e * 2 ^ d * 2 = ap (λ (t : ℕ). t * 2 ^ d * 2) up in
+    inl (e, omega (is, up, half-is), omega (a, b, size))
+going-next half half' d n some half-is (inr (is , size)) = absurd omega
+
+pub going-half : (half d n : ℕ) → 1 ≤ half → Going half d n → n / 2 / 2 ^ d ≡ half
+going-half half d n some (inl (e , is , size)) =
+    let whole : n / 2 ≡ half * 2 ^ d = omega (size, ap (λ (t : ℕ). t * 2 ^ d) is) in
+    div-eq_of_eq-mul_left (pow_pos d) whole
+going-half half d n some (inr (is , size)) = absurd omega
+
+pub going-fits : (half d n r stride l : ℕ) → 1 ≤ half → Going half d n → 2 * r ≡ n → stride ≡ 2 ^ d → l ≡ half → l * stride ≤ r
+going-fits half d n r stride l some (inl (e , is , size)) even st same =
+    let whole : half * 2 ^ d * 2 ≡ n = ap (λ (t : ℕ). t * 2 ^ d * 2) is ∙ size in
+    omega (whole, even, ap (λ (t : ℕ). t * stride) same, ap (λ (t : ℕ). half * t) st)
+going-fits half d n r stride l some (inr (is , size)) even st same = absurd omega
+
+pub going-end : (half d n k : ℕ) → half < 1 → Going half d n → n ≡ 2 ^ k → d ≡ k
+going-end half d n k none (inl (e , is , size)) all = absurd (omega (pow_pos e, is))
+going-end half d n k none (inr (is , size)) all = two-power d k (size ∙ all)
+
+pub next-block : (s s' c h : ℕ) → s ≡ c * (2 * h) → s' ≡ s + 2 * h → s' ≡ suc c * (2 * h)
+next-block s s' c h is is' =
+    let next : suc c * (2 * h) ≡ c * (2 * h) + 2 * h = omega in
+    omega (is, is', next)
+
+-- The same for the levels on the way back: `half · 2^d` is the length.
+pub back-from : (half d n : ℕ) → half < n → half * 2 ^ d ≡ n → (e : ℕ) × (d ≡ suc e) × (half * 2 ^ e * 2 ≡ n)
+back-from half zero n less size =
+    let one : half * 2 ^ 0 ≡ half * 1 = omega in
+    absurd (omega (less, size, one))
+back-from half (suc e) n less size =
+    let next : half * 2 ^ suc e ≡ half * (2 * 2 ^ e) = ap (λ (t : ℕ). half * t) doubled in
+    (e, refl, omega (size, next))
+  where
+    doubled : 2 ^ suc e ≡ 2 * 2 ^ e
+    doubled = omega
+
+pub back-half : (half e n : ℕ) → half * 2 ^ e * 2 ≡ n → n / 2 / 2 ^ e ≡ half
+back-half half e n size =
+    let whole : n / 2 ≡ half * 2 ^ e = omega size in
+    div-eq_of_eq-mul_left (pow_pos e) whole
+
+pub back-stride : (stride e : ℕ) → 2 * stride ≡ 2 ^ suc e → stride ≡ 2 ^ e
+back-stride stride e is =
+    let next : 2 ^ suc e ≡ 2 * 2 ^ e = omega in
+    omega (is, next)
+
+pub back-stride-next : (stride stride' e : ℕ) → stride ≡ 2 ^ e → stride' ≡ stride / 2 → 1 ≤ e → 2 * stride' ≡ 2 ^ e
+back-stride-next stride stride' zero is is' some = absurd omega
+back-stride-next stride stride' (suc e) is is' some =
+    let next : 2 ^ suc e ≡ 2 * 2 ^ e = omega in
+    omega (is, is', next)
+
+pub back-end : (half d n : ℕ) → n ≤ half → 0 < n → half * 2 ^ d ≡ n → (d ≡ 0) × (half ≡ n)
+back-end half zero n all some size =
+    let one : half * 2 ^ 0 ≡ half * 1 = omega in
+    (refl, omega (size, one))
+back-end half (suc e) n all some size =
+    let next : half * 2 ^ suc e ≡ half * 2 ^ e * 2 = omega in
+    let least : half * 1 ≤ half * 2 ^ e = mul-le-mul omega (pow_pos e) in
+    absurd (omega (size, next, least, all, some))
+
+pub back-fits : (half e n r stride l : ℕ) → half * 2 ^ e * 2 ≡ n → 2 * r ≡ n → stride ≡ 2 ^ e → l ≡ half → l * stride ≤ r
+back-fits half e n r stride l size even st same =
+    omega (size, even, ap (λ (t : ℕ). t * stride) same, ap (λ (t : ℕ). half * t) st)
+
+pub stands-once : (p : ℕ) (l : List ℕ) (f : ℕ → ℚ) → Wholes f → Stands p l f → Stands p l (λ i. Q.◌*◌ (nat 1) (f i))
+stands-once p l f hf all =
+    stands-alike p l f _ (λ i inside. (alike-same p _ _ (ring (reify atom) unfold alike in tt), whole-mul _ _ (whole-nat 1) (hf i))) all

@@ -1,0 +1,106 @@
+-- The pieces put together again, as `Transform::recover` does it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Folds use fold-block, folds, one_at
+from Rattle.mul.specs.Forms use power-add
+from Rattle.mul.specs.Garner use folds-past
+from Rattle.mul.specs.Polys use alike-same, alike-scale, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole
+from Rattle.mul.specs.Slices use div-place
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from native.Nat use div-add-mod', mod-lt, mul-add-mod_self_right
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Rational.RatLaws use nat-add, nat-mul
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Sums of folded polynomials
+
+pub folds-same : (s : ℚ) (n c j : ℕ) (f g : ℕ → ℚ) → ((k : ℕ) → k < c → f k ≡ g k) → folds s n c f j ≡ folds s n c g j
+folds-same s n zero j f g same = refl
+folds-same s n (suc c) j f g same =
+    ap₂ (λ (x y : ℚ). x + one_at (c N.% n) j * (power s (c N./ n) * y)) (folds-same s n c j f g (λ k less. same k (omega less))) (same c omega)
+
+pub folds-less : (s : ℚ) (n c j : ℕ) (f g : ℕ → ℚ) → folds s n c (λ k. f k - g k) j ≡ folds s n c f j - folds s n c g j
+folds-less s n zero j f g = ring (reify atom) unfold alike in tt
+folds-less s n (suc c) j f g = lin (folds-less s n c j f g) (reify atom) unfold follows in tt
+
+-- Whole rounds first, and then the rest.
+pub folds-split :
+    (s : ℚ) (n q c j : ℕ) (f : ℕ → ℚ) → 0 < n → folds s n (q N.* n N.+ c) f j ≡ folds s n (q N.* n) f j + power s q * folds s n c (λ k. f (q N.* n N.+ k)) j
+folds-split s n q zero j f room =
+    let none : q N.* n N.+ 0 ≡ q N.* n = omega in
+    ap (λ (t : ℕ). folds s n t f j) none ∙ ring (reify atom) unfold alike in tt
+folds-split s n q (suc c) j f room =
+    let next : q N.* n N.+ suc c ≡ suc (q N.* n N.+ c) = omega in
+    let rest : (q N.* n N.+ c) N.% n ≡ c N.% n = mul-add-mod_self_right q n c in
+    let round : (q N.* n N.+ c) N./ n ≡ q N.+ c N./ n = div-round n q c room in
+    ap (λ (t : ℕ). folds s n t f j) next
+    ∙ ap₂ (λ (a b : ℕ). folds s n (q N.* n N.+ c) f j + one_at a j * (power s b * f (q N.* n N.+ c))) rest round
+    ∙ (lin (folds-split s n q c j f room & multiple (one_at (c N.% n) j * f (q N.* n N.+ c)) (power-add s q (c N./ n))) (reify atom) unfold follows in tt)
+  where
+    div-round : (n q c : ℕ) → 0 < n → (q N.* n N.+ c) N./ n ≡ q N.+ c N./ n
+    div-round n q c room =
+        let c-is : c ≡ n N.* (c N./ n) N.+ c N.% n = let flat : n N.* (c N./ n) ≡ c N./ n N.* n = grind in omega (div-add-mod' c n, flat) in
+        let all : q N.* n N.+ c ≡ (q N.+ c N./ n) N.* n N.+ c N.% n = let flat : (q N.+ c N./ n) N.* n ≡ q N.* n N.+ n N.* (c N./ n) = grind in omega (c-is, flat) in
+        div-place (q N.* n N.+ c) n (q N.+ c N./ n) (c N.% n) all (mod-lt c room)
+
+-- ---- One piece taken from a later one
+
+-- What `low - high` is for the polynomial `low + high · x^h`, modulo `x^h + 1`.
+pub minus-piece :
+    (h rest k : ℕ) (D : ℕ → ℚ) → 0 < h → rest ≤ h → k < h → ((i : ℕ) → rest ≤ i → D (h N.+ i) ≡ 𝟘) → folds (neg 𝟙) h (h N.+ rest) D k ≡ D k - D (h N.+ k)
+minus-piece h rest k D room le inside none =
+    let one : h N.+ rest ≡ 1 N.* h N.+ rest = omega in
+    let first : 1 N.* h ≡ 0 N.* h N.+ h = omega in
+    let zero-first : 0 N.* h ≡ 0 = omega in
+    let place : 1 N.* h N.+ k ≡ h N.+ k = omega in
+    let place' : 0 N.* h N.+ k ≡ k = omega in
+    let low : folds (neg 𝟙) h (1 N.* h) D k ≡ D k =
+          ap (λ (t : ℕ). folds (neg 𝟙) h t D k) first ∙ (fold-block (neg 𝟙) h 0 h k D room omega inside).0 inside
+          ∙ ap₂ (λ (a b : ℕ). folds (neg 𝟙) h a D k + 𝟙 * D b) zero-first place' ∙ plain _ in
+    let (hit, miss) = fold-block (neg 𝟙) h 1 rest k D room le inside in
+    let side : (k < rest) ⊎ (rest ≤ k) = omega in
+    ap (λ (t : ℕ). folds (neg 𝟙) h t D k) one ∙ elim side [
+        inl less ↦ hit less ∙ ap₂ (λ (x : ℚ) (t : ℕ). x + power (neg 𝟙) 1 * D t) low place ∙ taken _ _
+      | inr more ↦ miss more ∙ low ∙ (lin (none k more) (reify atom) unfold follows in tt)
+      ]
+  where
+    plain : (x : ℚ) → 𝟘 + 𝟙 * x ≡ x
+    plain x = ring (reify atom) unfold alike in tt
+
+    taken : (x y : ℚ) → x + power (neg 𝟙) 1 * y ≡ x - y
+    taken x y = ring (reify atom) unfold alike in tt
+
+-- The later piece less `low - high`, folded, is twice `high`, folded: `x^h` counts as 1 for it.
+pub twice-high :
+    (s : ℚ) (n h t rest j : ℕ) (D E : ℕ → ℚ) → 0 < n → h ≡ t N.* n → power s t ≡ 𝟙 → rest ≤ h → ((i : ℕ) → rest ≤ i → D (h N.+ i) ≡ 𝟘) →
+    ((k : ℕ) → k < h → E k ≡ D k - D (h N.+ k)) → folds s n (h N.+ rest) D j - folds s n h E j ≡ nat 2 * folds s n rest (λ k. D (h N.+ k)) j
+twice-high s n h t rest j D E room is one le none low =
+    let high : ℕ → ℚ = λ k. D (h N.+ k) in
+    let cut : folds s n (h N.+ rest) D j ≡ folds s n h D j + power s t * folds s n rest high j =
+          ap (λ (u : ℕ). folds s n (u N.+ rest) D j) is ∙ folds-split s n t rest j D room ∙ ap (λ (u : ℕ). folds s n u D j + power s t * folds s n rest (λ k. D (u N.+ k)) j) (sym is) in
+    let less : folds s n h E j ≡ folds s n h D j - folds s n h high j = folds-same s n h j E (λ k. D k - high k) low ∙ folds-less s n h j D high in
+    let short : folds s n h high j ≡ folds s n rest high j = folds-past s n rest h rest high j le omega none in
+    lin (cut & less & short & multiple (folds s n rest high j) one) (reify atom) unfold follows in tt
+
+-- `-(m - 1) / 2` halves.
+pub halves : (m : ℕ) (x : ℚ) → m N.% 2 ≡ 1 → Whole x → Alike m (neg (nat (m N./ 2)) * (nat 2 * x)) x
+halves m x odd hx =
+    alike-trans m _ _ _ (alike-same m _ _ (regrouped (nat (m N./ 2)) x)) (alike-trans m _ _ _ (alike-scale m x _ _ hx one) (alike-same m _ _ (times-one x)))
+  where
+    regrouped : (h x : ℚ) → neg h * (nat 2 * x) ≡ x * (neg h * nat 2)
+    regrouped h x = ring (reify atom) unfold alike in tt
+
+    times-one : (x : ℚ) → x * 𝟙 ≡ x
+    times-one x = ring (reify atom) unfold alike in tt
+
+    parts : m ≡ m N./ 2 N.* 2 N.+ 1
+    parts = omega odd
+
+    value : nat m ≡ nat (m N./ 2) * nat 2 + 𝟙
+    value = ap nat parts ∙ nat-add (m N./ 2 N.* 2) 1 ∙ lin (nat-mul (m N./ 2) 2) (reify atom) unfold follows in tt
+
+    one : Alike m (neg (nat (m N./ 2)) * nat 2) 𝟙
+    one = (0, 1, lin value (reify atom) unfold follows in tt)

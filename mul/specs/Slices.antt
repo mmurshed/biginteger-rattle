@@ -1,0 +1,218 @@
+-- Loops of `lanes` that take the four quarters of a slice of vectors together.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Vectors use Bears, Near, Vector, lane, vector
+from RattleFloats.Ieee use Float
+from native.List use
+    drop, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take, length, length-append, length-drop, length-take_of_le, replicate, set, take
+from native.Nat use div-add-mod', div-eq_of_lt-le, div-mul-le_self, mod-eq_of_lt, mod-lt, mul-add-mod_self_right, mul-le-mul
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+abbrev pub four : {A : Type 0} → (a b c d : A) → ℕ → A
+four a b c d zero = a
+four a b c d (suc zero) = b
+four a b c d (suc (suc zero)) = c
+four a b c d (suc (suc (suc k))) = d
+
+-- A statement for each number below four.
+pub below-four : (P : ℕ → Type 0) → P 0 → P 1 → P 2 → P 3 → (k : ℕ) → k < 4 → P k
+below-four P a b c d zero h = a
+below-four P a b c d (suc zero) h = b
+below-four P a b c d (suc (suc zero)) h = c
+below-four P a b c d (suc (suc (suc zero))) h = d
+below-four P a b c d (suc (suc (suc (suc k)))) h = absurd (omega h)
+
+-- What `Lanes::split` gives from entries `v 0` to `v 3`, and `Lanes::join`, for roots `u`, `w` and `x`.
+abbrev pub split_of : (u w x : ℚ) (v : ℕ → ℚ) → ℕ → ℚ
+split_of u w x v = four
+    (Q.◌+◌ (Q.◌+◌ (v 0) (Q.◌*◌ u (v 2))) (Q.◌*◌ w (Q.◌+◌ (v 1) (Q.◌*◌ u (v 3)))))
+    (Q.◌-◌ (Q.◌+◌ (v 0) (Q.◌*◌ u (v 2))) (Q.◌*◌ w (Q.◌+◌ (v 1) (Q.◌*◌ u (v 3)))))
+    (Q.◌+◌ (Q.◌-◌ (v 0) (Q.◌*◌ u (v 2))) (Q.◌*◌ x (Q.◌-◌ (v 1) (Q.◌*◌ u (v 3)))))
+    (Q.◌-◌ (Q.◌-◌ (v 0) (Q.◌*◌ u (v 2))) (Q.◌*◌ x (Q.◌-◌ (v 1) (Q.◌*◌ u (v 3)))))
+
+abbrev pub join_of : (u w x : ℚ) (v : ℕ → ℚ) → ℕ → ℚ
+join_of u w x v = four
+    (Q.◌+◌ (Q.◌+◌ (v 0) (v 1)) (Q.◌+◌ (v 2) (v 3)))
+    (Q.◌+◌ (Q.◌*◌ w (Q.◌-◌ (v 0) (v 1))) (Q.◌*◌ x (Q.◌-◌ (v 2) (v 3))))
+    (Q.◌*◌ u (Q.◌-◌ (Q.◌+◌ (v 0) (v 1)) (Q.◌+◌ (v 2) (v 3))))
+    (Q.◌*◌ u (Q.◌-◌ (Q.◌*◌ w (Q.◌-◌ (v 0) (v 1))) (Q.◌*◌ x (Q.◌-◌ (v 2) (v 3)))))
+
+-- `g` of the entries at one place of the quarters, each of `n` entries.
+abbrev pub quartered : (n : ℕ) (g : (ℕ → ℚ) → ℕ → ℚ) (f : ℕ → ℚ) → ℕ → ℚ
+quartered n g f k = g (λ c. f (c * n + k % n)) (k / n)
+
+-- The vectors `r` are `g` of the vectors `a`.
+abbrev pub Stepped : (m : ℕ) (b : ℚ) (g : (ℕ → ℚ) → ℕ → ℚ) (a r : ℕ → List Float) → Type 0
+Stepped m b g a r =
+    (v : ℕ → ℕ → ℚ) → ((c : ℕ) → c < 4 → Vector m b (a c) (v c)) → (c : ℕ) → c < 4 → Vector m b (r c) (λ j. g (λ d. v d j) c)
+
+-- The places below `i` are done, and the others as they were.
+abbrev pub Quad : (m : ℕ) (b : ℚ) (g : (ℕ → ℚ) → ℕ → ℚ) (old : List (List Float)) (x : ℕ → List (List Float)) (q i : ℕ) → Type 0
+Quad m b g old x q i =
+    (k : ℕ) → k < q →
+    (k < i → Stepped m b g (λ c. vector old (c * q + k)) (λ c. vector (x c) k)) × (i ≤ k → (c : ℕ) → c < 4 → vector (x c) k ≡ vector old (c * q + k))
+
+pub quad-start :
+    (m : ℕ) (b : ℚ) (g : (ℕ → ℚ) → ℕ → ℚ) (old : List (List Float)) (x : ℕ → List (List Float)) (q : ℕ) →
+    ((c k : ℕ) → c < 4 → k < q → vector (x c) k ≡ vector old (c * q + k)) → Quad m b g old x q 0
+quad-start m b g old x q same k inside = (λ none. absurd (omega none), λ from c h. same c k h inside)
+
+pub quad-next :
+    (m : ℕ) (b : ℚ) (g : (ℕ → ℚ) → ℕ → ℚ) (old : List (List Float)) (x y : ℕ → List (List Float)) (r : ℕ → List Float) (q i : ℕ) →
+    ((c : ℕ) → c < 4 → length (x c) ≡ q) → ((c : ℕ) → c < 4 → y c ≡ set (x c) i (r c)) → i < q →
+    Stepped m b g (λ c. vector (x c) i) r → Quad m b g old x q i → Quad m b g old y q (i + 1)
+quad-next m b g old x y r q i size written inside step before k less = (done, kept)
+  where
+    here : (c : ℕ) → c < 4 → vector (y c) i ≡ r c
+    here c h = ap (λ l. vector l i) (written c h) ∙ get_or-set_same (x c) i (r c) [] (omega (size c h, inside))
+
+    there : (c : ℕ) → c < 4 → i ≢ k → vector (y c) k ≡ vector (x c) k
+    there c h other = ap (λ l. vector l k) (written c h) ∙ get_or-set-ne (x c) i k (r c) [] other
+
+    done : k < i + 1 → Stepped m b g (λ c. vector old (c * q + k)) (λ c. vector (y c) k)
+    done h = elim side [
+          inl is ↦ λ v hv c hc j hj.
+              subst (λ (l : List Float). Near m b (lane l j) (g (λ d. v d j) c)) (sym (ap (λ (t : ℕ). vector (y c) t) is ∙ here c hc))
+                (step v (λ d hd. subst (λ (l : List Float). Vector m b l (v d)) (sym (ap (λ (t : ℕ). vector (x d) t) (sym is) ∙ (before k less).1 (omega is) d hd)) (hv d hd)) c hc j hj)
+        | inr other ↦ λ v hv c hc j hj.
+              subst (λ (l : List Float). Near m b (lane l j) (g (λ d. v d j) c)) (sym (there c hc (λ e. absurd (omega (e, other))))) ((before k less).0 (omega (h, other)) v hv c hc j hj)
+        ]
+      where
+        side : (k ≡ i) ⊎ (k < i)
+        side = omega h
+
+    kept : i + 1 ≤ k → (c : ℕ) → c < 4 → vector (y c) k ≡ vector old (c * q + k)
+    kept h c hc = there c hc (λ e. absurd (omega (e, h))) ∙ (before k less).1 (omega h) c hc
+
+-- ---- The quarters as they are cut off and put together
+
+-- Vector `k` of quarter `c` of what was cut at `q`, three times.
+pub cut :
+    (q : ℕ) (old r1 r2 : List (List Float)) (x0 x1 x2 x3 : List (List Float)) → length old ≡ 4 * q →
+    x0 ≡ take q old → r1 ≡ drop q old → x1 ≡ take q r1 → r2 ≡ drop q r1 → x2 ≡ take q r2 → x3 ≡ drop q r2 →
+    (c k : ℕ) → c < 4 → k < q → vector (four x0 x1 x2 x3 c) k ≡ vector old (c * q + k)
+cut q old r1 r2 x0 x1 x2 x3 size is0 ir1 is1 ir2 is2 is3 c k hc hk = below-four (λ c. vector (four x0 x1 x2 x3 c) k ≡ vector old (c * q + k)) a b d e c hc
+  where
+    one : (j : ℕ) → vector r1 j ≡ vector old (q + j)
+    one j = ap (λ l. vector l j) ir1 ∙ get_or-drop q old j []
+
+    two : (j : ℕ) → vector r2 j ≡ vector old (q + (q + j))
+    two j = ap (λ l. vector l j) ir2 ∙ get_or-drop q r1 j [] ∙ one (q + j)
+
+    a : vector x0 k ≡ vector old (0 * q + k)
+    a = let p : k ≡ 0 * q + k = omega in ap (λ l. vector l k) is0 ∙ get_or-take q old k [] hk ∙ ap (vector old) p
+
+    b : vector x1 k ≡ vector old (1 * q + k)
+    b = let p : q + k ≡ 1 * q + k = omega in ap (λ l. vector l k) is1 ∙ get_or-take q r1 k [] hk ∙ one k ∙ ap (vector old) p
+
+    d : vector x2 k ≡ vector old (2 * q + k)
+    d = let p : q + (q + k) ≡ 2 * q + k = omega in ap (λ l. vector l k) is2 ∙ get_or-take q r2 k [] hk ∙ two k ∙ ap (vector old) p
+
+    e : vector x3 k ≡ vector old (3 * q + k)
+    e = let p : q + (q + (q + k)) ≡ 3 * q + k = omega in ap (λ l. vector l k) is3 ∙ get_or-drop q r2 k [] ∙ two (q + k) ∙ ap (vector old) p
+
+-- And of what they make together.
+pub joined :
+    (q : ℕ) (x0 x1 x2 x3 : List (List Float)) → length x0 ≡ q → length x1 ≡ q → length x2 ≡ q →
+    (c k : ℕ) → c < 4 → k < q → vector (x0 ++ (x1 ++ (x2 ++ x3))) (c * q + k) ≡ vector (four x0 x1 x2 x3 c) k
+joined q x0 x1 x2 x3 l0 l1 l2 c k hc hk =
+    below-four (λ c. vector (x0 ++ (x1 ++ (x2 ++ x3))) (c * q + k) ≡ vector (four x0 x1 x2 x3 c) k) a b d e c hc
+  where
+    a : vector (x0 ++ (x1 ++ (x2 ++ x3))) (0 * q + k) ≡ vector x0 k
+    a = let p : 0 * q + k ≡ k = omega in ap (vector (x0 ++ (x1 ++ (x2 ++ x3)))) p ∙ get_or-append x0 _ [] k (omega (hk, l0))
+
+    past0 : (n j : ℕ) → n ≡ q + j → vector (x0 ++ (x1 ++ (x2 ++ x3))) n ≡ vector (x1 ++ (x2 ++ x3)) j
+    past0 n j is = let p : n N.- length x0 ≡ j = omega (is, l0) in get_or-append_right x0 _ [] n (omega (is, l0)) ∙ ap (vector (x1 ++ (x2 ++ x3))) p
+
+    past1 : (n j : ℕ) → n ≡ q + j → vector (x1 ++ (x2 ++ x3)) n ≡ vector (x2 ++ x3) j
+    past1 n j is = let p : n N.- length x1 ≡ j = omega (is, l1) in get_or-append_right x1 _ [] n (omega (is, l1)) ∙ ap (vector (x2 ++ x3)) p
+
+    past2 : (n j : ℕ) → n ≡ q + j → vector (x2 ++ x3) n ≡ vector x3 j
+    past2 n j is = let p : n N.- length x2 ≡ j = omega (is, l2) in get_or-append_right x2 _ [] n (omega (is, l2)) ∙ ap (vector x3) p
+
+    b : vector (x0 ++ (x1 ++ (x2 ++ x3))) (1 * q + k) ≡ vector x1 k
+    b = past0 _ k omega ∙ get_or-append x1 _ [] k (omega (hk, l1))
+
+    d : vector (x0 ++ (x1 ++ (x2 ++ x3))) (2 * q + k) ≡ vector x2 k
+    d = past0 _ (q + k) omega ∙ past1 _ k omega ∙ get_or-append x2 _ [] k (omega (hk, l2))
+
+    e : vector (x0 ++ (x1 ++ (x2 ++ x3))) (3 * q + k) ≡ vector x3 k
+    e = past0 _ (q + (q + k)) omega ∙ past1 _ (q + k) omega ∙ past2 _ k omega
+
+pub quotient-less : (k q : ℕ) → k < 4 * q → k / q < 4
+quotient-less k zero h = absurd (omega h)
+quotient-less k (suc q) h = elim side [ inl in-it ↦ in-it | inr over ↦ absurd (omega (h, div-mul-le_self k (suc q), mul-le-mul {m₂ = suc q} over le)) ]
+  where
+    side : (k / suc q < 4) ⊎ (4 ≤ k / suc q)
+    side = omega
+
+    le : suc q ≤ suc q
+    le = omega
+
+pub spread : (c q r n j k : ℕ) → n ≡ 4 * q → k ≡ c * q + r → 4 * k + j ≡ c * n + (4 * r + j)
+spread c q r n j k whole place =
+    let a : c * n ≡ c * (4 * q) = ap (λ (t : ℕ). c * t) whole in
+    let b : c * (4 * q) ≡ 4 * (c * q) = grind in
+    omega (a, b, place)
+
+pub div-place : (a n c r : ℕ) → a ≡ c * n + r → r < n → a / n ≡ c
+div-place a n c r is h =
+    let next : (c + 1) * n ≡ c * n + n = grind in
+    div-eq_of_lt-le n (omega is) (omega (is, h, next))
+
+pub mod-place : (a n c r : ℕ) → a ≡ c * n + r → r < n → a % n ≡ r
+mod-place a n c r is h = ap (λ (t : ℕ). t % n) is ∙ mul-add-mod_self_right c n r ∙ mod-eq_of_lt h
+
+-- When every place is done, the slice has `g` of its quarters.
+pub quad-end :
+    (m : ℕ) (b : ℚ) (g : (ℕ → ℚ) → ℕ → ℚ) (old new : List (List Float)) (x0 x1 x2 x3 : List (List Float)) (q i n : ℕ) (f : ℕ → ℚ) →
+    length old ≡ 4 * q → length x0 ≡ q → length x1 ≡ q → length x2 ≡ q → length x3 ≡ q → q ≤ i → new ≡ x0 ++ (x1 ++ (x2 ++ x3)) → n ≡ 4 * q →
+    Quad m b g old (four x0 x1 x2 x3) q i → Bears m b old f → Bears m b new (quartered n g f)
+quad-end m b g old new x0 x1 x2 x3 q i n f size l0 l1 l2 l3 all back whole quad bears k j inside hj =
+    let long : length new ≡ 4 * q =
+        omega (ap length back, length-append x0 (x1 ++ (x2 ++ x3)), length-append x1 (x2 ++ x3), length-append x2 x3, l0, l1, l2, l3) in
+    let some : 0 < q = omega (long, inside) in
+    let c = k / q in
+    let r = k % q in
+    let hr : r < q = mod-lt k some in
+    let place : k ≡ c * q + r = sym (div-add-mod' k q) in
+    let hc : c < 4 = quotient-less k q (omega (long, inside)) in
+    let low : 4 * r + j < n = omega (hr, hj, whole) in
+    let at : 4 * k + j ≡ c * n + (4 * r + j) = spread c q r n j k whole place in
+    let top : (4 * k + j) / n ≡ c = div-place (4 * k + j) n c (4 * r + j) at low in
+    let rest : (4 * k + j) % n ≡ 4 * r + j = mod-place (4 * k + j) n c (4 * r + j) at low in
+    let read = ap (vector new) place ∙ ap (λ l. vector l (c * q + r)) back ∙ joined q x0 x1 x2 x3 l0 l1 l2 c r hc hr in
+    let done = (quad r hr).0 (omega (hr, all)) (λ d j. f (d * n + (4 * r + j)))
+        (λ d hd j hj.
+          let spot : 4 * (d * q + r) + j ≡ d * n + (4 * r + j) = spread d q r n j (d * q + r) whole refl in
+          subst (λ (t : ℕ). Near m b (lane (vector old (d * q + r)) j) (f t)) spot (bears (d * q + r) j (within-four d q r (length old) size hd hr) hj)) c hc j hj in
+    subst₂ (λ (l : List Float) (e : ℚ). Near m b (lane l j) e) (sym read) (sym (ap₂ (λ (a e : ℕ). g (λ d. f (d * n + a)) e) rest top)) done
+  where
+    within-four : (d q r n : ℕ) → n ≡ 4 * q → d < 4 → r < q → d * q + r < n
+    within-four d q r n is hd hr = below-four (λ d. d * q + r < n) (omega (is, hr)) (omega (is, hr)) (omega (is, hr)) (omega (is, hr)) d hd
+
+pub cut-lengths :
+    (q : ℕ) (old r1 r2 : List (List Float)) (x0 x1 x2 x3 : List (List Float)) → length old ≡ 4 * q →
+    x0 ≡ take q old → r1 ≡ drop q old → x1 ≡ take q r1 → r2 ≡ drop q r1 → x2 ≡ take q r2 → x3 ≡ drop q r2 →
+    (c : ℕ) → c < 4 → length (four x0 x1 x2 x3 c) ≡ q
+cut-lengths q old r1 r2 x0 x1 x2 x3 size is0 ir1 is1 ir2 is2 is3 =
+    let l1 : length r1 ≡ 3 * q = ap length ir1 ∙ length-drop q old ∙ omega size in
+    let l2 : length r2 ≡ 2 * q = ap length ir2 ∙ length-drop q r1 ∙ omega l1 in
+    below-four (λ c. length (four x0 x1 x2 x3 c) ≡ q) (ap length is0 ∙ length-take_of_le q old (omega size)) (ap length is1 ∙ length-take_of_le q r1 (omega l1))
+      (ap length is2 ∙ length-take_of_le q r2 (omega l2)) (ap length is3 ∙ length-drop q r2 ∙ omega l2)
+
+-- One number in every lane.
+pub same-lanes : (m : ℕ) (b : ℚ) (s : Float) (u : ℚ) → Near m b s u → Vector m b (replicate 4 s) (λ _. u)
+unfolding replicate
+same-lanes m b s u near = below-four (λ i. Near m b (lane (replicate 4 s) i) u) near near near near
+
+pub sixteen :
+    (P : ℕ → ℕ → Type 0) → P 0 0 → P 0 1 → P 0 2 → P 0 3 → P 1 0 → P 1 1 → P 1 2 → P 1 3 → P 2 0 → P 2 1 → P 2 2 → P 2 3 → P 3 0 → P 3 1 → P 3 2 → P 3 3 →
+    (i j : ℕ) → i < 4 → j < 4 → P i j
+sixteen P a b c d e f g h k l m n o p q r i j hi hj =
+    below-four (λ i. P i j) (below-four (P 0) a b c d j hj) (below-four (P 1) e f g h j hj) (below-four (P 2) k l m n j hj) (below-four (P 3) o p q r j hj) i hi

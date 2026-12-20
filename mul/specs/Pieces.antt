@@ -1,0 +1,205 @@
+-- One piece of a product: modulo `x^n - 1`, node 0, or `x^n + 1`, node 1.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Folds use alike-power, folded-value, folds, wholes-folds
+from Rattle.mul.specs.Forms use alike-mul, power-add, whole-power
+from Rattle.mul.specs.Grids use root_of
+from Rattle.mul.specs.Layers use Inverse, Table, in_leaf, leaves
+from Rattle.mul.specs.Nodes use some-power, twice
+from Rattle.mul.specs.Polys use alike-same, alike-scale, alike-sym, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat, whole-neg
+from Rattle.mul.specs.Slices use div-place
+from Rattle.mul.specs.Stages use Wholes, poly, whole-poly
+from Rattle.mul.specs.Tables use Rooted, Squares, pick, tree, tree-inverse, tree-roots, tree-zero, whole-tree
+from Rattle.mul.specs.Trees use ProductAt, Roots, leaf-product, low, point, red, turn, whole-point, whole-red
+from Rattle.mul.specs.Vectors use Near, join_size, lane, root_size, vector
+from RattleFloats.Ieee use Float
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from native.List use get_elem?, length
+from native.Nat use div-div-eq-div-mul
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌
+from reals.Rational.RatLaws use nat-add, nat-mul
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Where the leaves below a node lie
+
+turn-twice : (k : ℕ) (x : ℚ) → turn k x * turn k x ≡ x * x
+turn-twice zero x = refl
+turn-twice (suc k) x = ring (reify atom) unfold alike in tt
+
+pub point-up : (m k : ℕ) (r : ℕ → ℚ) (d j : ℕ) → Roots m k r → j < 2 N.* k → Alike m (power (point r j) (2 ^ d)) (point r (j / 2 ^ d))
+point-up m k r zero j roots h =
+    let same : j / 2 ^ 0 ≡ j = omega in
+    alike-same m _ _ ((ring (reify atom) unfold alike in tt) ∙ ap (point r) (sym same))
+point-up m k r (suc d) j roots h =
+    let x = point r j in
+    let hx = whole-point m k r j roots h in
+    let half : 2 ^ suc d ≡ 2 ^ d N.+ 2 ^ d = omega (twice d) in
+    let square : Alike m (x * x) (point r (j / 2)) = alike-trans m _ _ _ (alike-same m _ _ (turn-twice (j % 2) (r (j / 2)))) (roots (j / 2) (omega h)).1 in
+    let place : j / 2 / 2 ^ d ≡ j / 2 ^ suc d = div-div-eq-div-mul j 2 (2 ^ d) ∙ ap (λ (t : ℕ). j / t) (omega (twice d)) in
+    alike-trans m _ _ _ (alike-same m _ _ (ap (power x) half ∙ power-add x (2 ^ d) (2 ^ d) ∙ sym (power-both x (2 ^ d))))
+      (alike-trans m _ _ _ (alike-power m (2 ^ d) (x * x) (point r (j / 2)) (whole-mul _ _ hx hx) (whole-point m k r (j / 2) roots (omega h)) square)
+        (alike-trans m _ _ _ (point-up m k r d (j / 2) roots (omega h)) (alike-same m _ _ (ap (point r) place))))
+  where
+    power-both : (x : ℚ) (n : ℕ) → power (x * x) n ≡ power x n * power x n
+    power-both x zero = ring (reify atom) unfold alike in tt
+    power-both x (suc n) = lin (multiple (x * x) (power-both x n)) (reify atom) unfold follows in tt
+
+-- ---- A number times a polynomial
+
+pub red-scaled : (r : ℕ → ℚ) (n d j : ℕ) (c : ℚ) (f : ℕ → ℚ) (i : ℕ) → red r n d j (λ k. c * f k) i ≡ c * red r n d j f i
+red-scaled r n zero j c f i = refl
+red-scaled r n (suc d) j c f i =
+    lin (red-scaled r (2 N.* n) d (j / 2) c f i & multiple (point r j) (red-scaled r (2 N.* n) d (j / 2) c f (i N.+ n))) (reify atom) unfold follows in tt
+
+-- ---- The leaves of a folded product
+
+abbrev pub Convolves : (la lb lc : ℕ) (A B C : ℕ → ℚ) → Type 0
+Convolves la lb lc A B C = (y : ℚ) → poly lc C 0 y ≡ poly la A 0 y * poly lb B 0 y
+
+pub folded-at :
+    (m n la lb lc : ℕ) (s : ℚ) (A B C : ℕ → ℚ) → 0 < n → Whole s → Wholes A → Wholes B → Wholes C → Convolves la lb lc A B C →
+    ProductAt m n s (folds s n la A) (folds s n lb B) (folds s n lc C)
+folded-at m n la lb lc s A B C room hs hA hB hC product z hz on =
+    alike-trans m _ _ _ (folded-value m n lc s z C room hs hz hC on)
+      (alike-trans m _ _ _ (alike-same m _ _ (product z))
+        (alike-sym m _ _ (alike-mul m _ _ _ _ (whole-poly n (folds s n la A) 0 z (wholes-folds s n la A hs hA) hz) (whole-poly lb B 0 z hB hz)
+          (folded-value m n la s z A room hs hz hA on) (folded-value m n lb s z B room hs hz hB on))))
+
+-- The products of the leaves, times `e`, are the leaves of `e` times the product.
+pub piece-leaves :
+    (m l a node len la lb lc k : ℕ) (r : ℕ → ℚ) (s e : ℚ) (A B C : ℕ → ℚ) → len ≡ 4 N.* 2 ^ a → k < 4 N.* len → Roots m l r → node N.* (4 N.* len) N.+ 4 N.* len ≤ 2 N.* l →
+    point r node ≡ s → Whole s → Whole e → Wholes A → Wholes B → Wholes C → Convolves la lb lc A B C →
+    Alike m (e * (leaves r (a N.+ 4) (node N.* (4 N.* len)) (folds s (4 N.* len) la A) k * leaves r (a N.+ 4) (node N.* (4 N.* len)) (folds s (4 N.* len) lb B) k))
+      (leaves r (a N.+ 4) (node N.* (4 N.* len)) (λ i. e * folds s (4 N.* len) lc C i) k)
+piece-leaves m l a node len la lb lc k r s e A B C shape inside roots fits is hs he hA hB hC product =
+    alike-trans m _ _ _
+      (alike-scale m e _ _ he
+        (leaf-product m l r (a N.+ 4) j _ _ _ roots low-enough (wholes-folds s n la A hs hA) (wholes-folds s n lb B hs hB) (wholes-folds s n lc C hs hC)
+          (subst (λ (t : ℕ). ProductAt m t (point r (j / 2 ^ (a N.+ 4))) (folds s n la A) (folds s n lb B) (folds s n lc C)) (sym size)
+            (subst (λ (x : ℚ). ProductAt m n x (folds s n la A) (folds s n lb B) (folds s n lc C)) (sym (ap (point r) above ∙ is)) (folded-at m n la lb lc s A B C room hs hA hB hC product)))
+          (point-up m l r (a N.+ 4) j roots low-enough)))
+      (alike-same m _ _ (sym (red-scaled r 1 (a N.+ 4) j e (folds s n lc C) 0)))
+  where
+    n : ℕ
+    n = 4 N.* len
+
+    size : 2 ^ (a N.+ 4) ≡ n
+    size = let p : a N.+ 4 ≡ suc (suc (suc (suc a))) = omega in ap (λ (t : ℕ). 2 ^ t) p ∙ omega (twice (suc (suc (suc a))), twice (suc (suc a)), twice (suc a), twice a, shape)
+
+    room : 0 < n
+    room = omega (shape, some-power a)
+
+    i : ℕ
+    i = in_leaf k
+
+    i-in : i < n
+    i-in = omega (shape, inside)
+
+    j : ℕ
+    j = node N.* n N.+ i
+
+    low-enough : j < 2 N.* l
+    low-enough = omega (fits, i-in)
+
+    above : j / 2 ^ (a N.+ 4) ≡ node
+    above = ap (λ (t : ℕ). j / t) size ∙ div-place j n node i refl i-in
+
+-- `n` times `-c` is 1 modulo `c · n + 1`.
+pub cancelled : (m c n : ℕ) (x : ℚ) → m ≡ c N.* n N.+ 1 → Whole x → Alike m (nat n * (neg (nat c) * x)) x
+cancelled m c n x is hx =
+    alike-trans m _ _ _ (alike-same m _ _ (regrouped (nat n) (nat c) x))
+      (alike-trans m _ _ _ (alike-scale m x _ _ hx one) (alike-same m _ _ (times-one x)))
+  where
+    regrouped : (n c x : ℚ) → n * (neg c * x) ≡ x * (n * neg c)
+    regrouped n c x = ring (reify atom) unfold alike in tt
+
+    times-one : (x : ℚ) → x * 𝟙 ≡ x
+    times-one x = ring (reify atom) unfold alike in tt
+
+    whole-value : nat m ≡ nat c * nat n + 𝟙
+    whole-value = ap nat is ∙ nat-add (c N.* n) 1 ∙ lin (nat-mul c n) (reify atom) unfold follows in tt
+
+    one : Alike m (nat n * neg (nat c)) 𝟙
+    one = (0, 1, lin whole-value (reify atom) unfold follows in tt)
+
+-- ---- The tables of `Transform::new` as `forward` and `backward` take them
+
+tree-same : (n b j : ℕ) (T U : ℕ → ℚ) → ((k : ℕ) → k ≤ suc b → T k ≡ U k) → j < 2 ^ b → tree n T j ≡ tree n U j
+tree-same zero b j T U same less = refl
+tree-same (suc n) zero j T U same less =
+    let none : j ≡ 0 = omega less in
+    subst (λ (j : ℕ). tree (suc n) T j ≡ tree (suc n) U j) (sym none) (tree-zero (suc n) T ∙ sym (tree-zero (suc n) U))
+tree-same (suc n) (suc b) j T U same less =
+    ap₂ (λ (x y : ℚ). x * y) (ap (pick (j % 2)) (same 2 omega))
+      (tree-same n b (j / 2) (λ k. T (suc k)) (λ k. U (suc k)) (λ k le. same (suc k) (omega le)) (omega (less, twice b)))
+
+-- The roots that both tables are of.
+abbrev pub all-roots : (m : ℕ) (g : ℚ) → ℕ → ℚ
+all-roots m g = tree 32 (λ k. root_of m g (2 ^ k))
+
+abbrev pub Forwards : (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) → Type 0
+Forwards m table r = Roots m (4 N.* length table) r × Table m table r
+
+abbrev pub Backwards : (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) → Type 0
+Backwards m table r = (s : ℕ → ℚ) × Roots m (4 N.* length table) r × Inverse m (4 N.* length table) r s × Table m table s
+
+pub generator-wholes : (m : ℕ) (g : ℚ) → Whole g → Wholes (λ k. root_of m g (2 ^ k))
+generator-wholes m g hg k = whole-power g ((m N.- 1) / 2 ^ k) hg
+
+pub first-root : (m : ℕ) (g : ℚ) → all-roots m g 0 ≡ 𝟙
+first-root m g = tree-zero 32 (λ k. root_of m g (2 ^ k))
+
+pub forwards-of : (m : ℕ) (g : ℚ) (table : List (List Float)) → Whole g → Rooted m g false table → Forwards m table (all-roots m g)
+forwards-of m g table hg (b , T , most , few , hT , values , squares , minus , same , _) =
+    (λ j less. tree-roots m 31 b G (generator-wholes m g hg) (omega few) squares minus j (omega (less, most)),
+      λ j less. subst (Near m root_size (lane (vector table (j / 4)) (j % 4))) (tree-same 32 b j T G (same refl) (omega (less, most))) (values j less))
+  where
+    G : ℕ → ℚ
+    G k = root_of m g (2 ^ k)
+
+pub backwards-of : (m : ℕ) (g : ℚ) (table : List (List Float)) → Whole g → Rooted m g true table → Backwards m table (all-roots m g)
+backwards-of m g table hg (b , T , most , few , hT , values , squares , minus , _ , undone) =
+    (tree 32 T,
+      λ j less. tree-roots m 31 b G (generator-wholes m g hg) (omega few) squares minus j (omega (less, most)),
+      λ j less. (whole-tree 32 T j hT, tree-inverse m 32 b j G T (generator-wholes m g hg) hT (λ k low high. undone refl k high) (omega (less, most))),
+      values)
+  where
+    G : ℕ → ℚ
+    G k = root_of m g (2 ^ k)
+
+-- ---- A list of pieces, each of `len` vectors at a node
+
+abbrev pub offset : {A : Type 0} (len : A → ℕ) → List A → ℕ → ℕ
+offset len ps zero = 0
+offset len [] (suc i) = 0
+offset len (p ∷ ps) (suc i) = len p N.+ offset len ps i
+
+abbrev pub Planned : {A : Type 0} (len node : A → ℕ) → List A → Type 0
+Planned {A = A} len node ps = (i : ℕ) (p : A) → get_elem? ps i ≡ some p → ((a : ℕ) × (len p ≡ 4 N.* 2 ^ a)) × (node p < 2)
+
+-- The transforms have the roots for every piece.
+abbrev pub Served : {A : Type 0} (len node : A → ℕ) → List A → (m count : ℕ) → Type 0
+Served {A = A} len node ps m count = (i : ℕ) (p : A) → get_elem? ps i ≡ some p → ((c : ℕ) × (m ≡ c N.* (4 N.* len p) N.+ 1)) × (len p N.* (node p N.+ 1) ≤ 2 N.* count)
+
+-- What `x^n` is for a node.
+abbrev pub round-of : ℕ → ℚ
+round-of zero = 𝟙
+round-of (suc k) = neg 𝟙
+
+-- The first `count` pieces of `x` have the coefficients `C`, each piece modulo its polynomial.
+abbrev pub Pieced : {A : Type 0} (len node : A → ℕ) → List A → (m : ℕ) (x : List (List Float)) (lc : ℕ) (C : ℕ → ℚ) (count : ℕ) → Type 0
+Pieced {A = A} len node ps m x lc C count =
+    (i : ℕ) (p : A) → i < count → get_elem? ps i ≡ some p → (k j : ℕ) → k < len p → j < 4 →
+    Near m join_size (lane (vector x (offset len ps i N.+ k)) j) (folds (round-of (node p)) (4 N.* len p) lc C (4 N.* k N.+ j))
+
+-- Each piece but the last is for `x^h + 1`, every later one divides `x^h - 1`, and what is after a piece is no longer than it.
+abbrev pub Chained : {A : Type 0} (len node : A → ℕ) → List A → Type 0
+Chained {A = A} len node ps =
+    ((i j : ℕ) (p q : A) → i < j → get_elem? ps i ≡ some p → get_elem? ps j ≡ some q →
+      (node p ≡ 1) × ((t : ℕ) × (len p ≡ t N.* len q) × (power (round-of (node q)) t ≡ 𝟙)))
+    × ((i : ℕ) (p : A) → get_elem? ps i ≡ some p → offset len ps (length ps) ≤ offset len ps i N.+ 2 N.* len p)

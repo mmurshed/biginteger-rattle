@@ -1,0 +1,273 @@
+-- The last four levels of a node of four vectors: two on the vectors, and two more on their transposition.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.mul.specs.Layers use Inverse, Table, back-step, layer, layer-node, leaves
+from Rattle.mul.specs.Polys use alike-same, alike-trans
+from Rattle.mul.specs.Residues use Alike, Whole, whole-nat
+from RattleFloats.Solve.Rat use alike, atom, ring
+from Rattle.mul.specs.Slices use below-four, four, join_of, split_of
+from Rattle.mul.specs.Stages use Wholes
+from Rattle.mul.specs.Trees use Roots, red, split-value, whole-red
+from Rattle.mul.specs.Vectors use Near, Vector, lane, near-same, root_size, vector
+from RattleFloats.Ieee use Float
+from native.List use get_elem?, get_or, length, length-set, set
+from reals.Rational.Rat use nat, ℚ, 𝟙
+use reals.Rational.Rat as Q
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub is-inside : {A : Type 0} (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ some x → i < length l
+unfolding get_elem?
+is-inside [] i x is = grind
+is-inside (y ∷ l) zero x is = omega
+is-inside (y ∷ l) (suc i) x is = omega (is-inside l i x is)
+
+-- Lane `e` of vector `a` of a table is its entry `j`.
+pub lane-root :
+    (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) (j a e : ℕ) (v : List Float) → Table m table r → a < length table → vector table a ≡ v →
+    j / 4 ≡ a → j % 4 ≡ e → Near m root_size (lane v e) (r j)
+lane-root m table r j a e v all inside is top rest =
+    subst (λ (x : Float). Near m root_size x (r j)) (ap₂ (λ (c i : ℕ). lane (vector table c) i) top rest ∙ ap (λ (l : List Float). lane l e) is)
+      (all j (omega (inside, top)))
+
+-- ---- The numbers
+
+by-quarters : (u w x : ℚ) (v v' : ℕ → ℚ) (c : ℕ) → v 0 ≡ v' 0 → v 1 ≡ v' 1 → v 2 ≡ v' 2 → v 3 ≡ v' 3 → split_of u w x v c ≡ split_of u w x v' c
+by-quarters u w x v v' c a b d e =
+    ap₂ (λ (p q : ℚ). split_of u w x (four p q (v 2) (v 3)) c) a b ∙ ap₂ (λ (p q : ℚ). split_of u w x (four (v' 0) (v' 1) p q) c) d e
+
+pub leaf-split :
+    (r : ℕ → ℚ) (n d j i c : ℕ) (f : ℕ → ℚ) → c < 4 →
+    split_of (r j) (r (2 * j)) (r (2 * j + 1)) (λ c. red r (4 * n) d j f (n * c + i)) c ≡ red r n (d + 2) (4 * j + c) f i
+leaf-split r n d j i c f hc = by-quarters (r j) (r (2 * j)) (r (2 * j + 1)) (λ c. red r (4 * n) d j f (n * c + i)) w c a b e' h ∙ below-four Goal g0 (sym law.1) (sym law.2) (sym law.3) c hc ∙ ap (λ (t : ℕ). red r n t (4 * j + c) f i) deep
+  where
+    deep : suc (suc d) ≡ d + 2
+    deep = omega
+
+    g : ℕ → ℚ
+    g = red r (4 * n) d j f
+
+    w : ℕ → ℚ
+    w = four (g i) (g (i + n)) (g (i + 2 * n)) (g (i + 3 * n))
+
+    a : g (n * 0 + i) ≡ g i
+    a = let p : n * 0 + i ≡ i = omega in ap g p
+
+    b : g (n * 1 + i) ≡ g (i + n)
+    b = let p : n * 1 + i ≡ i + n = omega in ap g p
+
+    e' : g (n * 2 + i) ≡ g (i + 2 * n)
+    e' = let p : n * 2 + i ≡ i + 2 * n = omega in ap g p
+
+    h : g (n * 3 + i) ≡ g (i + 3 * n)
+    h = let p : n * 3 + i ≡ i + 3 * n = omega in ap g p
+
+    Goal : ℕ → Type 0
+    Goal c = split_of (r j) (r (2 * j)) (r (2 * j + 1)) w c ≡ red r n (suc (suc d)) (4 * j + c) f i
+
+    Law : Type 0
+    Law = (red r n (suc (suc d)) (4 * j) f i ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w 0) × (red r n (suc (suc d)) (4 * j + 1) f i ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w 1)
+        × (red r n (suc (suc d)) (4 * j + 2) f i ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w 2) × (red r n (suc (suc d)) (4 * j + 3) f i ≡ split_of (r j) (r (2 * j)) (r (2 * j + 1)) w 3)
+
+    law : Law
+    law = split-value r n d j i f (r j) (r (2 * j)) (r (2 * j + 1)) refl refl refl
+
+    g0 : Goal 0
+    g0 = let p : 4 * j ≡ 4 * j + 0 = omega in sym law.0 ∙ ap (λ (t : ℕ). red r n (suc (suc d)) t f i) p
+
+-- And the way back, for numbers that are `k` times a layer's.
+pub leaf-join :
+    (m l : ℕ) (r r' : ℕ → ℚ) (n d j i c : ℕ) (f : ℕ → ℚ) (k : ℚ) → c < 4 → Roots m l r → Inverse m l r r' → 2 * j + 1 < l → Wholes f → Whole k →
+    Alike m (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (λ c. Q.◌*◌ k (red r n (d + 2) (4 * j + c) f i)) c)
+      (Q.◌*◌ (Q.◌*◌ (nat 4) k) (red r (4 * n) d j f (n * c + i)))
+leaf-join m l r r' n d j i c f k hc roots inverse inside hf hk =
+    alike-trans m _ _ _ (alike-same m _ _ alter) (below-four Goal (near 0 step.0) (near 1 step.1) (near 2 step.2) (near 3 step.3) c hc)
+  where
+    g : ℕ → ℚ
+    g c = red r (4 * n) d j f (n * c + i)
+
+    hg : (e : ℕ) → Whole (g e)
+    hg e = whole-red m l r (4 * n) d j f roots (omega inside) hf (n * e + i)
+
+    s : ℕ → ℚ
+    s = split_of (r j) (r (2 * j)) (r (2 * j + 1)) (four (g 0) (g 1) (g 2) (g 3))
+
+    each : (e : ℕ) → e < 4 → red r n (d + 2) (4 * j + e) f i ≡ s e
+    each e he = sym (leaf-split r n d j i e f he) ∙ by-quarters (r j) (r (2 * j)) (r (2 * j + 1)) g (four (g 0) (g 1) (g 2) (g 3)) e refl refl refl refl
+
+    times : (e : ℕ) → e < 4 → Q.◌*◌ k (red r n (d + 2) (4 * j + e) f i) ≡ Q.◌*◌ k (s e)
+    times e he = ap (λ (t : ℚ). Q.◌*◌ k t) (each e he)
+
+    J : (ℕ → ℚ) → ℕ → ℚ
+    J = join_of (r' j) (r' (2 * j)) (r' (2 * j + 1))
+
+    v : ℕ → ℚ
+    v e = Q.◌*◌ k (red r n (d + 2) (4 * j + e) f i)
+
+    alter : J v c ≡ J (λ e. Q.◌*◌ k (s e)) c
+    alter = ap₂ (λ (p q : ℚ). J (four p q (v 2) (v 3)) c) (times 0 omega) (times 1 omega)
+        ∙ ap₂ (λ (p q : ℚ). J (four (Q.◌*◌ k (s 0)) (Q.◌*◌ k (s 1)) p q) c) (times 2 omega) (times 3 omega)
+
+    Goal : ℕ → Type 0
+    Goal e = Alike m (J (λ e. Q.◌*◌ k (s e)) e) (Q.◌*◌ (Q.◌*◌ (nat 4) k) (g e))
+
+    Step : Type 0
+    Step = Goal 0 × Goal 1 × Goal 2 × Goal 3
+
+    step : Step
+    step = back-step m (r j) (r (2 * j)) (r (2 * j + 1)) (r' j) (r' (2 * j)) (r' (2 * j + 1)) k (g 0) (g 1) (g 2) (g 3) hk (hg 0) (hg 1) (hg 2) (hg 3)
+        (roots j (omega inside)).0 (inverse j (omega inside)).0 (inverse j (omega inside)).1 (inverse (2 * j) (omega inside)).1 (inverse (2 * j + 1) inside).1
+
+    near : (e : ℕ) → Goal e → Goal e
+    near e h = h
+
+-- ---- The transposed half
+
+pub second-split :
+    (r : ℕ → ℚ) (d j q h : ℕ) (f : ℕ → ℚ) → h < 4 →
+    split_of (r (4 * j + q)) (r (2 * (4 * j + q))) (r (2 * (4 * j + q) + 1)) (λ k. red r 4 (d + 2) (4 * j + q) f k) h ≡ red r 1 (d + 4) (16 * j + (4 * q + h)) f 0
+second-split r d j q h f hh =
+    by-quarters (r (4 * j + q)) (r (2 * (4 * j + q))) (r (2 * (4 * j + q) + 1)) (λ k. red r 4 (d + 2) (4 * j + q) f k) (λ k. red r 4 (d + 2) (4 * j + q) f (1 * k + 0)) h refl refl refl refl
+    ∙ leaf-split r 1 (d + 2) (4 * j + q) 0 h f hh ∙ ap₂ (λ (e i : ℕ). red r 1 e i f 0) deep node
+  where
+    deep : (d + 2) + 2 ≡ d + 4
+    deep = omega
+
+    node : 4 * (4 * j + q) + h ≡ 16 * j + (4 * q + h)
+    node = omega
+
+pub second-join :
+    (m l : ℕ) (r r' : ℕ → ℚ) (d j q k : ℕ) (f : ℕ → ℚ) → k < 4 → Roots m l r → Inverse m l r r' → 2 * (4 * j + q) + 1 < l → Wholes f →
+    Alike m (join_of (r' (4 * j + q)) (r' (2 * (4 * j + q))) (r' (2 * (4 * j + q) + 1)) (λ h. red r 1 (d + 4) (16 * j + (4 * q + h)) f 0) k)
+      (Q.◌*◌ (nat 4) (red r 4 (d + 2) (4 * j + q) f k))
+second-join m l r r' d j q k f hk roots inverse inside hf =
+    alike-trans m _ _ _ (alike-same m _ _ alter)
+      (alike-trans m _ _ _ (leaf-join m l r r' 1 (d + 2) (4 * j + q) 0 k f 𝟙 hk roots inverse inside hf (whole-nat 1)) (alike-same m _ _ (one _ ∙ ap (λ (i : ℕ). Q.◌*◌ (nat 4) (red r 4 (d + 2) (4 * j + q) f i)) place)))
+  where
+    place : 1 * k + 0 ≡ k
+    place = omega
+
+    one : (x : ℚ) → Q.◌*◌ (Q.◌*◌ (nat 4) 𝟙) x ≡ Q.◌*◌ (nat 4) x
+    one x = ring (reify atom) unfold alike in tt
+
+    single : (x : ℚ) → x ≡ Q.◌*◌ 𝟙 x
+    single x = ring (reify atom) unfold alike in tt
+
+    J : (ℕ → ℚ) → ℕ → ℚ
+    J = join_of (r' (4 * j + q)) (r' (2 * (4 * j + q))) (r' (2 * (4 * j + q) + 1))
+
+    u : ℕ → ℚ
+    u h = red r 1 (d + 4) (16 * j + (4 * q + h)) f 0
+
+    v : ℕ → ℚ
+    v h = Q.◌*◌ 𝟙 (red r 1 ((d + 2) + 2) (4 * (4 * j + q) + h) f 0)
+
+    each : (h : ℕ) → u h ≡ v h
+    each h =
+        let deep : d + 4 ≡ (d + 2) + 2 = omega in
+        let node : 16 * j + (4 * q + h) ≡ 4 * (4 * j + q) + h = omega in
+        ap₂ (λ (e i : ℕ). red r 1 e i f 0) deep node ∙ single _
+
+    alter : J u k ≡ J v k
+    alter = ap₂ (λ (a b : ℚ). J (four a b (u 2) (u 3)) k) (each 0) (each 1) ∙ ap₂ (λ (a b : ℚ). J (four (v 0) (v 1) a b) k) (each 2) (each 3)
+
+pub first-join :
+    (m l : ℕ) (r r' : ℕ → ℚ) (d j i c : ℕ) (f : ℕ → ℚ) → c < 4 → Roots m l r → Inverse m l r r' → 2 * j + 1 < l → Wholes f →
+    Alike m (join_of (r' j) (r' (2 * j)) (r' (2 * j + 1)) (λ q. Q.◌*◌ (nat 4) (red r 4 (d + 2) (4 * j + q) f i)) c) (Q.◌*◌ (nat 16) (red r 16 d j f (4 * c + i)))
+first-join m l r r' d j i c f hc roots inverse inside hf =
+    alike-trans m _ _ _ (leaf-join m l r r' 4 d j i c f (nat 4) hc roots inverse inside hf (whole-nat 4)) (alike-same m _ _ (sixteenth _))
+  where
+    sixteenth : (x : ℚ) → Q.◌*◌ (Q.◌*◌ (nat 4) (nat 4)) x ≡ Q.◌*◌ (nat 16) x
+    sixteenth x = ring (reify atom) unfold alike in tt
+
+-- ---- Vectors of a table
+
+-- Lanes 0 and 2 of two vectors, one after another, and lanes 1 and 3.
+pub alternate :
+    (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) (j o : ℕ) (a b t : List Float) → Table m table r → 2 * j + 1 < length table →
+    vector table (2 * j) ≡ a → vector table (2 * j + 1) ≡ b → o < 2 → ((i : ℕ) → i < 2 → (lane t i ≡ lane a (2 * i + o)) × (lane t (2 + i) ≡ lane b (2 * i + o))) →
+    Vector m root_size t (λ q. r (2 * (4 * j + q) + o))
+alternate m table r j o a b t all inside is-a is-b ho has =
+    below-four (λ q. Near m root_size (lane t q) (r (2 * (4 * j + q) + o)))
+      (put 0 _ (has 0 omega).0 (lane-root m table r (2 * (4 * j + 0) + o) (2 * j) (2 * 0 + o) a all omega is-a (omega ho) (omega ho)))
+      (put 1 _ (has 1 omega).0 (lane-root m table r (2 * (4 * j + 1) + o) (2 * j) (2 * 1 + o) a all omega is-a (omega ho) (omega ho)))
+      (put 2 _ (has 0 omega).1 (lane-root m table r (2 * (4 * j + 2) + o) (2 * j + 1) (2 * 0 + o) b all inside is-b (omega ho) (omega ho)))
+      (put 3 _ (has 1 omega).1 (lane-root m table r (2 * (4 * j + 3) + o) (2 * j + 1) (2 * 1 + o) b all inside is-b (omega ho) (omega ho)))
+  where
+    put : (q : ℕ) (x : Float) → lane t q ≡ x → Near m root_size x (r (2 * (4 * j + q) + o)) → Near m root_size (lane t q) (r (2 * (4 * j + q) + o))
+    put q x is near = subst (λ (y : Float). Near m root_size y (r (2 * (4 * j + q) + o))) (sym is) near
+
+pub straight :
+    (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) (j : ℕ) (a : List Float) → Table m table r → j < length table → vector table j ≡ a →
+    Vector m root_size a (λ q. r (4 * j + q))
+straight m table r j a all inside is q hq = lane-root m table r (4 * j + q) j q a all inside is (omega hq) (omega hq)
+
+-- The same, where the first of the two needs no `+ 0`.
+pub alternate-evens :
+    (m : ℕ) (table : List (List Float)) (r : ℕ → ℚ) (j : ℕ) (a b t : List Float) → Table m table r → 2 * j + 1 < length table →
+    vector table (2 * j) ≡ a → vector table (2 * j + 1) ≡ b → ((i : ℕ) → i < 2 → (lane t i ≡ lane a (2 * i)) × (lane t (2 + i) ≡ lane b (2 * i))) →
+    Vector m root_size t (λ q. r (2 * (4 * j + q)))
+alternate-evens m table r j a b t all inside is-a is-b has q hq =
+    subst (λ (i : ℕ). Near m root_size (lane t q) (r i)) back (alternate m table r j 0 a b t all inside is-a is-b omega given q hq)
+  where
+    back : 2 * (4 * j + q) + 0 ≡ 2 * (4 * j + q)
+    back = omega
+
+    given : (i : ℕ) → i < 2 → (lane t i ≡ lane a (2 * i + 0)) × (lane t (2 + i) ≡ lane b (2 * i + 0))
+    given i hi =
+        let plain : 2 * i ≡ 2 * i + 0 = omega in
+        ((has i hi).0 ∙ ap (lane a) plain, (has i hi).1 ∙ ap (lane b) plain)
+
+pub vector-is : (m : ℕ) (b : ℚ) (x : List Float) (v w : ℕ → ℚ) → ((i : ℕ) → i < 4 → v i ≡ w i) → Vector m b x v → Vector m b x w
+vector-is m b x v w is near i hi = subst (λ (t : ℚ). Near m b (lane x i) t) (is i hi) (near i hi)
+
+pub vector-alike : (m : ℕ) (b : ℚ) (x : List Float) (v w : ℕ → ℚ) → ((i : ℕ) → i < 4 → Alike m (v i) (w i)) → Vector m b x v → Vector m b x w
+vector-alike m b x v w is near i hi = near-same m b (lane x i) (v i) (w i) (is i hi) (near i hi)
+
+-- ---- A leaf in its place in the slice
+
+pub four-set :
+    (l : List (List Float)) (a b c e : List Float) → length l ≡ 4 → (i : ℕ) → i < 4 →
+    vector (set (set (set (set l 0 a) 1 b) 2 c) 3 e) i ≡ get_or (a ∷ b ∷ c ∷ e ∷ []) i []
+four-set (x0 ∷ x1 ∷ x2 ∷ x3 ∷ []) a b c e size i hi = below-four (λ i. vector (set (set (set (set (x0 ∷ x1 ∷ x2 ∷ x3 ∷ []) 0 a) 1 b) 2 c) 3 e) i ≡ get_or (a ∷ b ∷ c ∷ e ∷ []) i []) refl refl refl refl i hi
+four-set [] a b c e size i hi = absurd (omega size)
+four-set (x0 ∷ []) a b c e size i hi = absurd (omega size)
+four-set (x0 ∷ x1 ∷ []) a b c e size i hi = absurd (omega size)
+four-set (x0 ∷ x1 ∷ x2 ∷ []) a b c e size i hi = absurd (omega size)
+four-set (x0 ∷ x1 ∷ x2 ∷ x3 ∷ x4 ∷ l) a b c e size i hi = absurd (omega size)
+
+pub layer-place :
+    (r : ℕ → ℚ) (d first b at j c i : ℕ) (f : ℕ → ℚ) → c < 4 → i < 4 → at ≡ b * 4 → j ≡ first + b →
+    layer r 16 d first f (4 * at + (4 * c + i)) ≡ red r 16 d j f (4 * c + i)
+layer-place r d first b at j c i f hc hi is-at is-j =
+    ap (layer r 16 d first f) place ∙ layer-node r 16 d first b (4 * c + i) f (omega (hc, hi)) ∙ ap (λ (t : ℕ). red r 16 d t f (4 * c + i)) (sym is-j)
+  where
+    place : 4 * at + (4 * c + i) ≡ b * 16 + (4 * c + i)
+    place = omega is-at
+
+pub leaf-place :
+    (r : ℕ → ℚ) (e first b at j h q : ℕ) (f : ℕ → ℚ) → h < 4 → q < 4 → at ≡ b * 4 → j ≡ first + b →
+    red r 1 e (16 * j + (4 * q + h)) f 0 ≡ leaves r e (16 * first) f (4 * at + (4 * h + q))
+leaf-place r e first b at j h q f hh hq is-at is-j = ap (λ (t : ℕ). red r 1 e t f 0) place
+  where
+    k : ℕ
+    k = 4 * at + (4 * h + q)
+
+    whole : k / 16 ≡ b
+    whole = omega (hh, hq, is-at)
+
+    low : k % 4 ≡ q
+    low = omega (hh, hq, is-at)
+
+    high : (k / 4) % 4 ≡ h
+    high = omega (hh, hq, is-at)
+
+    place : 16 * j + (4 * q + h) ≡ 16 * first + (16 * (k / 16) + (4 * (k % 4) + (k / 4) % 4))
+    place = omega (whole, low, high, is-j)
+
+pub is-inside-of : {A : Type 0} (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ some x → i < length l
+is-inside-of l i x is = is-inside l i x is
+
+pub is-inside-set : {A : Type 0} (l : List A) (i : ℕ) (x y : A) → get_elem? l i ≡ some x → i < length (set l i y)
+is-inside-set l i x y is = omega (is-inside l i x is, length-set l i y)

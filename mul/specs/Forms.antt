@@ -1,0 +1,192 @@
+-- Montgomery's form: `x` stands for `v` when it is `v · 2^64` modulo the prime.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Field use Same
+from Rattle.mul.specs.Polys use alike-add, alike-neg, alike-same, alike-scale, alike-sym, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat, whole-neg
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from native.Nat use div-add-mod'
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Rational.RatLaws use nat-add, nat-mul
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Form : (p x : ℕ) (v : ℚ) → Type 0
+Form p x v = Alike p (nat x) (v * nat (2 ^ 64))
+
+-- What the invariant of `Field` says of its prime.
+abbrev pub Odd : (p n : ℕ) → Type 0
+Odd p n = (c : ℕ) × (p N.* n N.+ 1 ≡ c N.* 2 ^ 64)
+
+pub of-same : (p x y : ℕ) → Same p x y → Alike p (nat x) (nat y)
+of-same p x y (j , k , is) =
+    (k, j, lin (ap nat is & nat-add x (j N.* p) & nat-add y (k N.* p) & nat-mul j p & nat-mul k p) (reify atom) unfold follows in tt)
+
+pub unit : (p n : ℕ) (odd : Odd p n) → Alike p (nat odd.0 * nat (2 ^ 64)) 𝟙
+unit p n (c , is) =
+    (n, 0, lin (ap nat is & nat-add (p N.* n) 1 & nat-mul p n & nat-mul c (2 ^ 64)) (reify atom) unfold follows in tt)
+
+-- 2^64 cancels.
+pub cancel : (p n : ℕ) (x y : ℚ) → Odd p n → Whole x → Whole y → Alike p (x * nat (2 ^ 64)) (y * nat (2 ^ 64)) → Alike p x y
+cancel p n x y odd hx hy same =
+    let c = nat odd.0 in
+    let one = unit p n odd in
+    alike-trans p _ (x * 𝟙) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans p _ (x * (c * nat (2 ^ 64))) _ (alike-scale p x _ _ hx (alike-sym p _ _ one))
+        (alike-trans p _ (c * (x * nat (2 ^ 64))) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+          (alike-trans p _ (c * (y * nat (2 ^ 64))) _ (alike-scale p c _ _ (whole-nat odd.0) same)
+            (alike-trans p _ (y * (c * nat (2 ^ 64))) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+              (alike-trans p _ (y * 𝟙) _ (alike-scale p y _ _ hy one) (alike-same p _ _ (ring (reify atom) unfold alike in tt)))))))
+
+-- A product of congruent numbers.
+pub alike-mul : (m : ℕ) (a b c d : ℚ) → Whole a → Whole d → Alike m a c → Alike m b d → Alike m (a * b) (c * d)
+alike-mul m a b c d ha hd one two =
+    alike-trans m _ (a * d) _ (alike-scale m a _ _ ha two)
+      (alike-trans m _ (d * a) _ (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans m _ (d * c) _ (alike-scale m d _ _ hd one) (alike-same m _ _ (ring (reify atom) unfold alike in tt))))
+
+pub form-mul :
+    (p n r a b : ℕ) (u v : ℚ) → Odd p n → Whole u → Whole v → Same p (r N.* 2 ^ 64) (a N.* b) → Form p a u → Form p b v → Form p r (u * v)
+form-mul p n r a b u v odd hu hv same fa fb =
+    let h = whole-nat (2 ^ 64) in
+    cancel p n (nat r) ((u * v) * nat (2 ^ 64)) odd (whole-nat r) (whole-mul _ _ (whole-mul _ _ hu hv) h)
+      (alike-trans p _ _ _ (alike-same p _ _ (sym (nat-mul r (2 ^ 64))))
+        (alike-trans p _ _ _ (of-same p _ _ same)
+          (alike-trans p _ _ _ (alike-same p _ _ (nat-mul a b))
+            (alike-trans p _ _ _ (alike-mul p _ _ _ _ (whole-nat a) (whole-mul _ _ hv h) fa fb)
+              (alike-same p _ _ (ring (reify atom) unfold alike in tt))))))
+
+pub form-add : (p r a b : ℕ) (u v : ℚ) → Same p r (a N.+ b) → Form p a u → Form p b v → Form p r (u + v)
+form-add p r a b u v same fa fb =
+    alike-trans p _ _ _ (of-same p _ _ same)
+      (alike-trans p _ _ _ (alike-same p _ _ (nat-add a b))
+        (alike-trans p _ _ _ (alike-add p _ _ _ _ fa fb) (alike-same p _ _ (ring (reify atom) unfold alike in tt))))
+
+pub form-sub : (p r a b : ℕ) (u v : ℚ) → Same p (r N.+ b) a → Form p a u → Form p b v → Form p r (u - v)
+form-sub p r a b u v same fa fb =
+    alike-trans p _ ((nat r + nat b) + neg (nat b)) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans p _ (u * nat (2 ^ 64) + neg (v * nat (2 ^ 64))) _
+        (alike-add p _ _ _ _
+          (alike-trans p _ _ _ (alike-same p _ _ (sym (nat-add r b))) (alike-trans p _ _ _ (of-same p _ _ same) fa))
+          (alike-neg p _ _ fb))
+        (alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+
+-- Into the form, by a product with 2^128, and out of it, by one with 1.
+pub entered : (p n r a s : ℕ) → Odd p n → Same p s (2 ^ 64 N.* 2 ^ 64) → Same p (r N.* 2 ^ 64) (a N.* s) → Form p r (nat a)
+entered p n r a s odd square same =
+    let h = whole-nat (2 ^ 64) in
+    cancel p n (nat r) (nat a * nat (2 ^ 64)) odd (whole-nat r) (whole-mul _ _ (whole-nat a) h)
+      (alike-trans p _ _ _ (alike-same p _ _ (sym (nat-mul r (2 ^ 64))))
+        (alike-trans p _ _ _ (of-same p _ _ same)
+          (alike-trans p _ _ _ (alike-same p _ _ (nat-mul a s))
+            (alike-trans p _ _ _ (alike-scale p (nat a) _ _ (whole-nat a) (of-same p _ _ square))
+              (alike-same p _ _ (lin (multiple (nat a) (nat-mul (2 ^ 64) (2 ^ 64))) (reify atom) unfold follows in tt))))))
+
+pub left : (p n r x : ℕ) (v : ℚ) → Odd p n → Whole v → Same p (r N.* 2 ^ 64) (x N.* 1) → Form p x v → Alike p (nat r) v
+left p n r x v odd hv same form =
+    let once : x N.* 1 ≡ x = omega in
+    cancel p n (nat r) v odd (whole-nat r) hv
+      (alike-trans p _ _ _ (alike-same p _ _ (sym (nat-mul r (2 ^ 64))))
+        (alike-trans p _ _ _ (of-same p _ _ same) (alike-trans p _ _ _ (alike-same p _ _ (ap nat once)) form)))
+
+-- Every residue stands for something.
+pub some-value : (p n x : ℕ) → Odd p n → (v : ℚ) × Whole v × Form p x v
+some-value p n x odd =
+    let c = nat odd.0 in
+    (nat x * c, whole-mul _ _ (whole-nat x) (whole-nat odd.0),
+      alike-trans p _ (nat x * 𝟙) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans p _ _ _ (alike-scale p (nat x) _ _ (whole-nat x) (alike-sym p _ _ (unit p n odd)))
+          (alike-same p _ _ (ring (reify atom) unfold alike in tt))))
+
+-- ---- Powers
+
+pub whole-power : (v : ℚ) (n : ℕ) → Whole v → Whole (power v n)
+whole-power v zero h = whole-nat 1
+whole-power v (suc n) h = whole-mul _ _ h (whole-power v n h)
+
+pub power-add : (v : ℚ) (m n : ℕ) → power v (m N.+ n) ≡ power v m * power v n
+power-add v zero n =
+    let same : 0 N.+ n ≡ n = omega in
+    ap (power v) same ∙ ring (reify atom) unfold alike in tt
+power-add v (suc m) n =
+    let next : suc m N.+ n ≡ suc (m N.+ n) = omega in
+    ap (power v) next ∙ lin (multiple v (power-add v m n)) (reify atom) unfold follows in tt
+
+pub power-square : (v : ℚ) (n : ℕ) → power (v * v) n ≡ power v n * power v n
+power-square v zero = ring (reify atom) unfold alike in tt
+power-square v (suc n) = lin (multiple (v * v) (power-square v n)) (reify atom) unfold follows in tt
+
+pub power-mul : (v : ℚ) (m n : ℕ) → power v (m N.* n) ≡ power (power v m) n
+power-mul v m zero =
+    let none : m N.* 0 ≡ 0 = omega in
+    ap (power v) none
+power-mul v m (suc n) =
+    let next : m N.* suc n ≡ m N.+ m N.* n = omega in
+    ap (power v) next ∙ power-add v m (m N.* n)
+    ∙ lin (multiple (power v m) (power-mul v m n)) (reify atom) unfold follows in tt
+
+-- What the loop of `Field::power` keeps: `result · factor^left` is the power that is asked for.
+abbrev pub Powering : (p result factor left exponent : ℕ) (v : ℚ) → Type 0
+Powering p result factor left exponent v =
+    (r : ℚ) × (f : ℚ) × Whole r × Whole f × Form p result r × Form p factor f × (r * power f left ≡ power v exponent)
+
+pub powering-start : (p one base e : ℕ) (v : ℚ) → Whole v → Form p one (nat 1) → Form p base v → Powering p one base e e v
+powering-start p one base e v hv fo fb = (nat 1, v, whole-nat 1, hv, fo, fb, ring (reify atom) unfold alike in tt)
+
+pub powering-odd :
+    (p n a b a' b' l e : ℕ) (v : ℚ) → Odd p n → l N.% 2 ≡ 1 → Same p (a' N.* 2 ^ 64) (a N.* b) → Same p (b' N.* 2 ^ 64) (b N.* b) →
+    Powering p a b l e v → Powering p a' b' (l N./ 2) e v
+powering-odd p n a b a' b' l e v odd is sa sb (r , f , hr , hf , fa , fb , same) =
+    let parts : l ≡ 1 N.+ (l N./ 2 N.+ l N./ 2) = omega in
+    (r * f, f * f, whole-mul _ _ hr hf, whole-mul _ _ hf hf, form-mul p n a' a b r f odd hr hf sa fa fb, form-mul p n b' b b f f odd hf hf sb fb fb,
+      lin (same & multiple r (ap (power f) parts) & multiple r (power-add f 1 (l N./ 2 N.+ l N./ 2)) & multiple (r * f) (power-add f (l N./ 2) (l N./ 2))
+        & multiple (r * f) (power-square f (l N./ 2))) (reify atom) unfold follows in tt)
+
+pub powering-even :
+    (p n a b b' l e : ℕ) (v : ℚ) → Odd p n → l N.% 2 ≡ 0 → Same p (b' N.* 2 ^ 64) (b N.* b) →
+    Powering p a b l e v → Powering p a b' (l N./ 2) e v
+powering-even p n a b b' l e v odd is sb (r , f , hr , hf , fa , fb , same) =
+    let parts : l ≡ l N./ 2 N.+ l N./ 2 = omega in
+    (r, f * f, hr, whole-mul _ _ hf hf, fa, form-mul p n b' b b f f odd hf hf sb fb fb,
+      lin (same & multiple r (ap (power f) parts) & multiple r (power-add f (l N./ 2) (l N./ 2)) & multiple r (power-square f (l N./ 2)))
+        (reify atom) unfold follows in tt)
+
+pub powering-end : (p a b e : ℕ) (v : ℚ) → Powering p a b 0 e v → Form p a (power v e)
+powering-end p a b e v (r , f , hr , hf , fa , fb , same) =
+    alike-trans p _ _ _ fa (alike-same p _ _ (lin (multiple (nat (2 ^ 64)) same) (reify atom) unfold follows in tt))
+
+-- What the assertions of `inverse` and `root` say.
+pub inverse-of :
+    (p n m a b one : ℕ) (v w : ℚ) → Odd p n → Whole v → Whole w → m ≡ one → Same p (m N.* 2 ^ 64) (a N.* b) → Form p one (nat 1) →
+    Form p a v → Form p b w → Alike p (v * w) 𝟙
+inverse-of p n m a b one v w odd hv hw is same fo fa fb =
+    cancel p n (v * w) 𝟙 odd (whole-mul _ _ hv hw) (whole-nat 1)
+      (alike-trans p _ _ _ (alike-sym p _ _ (form-mul p n m a b v w odd hv hw same fa fb))
+        (alike-trans p _ _ _ (alike-same p _ _ (ap nat is)) fo))
+
+pub minus-one-of :
+    (p n s a one : ℕ) (v : ℚ) → Odd p n → Whole v → s ≡ 0 → Same p s (a N.+ one) → Form p one (nat 1) → Form p a v → Alike p v (neg 𝟙)
+minus-one-of p n s a one v odd hv is same fo fa =
+    cancel p n v (neg 𝟙) odd hv (whole-neg _ (whole-nat 1))
+      (alike-trans p _ ((v + nat 1) * nat (2 ^ 64) + neg (nat 1 * nat (2 ^ 64))) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans p _ (nat 0 + neg (nat 1 * nat (2 ^ 64))) _
+          (alike-add p _ _ _ _
+            (alike-trans p _ _ _ (alike-sym p _ _ (form-add p s a one v (nat 1) same fa fo)) (alike-same p _ _ (ap nat is)))
+            (alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+          (alike-same p _ _ (ring (reify atom) unfold alike in tt))))
+
+-- The loop of `Field::new`: 2^64 doubled `b` times.
+pub doubling-start : (p : ℕ) → 1 N.< p → p N.< 2 ^ 62 → Same p ((0 N.+ 2 ^ 64 N.- p) N.% 2 ^ 64 N.% p) (2 ^ 64 N.* 2 ^ 0)
+doubling-start p least size =
+    let x = (0 N.+ 2 ^ 64 N.- p) N.% 2 ^ 64 in
+    let is : x N.+ p ≡ 2 ^ 64 = omega in
+    (x N./ p N.+ 1, 0, omega (div-add-mod' x p, is))
+
+pub doubling-step : (p s s' b : ℕ) → (s' ≡ s N.+ s) ⊎ (s' N.+ p ≡ s N.+ s) → Same p s (2 ^ 64 N.* 2 ^ b) → Same p s' (2 ^ 64 N.* 2 ^ (b N.+ 1))
+doubling-step p s s' b way (j , k , is) =
+    let next : 2 ^ (b N.+ 1) ≡ 2 ^ b N.* 2 = omega in
+    elim way [
+      inl same ↦ (j N.+ j, k N.+ k, omega (same, is, next))
+    | inr less ↦ (j N.+ j N.+ 1, k N.+ k, omega (less, is, next))
+    ]

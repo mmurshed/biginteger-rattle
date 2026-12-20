@@ -15,8 +15,22 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use crate::parallel;
 use limbs::clear;
 
-ghost { from Rattle.bigspec.specs use Multiplies, Squares };
+ghost { from Rattle.bigspec.specs use Multiplies, Squares, radix, value };
 ghost { from Rattle.mul.specs.Field use Same };
+ghost { from Rattle.mul.specs.Forms use Form };
+ghost { from Rattle.mul.specs.States use Stands };
+ghost { from Rattle.mul.specs.Stages use Wholes, stage };
+ghost { from Rattle.mul.specs.Grids use Entire, Gathered, Grid, Scattered, Twos, by_column, root_of };
+ghost { from Rattle.mul.specs.Matrix use turned };
+ghost { from Rattle.mul.specs.States use Held };
+ghost { from Rattle.mul.specs.Polys use power as power_of };
+ghost { from Rattle.mul.specs.Residues use Alike, Whole };
+ghost { from reals.Rational.Rat use nat, neg, ℚ, 𝟙 };
+ghost { use reals.Rational.Rat as Q };
+ghost { from native.List use get_or };
+ghost { from Rattle.mul.specs.Garner use Crossing, prime_at, summed_to };
+ghost { from Rattle.mul.specs.Folds use coefficients, product_of, spun };
+ghost { from Rattle.mul.specs.Cycles use Plain, Plains, cycle, factor as factor_of, sign, spin };
 
 /// From this length of the shorter transform, a product of at most one and a half times that many
 /// terms is taken modulo `x^H + 1` and modulo `x^(H/2) - 1` in place of one transform of length `2H`.
@@ -44,7 +58,9 @@ pub(crate) fn set_lengths(truncated: usize, matrix: usize, threaded: usize) {
 
 /// Whether a product of `terms` terms, whose whole transform has length `n`, is taken modulo two
 /// shorter polynomials.
-pub(crate) fn truncated(n: usize, terms: usize) -> bool {
+pub(crate) fn truncated(n: usize, terms: usize) -> bool
+    ensures enough { result ≡ true → terms ≤ n / 2 + n / 2 / 2 }
+{
     let half = n / 2;
     half >= TRUNCATED_FROM.load(Ordering::Relaxed) && terms <= half + half / 2
 }
@@ -71,10 +87,15 @@ pub(crate) struct Field {
     ghost odd: { (c : ℕ) × (prime * negated_inverse + 1 ≡ c * 2 ^ 64) },
     ghost size: { prime < 2 ^ 62 },
     ghost least: { 1 < prime },
+    ghost squared: { Same prime square (2 ^ 64 * 2 ^ 64) },
+    ghost square_less: { square < prime },
+    ghost generator_less: { generator < prime },
 }
 
 impl Field {
-    pub(crate) fn new(prime: u64, generator: u64) -> Field {
+    pub(crate) fn new(prime: u64, generator: u64) -> Field
+        ensures same_prime { result.prime ≡ prime }
+    {
         // The prime is its own inverse to three bits, and each step doubles the bits that are right.
         let mut inverse = prime;
         let mut step = 0;
@@ -84,20 +105,24 @@ impl Field {
         }
         let negated_inverse = inverse.wrapping_neg();
         assert!(prime > 1 && prime < 1 << 62 && prime.wrapping_mul(negated_inverse) == u64::MAX);
-        let mut field = Field { prime, negated_inverse, square: 0, generator: 0 };
         // 2^64 modulo the prime, doubled 64 times.
         let mut square = 0u64.wrapping_sub(prime) % prime;
-        let mut bit = 0;
+        let mut bit = 0usize;
         while bit < 64 {
-            square = field.add(square, square);
+            square += square;
+            if square >= prime {
+                square -= prime;
+            }
             bit += 1;
         }
-        field.square = square;
+        let mut field = Field { prime, negated_inverse, square, generator: 0 };
         field.generator = field.enter(generator);
         field
     }
 
-    pub(crate) fn prime(&self) -> u64 {
+    pub(crate) fn prime(&self) -> u64
+        ensures is { result ≡ self.now.prime }
+    {
         self.prime
     }
 
@@ -140,16 +165,25 @@ impl Field {
         self.lift(high.wrapping_add(reduced).wrapping_sub(self.prime))
     }
 
-    pub(crate) fn enter(&self, a: u64) -> u64 {
+    pub(crate) fn enter(&self, a: u64) -> u64
+        ensures less { result < self.now.prime }
+        ensures form { Form self.now.prime result (nat a) }
+    {
         self.mul(a, self.square)
     }
 
-    pub(crate) fn leave(&self, a: u64) -> u64 {
+    pub(crate) fn leave(&self, a: u64) -> u64
+        ensures less { result < self.now.prime }
+        ensures value { (v : ℚ) → Whole v → Form self.now.prime a v → Alike self.now.prime (nat result) v }
+    {
         self.mul(a, 1)
     }
 
     /// A power of a residue in the form, in the form.
-    pub(crate) fn power(&self, base: u64, exponent: u64) -> u64 {
+    pub(crate) fn power(&self, base: u64, exponent: u64) -> u64
+        ensures less { base < self.now.prime → result < self.now.prime }
+        ensures power { base < self.now.prime → (v : ℚ) → Whole v → Form self.now.prime base v → Form self.now.prime result (power_of v exponent) }
+    {
         let mut result = self.enter(1);
         let mut factor = base;
         let mut left = exponent;
@@ -163,13 +197,29 @@ impl Field {
         result
     }
 
-    pub(crate) fn inverse(&self, a: u64) -> u64 {
-        self.power(a, self.prime - 2)
+    /// The inverse of a residue in the form, in the form. Zero has none, and panics.
+    pub(crate) fn inverse(&self, a: u64) -> u64
+        requires below { a < self.now.prime }
+        ensures less { result < self.now.prime }
+        ensures inverse { (v w : ℚ) → Whole v → Whole w → Form self.now.prime a v → Form self.now.prime result w → Alike self.now.prime (Q.◌*◌ v w) 𝟙 }
+    {
+        let inverse = self.power(a, self.prime - 2);
+        assert!(self.mul(a, inverse) == self.enter(1));
+        inverse
     }
 
     /// A root of unity of order `n`, a power of two, in the form.
-    pub(crate) fn root(&self, n: usize) -> u64 {
-        self.power(self.generator, (self.prime - 1) / n as u64)
+    pub(crate) fn root(&self, n: usize) -> u64
+        ensures less { result < self.now.prime }
+        ensures divides { (self.now.prime - 1) / n * n + 1 ≡ self.now.prime }
+        ensures power { (g : ℚ) → Whole g → Form self.now.prime self.now.generator g → Form self.now.prime result (power_of g ((self.now.prime - 1) / n)) }
+        ensures minus_one { (v : ℚ) → Whole v → Form self.now.prime result v → Alike self.now.prime (power_of v (n / 2)) (neg 𝟙) }
+    {
+        assert!((self.prime - 1) % n as u64 == 0);
+        let root = self.power(self.generator, (self.prime - 1) / n as u64);
+        // Half of the order gives -1, so that the order is `n` and no less.
+        assert!(self.add(self.power(root, n as u64 / 2), self.enter(1)) == 0);
+        root
     }
 
     /// Half of a residue.
@@ -180,7 +230,13 @@ impl Field {
     }
 
     /// Each entry of `x` times that of `y`.
-    pub(crate) fn mul_each(&self, x: &mut [u64], y: &[u64]) {
+    pub(crate) fn mul_each(&self, x: &mut [u64], y: &[u64])
+        ensures same_length { length x.new ≡ length x.old }
+        ensures products {
+            (f g : ℕ → ℚ) → length x.old ≤ length y.now → Stands self.now.prime x.old f → Stands self.now.prime y.now g →
+            Stands self.now.prime x.new (λ i. Q.◌*◌ (f i) (g i))
+        }
+    {
         let mut i = 0;
         while i < x.len() && i < y.len() {
             x[i] = self.mul(x[i], y[i]);
@@ -188,9 +244,54 @@ impl Field {
         }
     }
 
+    /// The square of each entry of `x`.
+    fn square_each(&self, x: &mut [u64])
+        ensures same_length { length x.new ≡ length x.old }
+        ensures squares { (f : ℕ → ℚ) → Stands self.now.prime x.old f → Stands self.now.prime x.new (λ i. Q.◌*◌ (f i) (f i)) }
+    {
+        let mut i = 0;
+        while i < x.len() {
+            x[i] = self.mul(x[i], x[i]);
+            i += 1;
+        }
+    }
+
+    /// Each entry of `x` times `factor`, which is not in the form, so that the entries leave it. With
+    /// `turning`, each entry's factor is `ratio` times the one before.
+    fn leave_each(&self, x: &mut [u64], mut factor: u64, ratio: u64, turning: bool)
+        ensures same_length { length x.new ≡ length x.old }
+        ensures left {
+            (f : ℕ → ℚ) (u t : ℚ) → Stands self.now.prime x.old f → Plain self.now.prime factor u → Held self.now.prime ratio t → (turning ≡ false → t ≡ 𝟙) →
+            Plains self.now.prime x.new (λ i. Q.◌*◌ (f i) (Q.◌*◌ u (power_of t i)))
+        }
+    {
+        let mut i = 0;
+        while i < x.len() {
+            x[i] = self.mul(x[i], factor);
+            if turning {
+                factor = self.mul(factor, ratio);
+            }
+            i += 1;
+        }
+    }
+
     /// The first `n / 2` powers of a root of unity of order `n`, or of its inverse, in the form.
-    pub(crate) fn roots(&self, n: usize, inverted: bool) -> Vec<u64> {
-        let mut root = self.power(self.generator, (self.prime - 1) / n as u64);
+    pub(crate) fn roots(&self, n: usize, inverted: bool) -> Vec<u64>
+        ensures count { length result ≡ n / 2 }
+        ensures divides { (self.now.prime - 1) / n * n + 1 ≡ self.now.prime }
+        ensures minus_one {
+            (g : ℚ) → Whole g → Form self.now.prime self.now.generator g → Alike self.now.prime (power_of (root_of self.now.prime g n) (n / 2)) (neg 𝟙)
+        }
+        ensures powers {
+            (g : ℚ) → inverted ≡ false → Whole g → Form self.now.prime self.now.generator g →
+            Stands self.now.prime result (power_of (root_of self.now.prime g n))
+        }
+        ensures inverses {
+            (g v : ℚ) → inverted ≡ true → Whole g → Whole v → Form self.now.prime self.now.generator g →
+            Alike self.now.prime (Q.◌*◌ (root_of self.now.prime g n) v) 𝟙 → Stands self.now.prime result (power_of v)
+        }
+    {
+        let mut root = self.root(n);
         if inverted {
             root = self.inverse(root);
         }
@@ -205,8 +306,64 @@ impl Field {
         powers
     }
 
+    /// One block of a level of the transform: the sums, and the differences times every `stride`-th root.
+    #[inline(always)]
+    fn part(&self, low: &mut [u64], high: &mut [u64], roots: &[u64], stride: usize)
+        requires halves { length low.old ≡ length high.old }
+        requires fits { length low.old * stride ≤ length roots.now }
+        ensures low_length { length low.new ≡ length low.old }
+        ensures high_length { length high.new ≡ length high.old }
+        ensures parted {
+            (f g r : ℕ → ℚ) → Stands self.now.prime low.old f → Stands self.now.prime high.old g → Stands self.now.prime roots.now r →
+            Stands self.now.prime low.new (λ i. Q.◌+◌ (f i) (g i)) × Stands self.now.prime high.new (λ i. Q.◌*◌ (Q.◌-◌ (f i) (g i)) (r (i * stride)))
+        }
+    {
+        let mut j = 0;
+        let mut k = 0usize;
+        while j < low.len() && j < high.len() {
+            let u = low[j];
+            let v = high[j];
+            low[j] = self.add(u, v);
+            high[j] = self.mul(self.sub(u, v), roots[k]);
+            j += 1;
+            k = k.wrapping_add(stride);
+        }
+    }
+
+    /// One block of a level of the transform back, which undoes `part` but for a factor of 2.
+    #[inline(always)]
+    fn join(&self, low: &mut [u64], high: &mut [u64], roots: &[u64], stride: usize)
+        requires halves { length low.old ≡ length high.old }
+        requires fits { length low.old * stride ≤ length roots.now }
+        ensures low_length { length low.new ≡ length low.old }
+        ensures high_length { length high.new ≡ length high.old }
+        ensures joined {
+            (f g r : ℕ → ℚ) → Stands self.now.prime low.old f → Stands self.now.prime high.old g → Stands self.now.prime roots.now r →
+            Stands self.now.prime low.new (λ i. Q.◌+◌ (f i) (Q.◌*◌ (g i) (r (i * stride)))) × Stands self.now.prime high.new (λ i. Q.◌-◌ (f i) (Q.◌*◌ (g i) (r (i * stride))))
+        }
+    {
+        let mut j = 0;
+        let mut k = 0usize;
+        while j < low.len() && j < high.len() {
+            let u = low[j];
+            let v = self.mul(high[j], roots[k]);
+            low[j] = self.add(u, v);
+            high[j] = self.sub(u, v);
+            j += 1;
+            k = k.wrapping_add(stride);
+        }
+    }
+
     /// The transform, which leaves the values in bit-reversed order.
-    pub(crate) fn forward(&self, x: &mut [u64], roots: &[u64]) {
+    pub(crate) fn forward(&self, x: &mut [u64], roots: &[u64])
+        requires power { (k : ℕ) × (length x.old ≡ 2 ^ k) }
+        requires half { 2 * length roots.now ≡ length x.old }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures transformed {
+            (k : ℕ) (w : ℚ) (f : ℕ → ℚ) → length x.old ≡ 2 ^ k → Whole w → Wholes f → Stands self.now.prime x.old f →
+            Stands self.now.prime roots.now (power_of w) → Stands self.now.prime x.new (stage k (length x.old / 2) w f)
+        }
+    {
         let n = x.len();
         let mut half = n / 2;
         let mut stride = 1;
@@ -214,16 +371,7 @@ impl Field {
             let mut start = 0;
             while start < n {
                 let (low, high) = x[start..start + 2 * half].split_at_mut(half);
-                let mut j = 0;
-                let mut k = 0;
-                while j < low.len() && j < high.len() {
-                    let u = low[j];
-                    let v = high[j];
-                    low[j] = self.add(u, v);
-                    high[j] = self.mul(self.sub(u, v), roots[k]);
-                    j += 1;
-                    k = k.wrapping_add(stride);
-                }
+                self.part(low, high, roots, stride);
                 start += 2 * half;
             }
             half /= 2;
@@ -232,7 +380,16 @@ impl Field {
     }
 
     /// The transform back, from bit-reversed order, but for the division by the length.
-    pub(crate) fn backward(&self, x: &mut [u64], roots: &[u64]) {
+    pub(crate) fn backward(&self, x: &mut [u64], roots: &[u64])
+        requires power { (k : ℕ) × (length x.old ≡ 2 ^ k) }
+        requires half { 2 * length roots.now ≡ length x.old }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures undone {
+            (k : ℕ) (w v : ℚ) (f : ℕ → ℚ) → length x.old ≡ 2 ^ k → Whole w → Whole v → Wholes f → Alike self.now.prime (Q.◌*◌ w v) 𝟙 →
+            Stands self.now.prime x.old (stage k (length x.old / 2) w f) → Stands self.now.prime roots.now (power_of v) →
+            Stands self.now.prime x.new (λ i. Q.◌*◌ (nat (length x.old)) (f i))
+        }
+    {
         let n = x.len();
         let mut half = 1;
         let mut stride = n / 2;
@@ -240,16 +397,7 @@ impl Field {
             let mut start = 0;
             while start < n {
                 let (low, high) = x[start..start + 2 * half].split_at_mut(half);
-                let mut j = 0;
-                let mut k = 0;
-                while j < low.len() && j < high.len() {
-                    let u = low[j];
-                    let v = self.mul(high[j], roots[k]);
-                    low[j] = self.add(u, v);
-                    high[j] = self.sub(u, v);
-                    j += 1;
-                    k = k.wrapping_add(stride);
-                }
+                self.join(low, high, roots, stride);
                 start += 2 * half;
             }
             half *= 2;
@@ -257,9 +405,38 @@ impl Field {
         }
     }
 
+    /// Each entry times the power of `ratio` that its place gives.
+    #[inline]
+    fn turn(&self, entries: &mut [u64], ratio: u64)
+        ensures same_length { length entries.new ≡ length entries.old }
+        ensures turned {
+            (v : ℚ) (f : ℕ → ℚ) → Held self.now.prime ratio v → Stands self.now.prime entries.old f →
+            Stands self.now.prime entries.new (λ i. Q.◌*◌ (f i) (power_of v i))
+        }
+    {
+        let mut factor = ratio;
+        let mut i = 1;
+        while i < entries.len() {
+            entries[i] = self.mul(entries[i], factor);
+            factor = self.mul(factor, ratio);
+            i += 1;
+        }
+    }
+
     /// A transform of any length: of the whole at once, or as a matrix. The values come out in an
     /// order that `transform_back` takes.
-    fn transform(&self, x: &mut [u64]) {
+    fn transform(&self, x: &mut [u64])
+        requires power { Twos (length x.old) }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures minus_one {
+            (g : ℚ) → Whole g → Form self.now.prime self.now.generator g →
+            Alike self.now.prime (power_of (root_of self.now.prime g (length x.old)) (length x.old / 2)) (neg 𝟙)
+        }
+        ensures transformed {
+            (k : ℕ) (g : ℚ) (f : ℕ → ℚ) → length x.old ≡ 2 ^ k → Whole g → Form self.now.prime self.now.generator g → Wholes f →
+            Stands self.now.prime x.old f → Stands self.now.prime x.new (stage k (length x.old / 2) (root_of self.now.prime g (length x.old)) f)
+        }
+    {
         let n = x.len();
         if n < MATRIX_FROM.load(Ordering::Relaxed) {
             let roots = self.roots(n, false);
@@ -268,54 +445,52 @@ impl Field {
         }
         // With `x` as rows of `columns` entries, the transform is one of each column, then each entry
         // times a power of the root that its row and column give, then a transform of each row.
-        let rows = 1usize << (n.trailing_zeros() / 2);
+        let row_bits = n.trailing_zeros() / 2;
+        let rows = 1usize << row_bits;
         let columns = n / rows;
-        let row_bits = rows.trailing_zeros();
+        assert!(rows > 1 && columns > 1 && rows * columns == n);
         self.columns(x, rows, columns, false);
         let roots = self.roots(columns, false);
-        let root = self.power(self.generator, (self.prime - 1) / n as u64);
+        let root = self.root(n);
         let mut row = 0;
         while row < rows {
             // The column transform left the rows in bit-reversed order.
             let ratio = self.power(root, reversed(row, row_bits) as u64);
             let entries = &mut x[row * columns..(row + 1) * columns];
-            let mut factor = ratio;
-            let mut column = 1;
-            while column < columns {
-                entries[column] = self.mul(entries[column], factor);
-                factor = self.mul(factor, ratio);
-                column += 1;
-            }
+            self.turn(entries, ratio);
             self.forward(entries, &roots);
             row += 1;
         }
     }
 
     /// What undoes `transform`, but for the division by the length.
-    fn transform_back(&self, x: &mut [u64]) {
+    fn transform_back(&self, x: &mut [u64])
+        requires power { Twos (length x.old) }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures undone {
+            (k : ℕ) (g : ℚ) (f : ℕ → ℚ) → length x.old ≡ 2 ^ k → Whole g → Form self.now.prime self.now.generator g → Wholes f →
+            Stands self.now.prime x.old (stage k (length x.old / 2) (root_of self.now.prime g (length x.old)) f) →
+            Stands self.now.prime x.new (λ i. Q.◌*◌ (nat (length x.old)) (f i))
+        }
+    {
         let n = x.len();
         if n < MATRIX_FROM.load(Ordering::Relaxed) {
             let roots = self.roots(n, true);
             self.backward(x, &roots);
             return;
         }
-        let rows = 1usize << (n.trailing_zeros() / 2);
+        let row_bits = n.trailing_zeros() / 2;
+        let rows = 1usize << row_bits;
         let columns = n / rows;
-        let row_bits = rows.trailing_zeros();
+        assert!(rows > 1 && columns > 1 && rows * columns == n);
         let roots = self.roots(columns, true);
-        let root = self.inverse(self.power(self.generator, (self.prime - 1) / n as u64));
+        let root = self.inverse(self.root(n));
         let mut row = 0;
         while row < rows {
             let ratio = self.power(root, reversed(row, row_bits) as u64);
             let entries = &mut x[row * columns..(row + 1) * columns];
             self.backward(entries, &roots);
-            let mut factor = ratio;
-            let mut column = 1;
-            while column < columns {
-                entries[column] = self.mul(entries[column], factor);
-                factor = self.mul(factor, ratio);
-                column += 1;
-            }
+            self.turn(entries, ratio);
             row += 1;
         }
         self.columns(x, rows, columns, true);
@@ -323,21 +498,26 @@ impl Field {
 
     /// A transform of every column of a matrix, or its undoing. A few columns at a time are copied
     /// out, transformed side by side and copied back.
-    fn columns(&self, x: &mut [u64], rows: usize, columns: usize, back: bool) {
+    fn columns(&self, x: &mut [u64], rows: usize, columns: usize, back: bool)
+        requires whole { length x.old ≡ rows * columns }
+        requires power { Twos rows }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures transformed {
+            (k : ℕ) (g : ℚ) (F : ℕ → ℕ → ℚ) → back ≡ false → rows ≡ 2 ^ k → Whole g → Form self.now.prime self.now.generator g → Entire F →
+            Grid self.now.prime x.old rows columns F → Grid self.now.prime x.new rows columns (by_column self.now.prime k rows g F)
+        }
+        ensures undone {
+            (k : ℕ) (g : ℚ) (F : ℕ → ℕ → ℚ) → back ≡ true → rows ≡ 2 ^ k → Whole g → Form self.now.prime self.now.generator g → Entire F →
+            Grid self.now.prime x.old rows columns (by_column self.now.prime k rows g F) →
+            Grid self.now.prime x.new rows columns (λ r c. Q.◌*◌ (nat rows) (F r c))
+        }
+    {
         let roots = self.roots(rows, back);
         let mut together = vec![0; COLUMNS_TOGETHER * rows];
         let mut first = 0;
         while first < columns {
             let count = COLUMNS_TOGETHER.min(columns - first);
-            let mut row = 0;
-            while row < rows {
-                let mut j = 0;
-                while j < count {
-                    together[j * rows + row] = x[row * columns + first + j];
-                    j += 1;
-                }
-                row += 1;
-            }
+            gather(&mut together, x, rows, columns, first, count);
             let mut j = 0;
             while j < count {
                 let column = &mut together[j * rows..(j + 1) * rows];
@@ -348,22 +528,25 @@ impl Field {
                 }
                 j += 1;
             }
-            let mut row = 0;
-            while row < rows {
-                let mut j = 0;
-                while j < count {
-                    x[row * columns + first + j] = together[j * rows + row];
-                    j += 1;
-                }
-                row += 1;
-            }
+            scatter(x, &together, rows, columns, first, count);
             first += count;
         }
     }
 
     /// The limbs in the form, taken modulo `x^n - 1`, or modulo `x^n + 1` when `negative`, and then
     /// each times a power of a root of -1, so that a product modulo `x^n - 1` is one modulo `x^n + 1`.
-    fn folded(&self, a: &[u64], n: usize, negative: bool) -> Vec<u64> {
+    fn folded(&self, a: &[u64], n: usize, negative: bool) -> Vec<u64>
+        requires some { 0 < n }
+        ensures count { length result ≡ n }
+        ensures root {
+            (g : ℚ) → Whole g → Form self.now.prime self.now.generator g →
+            Alike self.now.prime (power_of (spin self.now.prime g n negative) n) (sign negative)
+        }
+        ensures folded {
+            (g : ℚ) → Whole g → Form self.now.prime self.now.generator g →
+            Stands self.now.prime result (spun (sign negative) (spin self.now.prime g n negative) n (length a.now) (coefficients a.now))
+        }
+    {
         let mut x = vec![0; n];
         let mut i = 0;
         while i < a.len() {
@@ -373,63 +556,50 @@ impl Field {
             i += 1;
         }
         if negative {
-            let ratio = self.power(self.generator, (self.prime - 1) / (2 * n as u64));
-            let mut factor = ratio;
-            let mut i = 1;
-            while i < n {
-                x[i] = self.mul(x[i], factor);
-                factor = self.mul(factor, ratio);
-                i += 1;
-            }
+            let ratio = self.root(2 * n);
+            self.turn(&mut x, ratio);
         }
         x
     }
 
     /// The coefficients of a product modulo `x^n - 1`, or modulo `x^n + 1` when `negative`, as plain
     /// residues. Without `b`, the product is the square of `a`.
-    fn cyclic(&self, a: &[u64], b: Option<&[u64]>, n: usize, negative: bool) -> Vec<u64> {
+    fn cyclic(&self, a: &[u64], b: Option<&[u64]>, n: usize, negative: bool) -> Vec<u64>
+        requires power { Twos n }
+        ensures count { length result ≡ n }
+        ensures product { Plains self.now.prime result (cycle negative n a.now (factor_of (λ r. r.now) a.now b)) }
+    {
         let mut x = self.folded(a, n, negative);
         self.transform(&mut x);
         match b {
             Some(b) => {
                 let mut y = self.folded(b, n, negative);
                 self.transform(&mut y);
-                let mut i = 0;
-                while i < n {
-                    x[i] = self.mul(x[i], y[i]);
-                    i += 1;
-                }
+                self.mul_each(&mut x, &y);
             }
-            None => {
-                let mut i = 0;
-                while i < n {
-                    x[i] = self.mul(x[i], x[i]);
-                    i += 1;
-                }
-            }
+            None => self.square_each(&mut x),
         }
         self.transform_back(&mut x);
         // A product with `1 / n`, not in the form, divides by the length and leaves the form at once.
         // For `x^n + 1`, the powers of the root of -1 come off in the same product.
-        let mut factor = self.leave(self.inverse(self.enter(n as u64)));
+        let factor = self.leave(self.inverse(self.enter(n as u64)));
         let ratio = if negative {
-            self.inverse(self.power(self.generator, (self.prime - 1) / (2 * n as u64)))
+            self.inverse(self.root(2 * n))
         } else {
             self.enter(1)
         };
-        let mut i = 0;
-        while i < n {
-            x[i] = self.mul(x[i], factor);
-            if negative {
-                factor = self.mul(factor, ratio);
-            }
-            i += 1;
-        }
+        self.leave_each(&mut x, factor, ratio, negative);
         x
     }
 
     /// The coefficients of a product of `terms` terms, as plain residues, with zeros or more after them.
-    fn product(&self, a: &[u64], b: Option<&[u64]>, terms: usize) -> Vec<u64> {
+    fn product(&self, a: &[u64], b: Option<&[u64]>, terms: usize) -> Vec<u64>
+        requires terms { terms + 1 ≡ length a.now + length (factor_of (λ r. r.now) a.now b) }
+        ensures room { terms ≤ length result }
+        ensures residues {
+            (i : ℕ) → i < terms → Plain self.now.prime (get_or result i 0) (nat (product_of a.now (factor_of (λ r. r.now) a.now b) i))
+        }
+    {
         let mut n = 2;
         while n < terms {
             n *= 2;
@@ -439,6 +609,7 @@ impl Field {
         if !truncated(n, terms) {
             return self.cyclic(a, b, n, false);
         }
+        assert!(quarter >= 2);
         // The product is `low + high · x^half`, with `high` of at most `quarter` terms. Modulo
         // `x^half + 1` it is `low - high`, and modulo `x^quarter - 1` it is `low` folded twice, plus
         // `high`. So twice `high` is the second, less the first folded.
@@ -458,8 +629,50 @@ impl Field {
     }
 }
 
+/// Copies `count` columns of a matrix out, from `first` on, each into one piece.
+#[inline]
+fn gather(together: &mut [u64], x: &[u64], rows: usize, columns: usize, first: usize, count: usize)
+    requires inside { first + count ≤ columns }
+    requires room { count * rows ≤ length together.old }
+    requires whole { length x.now ≡ rows * columns }
+    ensures same_length { length together.new ≡ length together.old }
+    ensures gathered { Gathered x.now together.new rows columns first count }
+{
+    let mut row = 0;
+    while row < rows {
+        let mut j = 0;
+        while j < count {
+            together[j * rows + row] = x[row * columns + first + j];
+            j += 1;
+        }
+        row += 1;
+    }
+}
+
+/// Copies the columns back.
+#[inline]
+fn scatter(x: &mut [u64], together: &[u64], rows: usize, columns: usize, first: usize, count: usize)
+    requires inside { first + count ≤ columns }
+    requires room { count * rows ≤ length together.now }
+    requires whole { length x.old ≡ rows * columns }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures scattered { Scattered x.old together.now x.new rows columns first count }
+{
+    let mut row = 0;
+    while row < rows {
+        let mut j = 0;
+        while j < count {
+            x[row * columns + first + j] = together[j * rows + row];
+            j += 1;
+        }
+        row += 1;
+    }
+}
+
 /// The lowest `bits` bits of a number, in the other order.
-pub(crate) fn reversed(value: usize, bits: u32) -> usize {
+pub(crate) fn reversed(value: usize, bits: u32) -> usize
+    ensures reversed { result ≡ turned bits value }
+{
     let mut result = 0;
     let mut left = value;
     let mut bit = 0;
@@ -481,11 +694,17 @@ pub(crate) struct Garner {
     inverse_23: u64,
     /// The two limbs of the product of the first two primes.
     p12: (u64, u64),
+    ghost ready: {
+        Crossing (prime_at (λ f. f.prime) fields 0) (prime_at (λ f. f.prime) fields 1) (prime_at (λ f. f.prime) fields 2) inverse_12 inverse_13 inverse_23 p12.0 p12.1
+    },
 }
 
 impl Garner {
-    pub(crate) fn new(fields: &[Field; 3]) -> Garner {
+    pub(crate) fn new(fields: &[Field; 3]) -> Garner
+        ensures fields { result.fields ≡ fields.now }
+    {
         let [first, second, third] = fields;
+        assert!(first.prime <= second.prime && second.prime <= third.prime);
         Garner {
             fields: *fields,
             inverse_12: second.inverse(second.enter(first.prime)),
@@ -497,7 +716,18 @@ impl Garner {
 
     /// The sum of the coefficients with these residues, each at its limb. `r` has the low limbs, one
     /// for each coefficient, and what is above them is returned.
-    pub(crate) fn combine(&self, r: &mut [u64], x1: &[u64], x2: &[u64], x3: &[u64]) -> [u64; 3] {
+    pub(crate) fn combine(&self, r: &mut [u64], x1: &[u64], x2: &[u64], x3: &[u64]) -> [u64; 3]
+        ensures same_length { length r.new ≡ length r.old }
+        ensures sum {
+            (P : ℕ → ℕ) →
+            ((i : ℕ) → i < length r.old →
+                (P i < prime_at (λ f. f.prime) self.now.fields 0 * prime_at (λ f. f.prime) self.now.fields 1 * prime_at (λ f. f.prime) self.now.fields 2)
+                × Plain (prime_at (λ f. f.prime) self.now.fields 0) (get_or x1.now i 0) (nat (P i))
+                × Plain (prime_at (λ f. f.prime) self.now.fields 1) (get_or x2.now i 0) (nat (P i))
+                × Plain (prime_at (λ f. f.prime) self.now.fields 2) (get_or x3.now i 0) (nat (P i))) →
+            value r.new + radix (length r.old) * value result ≡ summed_to P (length r.old)
+        }
+    {
         let [first, second, third] = &self.fields;
         let mut carry = [0u64; 3];
         let mut i = 0;
@@ -519,7 +749,10 @@ impl Garner {
     }
 }
 
-fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
+fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>)
+    requires room { length r.old ≡ length a.now + length (factor_of (λ r. r.now) a.now b) }
+    ensures product { value r.new ≡ value a.now * value (factor_of (λ r. r.now) a.now b) }
+{
     let other = match b {
         Some(b) => b.len(),
         None => a.len(),
@@ -529,6 +762,8 @@ fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
         return;
     }
     let terms = a.len() + other - 1;
+    // A coefficient is then below the product of the three primes.
+    assert!(terms as u64 <= 1 << 50);
     let fields = [
         Field::new(PRIMES[0].0, PRIMES[0].1),
         Field::new(PRIMES[1].0, PRIMES[1].1),

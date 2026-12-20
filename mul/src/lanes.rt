@@ -22,7 +22,31 @@ use std::simd::prelude::*;
 use std::simd::{simd_swizzle, StdFloat};
 use std::sync::Arc;
 
-ghost { from Rattle.bigspec.specs use Multiplies, Squares, value };
+ghost { from Rattle.bigspec.specs use Multiplies, Squares, radix, value };
+ghost { from Rattle.mul.specs.Vectors use Bears, Near, vector, Multiplied, Reduced, Setting, Vector, join_size, lane, root_size, split_size };
+ghost { from Rattle.mul.specs.Residues use Whole };
+ghost { from Rattle.mul.specs.Slices use join_of, quartered, split_of };
+ghost { from Rattle.mul.specs.Halves use Halves };
+ghost { from Rattle.mul.specs.Layers use Inverse, Table, layer, leaves };
+ghost { from Rattle.mul.specs.Trees use Roots, red };
+ghost { from Rattle.mul.specs.Stages use Wholes };
+ghost { from native.List use get_or };
+ghost { from std.Bool use false, true };
+ghost { from Rattle.mul.specs.Forms use Form };
+ghost { from Rattle.mul.specs.Tables use Rooted };
+ghost { from Rattle.mul.specs.Pieces use Backwards, Chained, Convolves, Forwards, Pieced, Planned, Served, offset };
+ghost { from Rattle.mul.specs.Planning use Plan, Stocked };
+ghost { from Rattle.mul.specs.Crossings use Carried, Primed, Under };
+ghost { from Rattle.mul.specs.Garner use summed_to };
+ghost { from Rattle.mul.specs.Passage use Counts, Remainder, Residual };
+ghost { from Rattle.mul.specs.Folds use folds };
+ghost { from Rattle.mul.specs.Cycles use factor as factor_of, sign };
+ghost { from Rattle.mul.specs.Vectored use Fits, Ran };
+ghost { from RattleFloats.Proofs.ErrorFree use Good };
+ghost { from RattleFloats.Value use val };
+ghost { from Rattle.mul.specs.Pointwise use other_of };
+ghost { from reals.Rational.Rat use ℚ, 𝟘, 𝟙, nat, neg };
+ghost { use reals.Rational.Rat as Q };
 
 /// Primes that are 1 more than a multiple of 2^26, each with a generator of its group.
 const PRIMES: [(u64, u64); 3] = [(1050501621743617, 5), (1050500883546113, 3), (1050497595211777, 13)];
@@ -67,7 +91,12 @@ struct Lanes {
 impl Lanes {
     /// `a · b` modulo the prime.
     #[inline(always)]
-    fn mul(self, a: f64x4, b: f64x4) -> f64x4 {
+    fn mul(self, a: f64x4, b: f64x4) -> f64x4
+        ensures products {
+            (m : ℕ) → Setting m self.minus_prime self.inverse self.rounder →
+            (i : ℕ) → i < 4 → Multiplied m (lane a i) (lane b i) (lane result i)
+        }
+    {
         let high = a * b;
         let low = a.mul_add(b, -high);
         let quotient = high.mul_add(self.inverse, self.rounder) - self.rounder;
@@ -76,14 +105,24 @@ impl Lanes {
 
     /// The same residue, of size 1/2 at most but for a rounding.
     #[inline(always)]
-    fn reduce(self, a: f64x4) -> f64x4 {
+    fn reduce(self, a: f64x4) -> f64x4
+        ensures reduced {
+            (m : ℕ) → Setting m self.minus_prime self.inverse self.rounder →
+            (i : ℕ) → i < 4 → Reduced m (lane a i) (lane result i)
+        }
+    {
         let quotient = a.mul_add(self.inverse, self.rounder) - self.rounder;
         quotient.mul_add(self.minus_prime, a)
     }
 
     /// The same residue, from 0 to below the prime.
     #[inline(always)]
-    fn plain(self, a: f64x4) -> f64x4 {
+    fn plain(self, a: f64x4) -> f64x4
+        ensures plain {
+            (m : ℕ) → Setting m self.minus_prime self.inverse self.rounder → ((i : ℕ) → i < 4 → Good (lane self.prime i) × (val (lane self.prime i) ≡ nat m)) →
+            (b : ℚ) (v : ℕ → ℚ) → Q.◌≤◌ b (nat 8) → Vector m b a v → (i : ℕ) → i < 4 → Remainder m (lane result i) (v i)
+        }
+    {
         let near = self.reduce(a);
         near + near.simd_lt(f64x4::splat(0.0)).select(self.prime, f64x4::splat(0.0))
     }
@@ -93,7 +132,18 @@ impl Lanes {
     /// `a0 + a1·y + a2·y^2 + a3·y^3` is taken modulo `y - r` for the four fourth roots `r` of `s^2`,
     /// where `y` is the power of `x` that the quarters are apart: `t`, `-t`, `it` and `-it`, for `t^2 = s`.
     #[inline(always)]
-    fn split(self, a: [f64x4; 4], s: f64x4, t: f64x4, it: f64x4) -> [f64x4; 4] {
+    fn split(self, a: [f64x4; 4], s: f64x4, t: f64x4, it: f64x4) -> [f64x4; 4]
+        ensures split {
+            (m : ℕ) → Setting m self.minus_prime self.inverse self.rounder → (v : ℕ → ℕ → ℚ) (u w x : ℕ → ℚ) →
+            ((k : ℕ) → k < 4 → Vector m split_size (get_or a k []) (v k)) →
+            ((i : ℕ) → i < 4 → Whole (u i) × Whole (w i) × Whole (x i)) →
+            Vector m root_size s u → Vector m root_size t w → Vector m root_size it x →
+            Vector m split_size (get_or result 0 []) (λ i. Q.◌+◌ (Q.◌+◌ (v 0 i) (Q.◌*◌ (u i) (v 2 i))) (Q.◌*◌ (w i) (Q.◌+◌ (v 1 i) (Q.◌*◌ (u i) (v 3 i)))))
+            × Vector m split_size (get_or result 1 []) (λ i. Q.◌-◌ (Q.◌+◌ (v 0 i) (Q.◌*◌ (u i) (v 2 i))) (Q.◌*◌ (w i) (Q.◌+◌ (v 1 i) (Q.◌*◌ (u i) (v 3 i)))))
+            × Vector m split_size (get_or result 2 []) (λ i. Q.◌+◌ (Q.◌-◌ (v 0 i) (Q.◌*◌ (u i) (v 2 i))) (Q.◌*◌ (x i) (Q.◌-◌ (v 1 i) (Q.◌*◌ (u i) (v 3 i)))))
+            × Vector m split_size (get_or result 3 []) (λ i. Q.◌-◌ (Q.◌-◌ (v 0 i) (Q.◌*◌ (u i) (v 2 i))) (Q.◌*◌ (x i) (Q.◌-◌ (v 1 i) (Q.◌*◌ (u i) (v 3 i)))))
+        }
+    {
         let near = self.reduce(a[0]);
         let y2 = self.mul(a[2], s);
         let y3 = self.mul(a[3], s);
@@ -105,7 +155,18 @@ impl Lanes {
 
     /// Four times what `split` undoes, with the inverse roots. Takes and gives sizes up to 1.
     #[inline(always)]
-    fn join(self, c: [f64x4; 4], s: f64x4, t: f64x4, it: f64x4) -> [f64x4; 4] {
+    fn join(self, c: [f64x4; 4], s: f64x4, t: f64x4, it: f64x4) -> [f64x4; 4]
+        ensures join {
+            (m : ℕ) → Setting m self.minus_prime self.inverse self.rounder → (v : ℕ → ℕ → ℚ) (u w x : ℕ → ℚ) →
+            ((k : ℕ) → k < 4 → Vector m join_size (get_or c k []) (v k)) →
+            ((i : ℕ) → i < 4 → Whole (u i) × Whole (w i) × Whole (x i)) →
+            Vector m root_size s u → Vector m root_size t w → Vector m root_size it x →
+            Vector m join_size (get_or result 0 []) (λ i. Q.◌+◌ (Q.◌+◌ (v 0 i) (v 1 i)) (Q.◌+◌ (v 2 i) (v 3 i)))
+            × Vector m join_size (get_or result 1 []) (λ i. Q.◌+◌ (Q.◌*◌ (w i) (Q.◌-◌ (v 0 i) (v 1 i))) (Q.◌*◌ (x i) (Q.◌-◌ (v 2 i) (v 3 i))))
+            × Vector m join_size (get_or result 2 []) (λ i. Q.◌*◌ (u i) (Q.◌-◌ (Q.◌+◌ (v 0 i) (v 1 i)) (Q.◌+◌ (v 2 i) (v 3 i))))
+            × Vector m join_size (get_or result 3 []) (λ i. Q.◌*◌ (u i) (Q.◌-◌ (Q.◌*◌ (w i) (Q.◌-◌ (v 0 i) (v 1 i))) (Q.◌*◌ (x i) (Q.◌-◌ (v 2 i) (v 3 i)))))
+        }
+    {
         let b0 = c[0] + c[1];
         let b1 = self.mul(c[0] - c[1], t);
         let b2 = c[2] + c[3];
@@ -114,24 +175,42 @@ impl Lanes {
     }
 }
 
+/// Lanes 0 and 2 of both in turn, and lanes 1 and 3.
+#[inline(always)]
+fn in_pairs(a: f64x4, b: f64x4) -> (f64x4, f64x4)
+    ensures first { (lane result.0 0 ≡ lane a 0) × (lane result.0 1 ≡ lane b 0) × (lane result.0 2 ≡ lane a 2) × (lane result.0 3 ≡ lane b 2) }
+    ensures second { (lane result.1 0 ≡ lane a 1) × (lane result.1 1 ≡ lane b 1) × (lane result.1 2 ≡ lane a 3) × (lane result.1 3 ≡ lane b 3) }
+{
+    (simd_swizzle!(a, b, [0, 4, 2, 6]), simd_swizzle!(a, b, [1, 5, 3, 7]))
+}
+
+/// The lower halves of both, and the upper ones.
+#[inline(always)]
+fn in_halves(a: f64x4, b: f64x4) -> (f64x4, f64x4)
+    ensures first { (lane result.0 0 ≡ lane a 0) × (lane result.0 1 ≡ lane a 1) × (lane result.0 2 ≡ lane b 0) × (lane result.0 3 ≡ lane b 1) }
+    ensures second { (lane result.1 0 ≡ lane a 2) × (lane result.1 1 ≡ lane a 3) × (lane result.1 2 ≡ lane b 2) × (lane result.1 3 ≡ lane b 3) }
+{
+    (simd_swizzle!(a, b, [0, 1, 4, 5]), simd_swizzle!(a, b, [2, 3, 6, 7]))
+}
+
 /// Rows to columns.
 #[inline(always)]
-fn turned(a: [f64x4; 4]) -> [f64x4; 4] {
-    let p = simd_swizzle!(a[0], a[1], [0, 4, 2, 6]);
-    let q = simd_swizzle!(a[0], a[1], [1, 5, 3, 7]);
-    let r = simd_swizzle!(a[2], a[3], [0, 4, 2, 6]);
-    let s = simd_swizzle!(a[2], a[3], [1, 5, 3, 7]);
-    [
-        simd_swizzle!(p, r, [0, 1, 4, 5]),
-        simd_swizzle!(q, s, [0, 1, 4, 5]),
-        simd_swizzle!(p, r, [2, 3, 6, 7]),
-        simd_swizzle!(q, s, [2, 3, 6, 7]),
-    ]
+fn turned(a: [f64x4; 4]) -> [f64x4; 4]
+    ensures turned { (i j : ℕ) → i < 4 → j < 4 → lane (vector result i) j ≡ lane (vector a j) i }
+{
+    let (p, q) = in_pairs(a[0], a[1]);
+    let (r, s) = in_pairs(a[2], a[3]);
+    let (x, z) = in_halves(p, r);
+    let (y, w) = in_halves(q, s);
+    [x, y, z, w]
 }
 
 /// The even lanes of both, and the odd ones.
 #[inline(always)]
-fn evens_odds(a: f64x4, b: f64x4) -> (f64x4, f64x4) {
+fn evens_odds(a: f64x4, b: f64x4) -> (f64x4, f64x4)
+    ensures evens { (i : ℕ) → i < 2 → (lane result.0 i ≡ lane a (2 * i)) × (lane result.0 (2 + i) ≡ lane b (2 * i)) }
+    ensures odds { (i : ℕ) → i < 2 → (lane result.1 i ≡ lane a (2 * i + 1)) × (lane result.1 (2 + i) ≡ lane b (2 * i + 1)) }
+{
     (simd_swizzle!(a, b, [0, 2, 4, 6]), simd_swizzle!(a, b, [1, 3, 5, 7]))
 }
 
@@ -150,13 +229,23 @@ struct Transform {
 }
 
 /// A residue in Montgomery's form as a double near zero.
-fn near(field: &Field, residue: u64) -> f64 {
+fn near(field: &Field, residue: u64) -> f64
+    ensures near {
+        field.now.prime ≤ 956 * 2 ^ 40 → (v : ℚ) → Whole v → Form field.now.prime residue v → Near field.now.prime root_size result v
+    }
+{
     let plain = field.leave(residue);
     if plain > field.prime() / 2 { -((field.prime() - plain) as f64) } else { plain as f64 }
 }
 
 /// The first `4 · count` roots, or their inverses.
-fn roots(field: &Field, lanes: Lanes, count: usize, inverted: bool) -> Vec<f64x4> {
+fn roots(field: &Field, lanes: Lanes, count: usize, inverted: bool) -> Vec<f64x4>
+    ensures enough { count ≤ length result }
+    ensures rooted {
+        Setting field.now.prime lanes.minus_prime lanes.inverse lanes.rounder → (g : ℚ) → Whole g → Form field.now.prime field.now.generator g →
+        Rooted field.now.prime g inverted result
+    }
+{
     // Place `k` has a root of order `2^k`, each the square of the next.
     let mut turns = [0u64; 32];
     let mut k = 3;
@@ -192,7 +281,15 @@ fn roots(field: &Field, lanes: Lanes, count: usize, inverted: bool) -> Vec<f64x4
 
 /// Two levels for a node of any length, whose quarters are apart by `x.len() / 4` vectors.
 #[inline(always)]
-fn split_node(lanes: Lanes, x: &mut [f64x4], s: f64, t: f64, it: f64) {
+fn split_node(lanes: Lanes, x: &mut [f64x4], s: f64, t: f64, it: f64)
+    requires quarters { length x.old ≡ 4 * (length x.old / 4) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures split {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (f : ℕ → ℚ) (u w v : ℚ) → Whole u → Whole w → Whole v →
+        Near m root_size s u → Near m root_size t w → Near m root_size it v → Bears m split_size x.old f →
+        Bears m split_size x.new (quartered (length x.old) (split_of u w v) f)
+    }
+{
     let (s, t, it) = (f64x4::splat(s), f64x4::splat(t), f64x4::splat(it));
     let quarter = x.len() / 4;
     let (x0, rest) = x.split_at_mut(quarter);
@@ -210,7 +307,15 @@ fn split_node(lanes: Lanes, x: &mut [f64x4], s: f64, t: f64, it: f64) {
 }
 
 #[inline(always)]
-fn join_node(lanes: Lanes, x: &mut [f64x4], s: f64, t: f64, it: f64) {
+fn join_node(lanes: Lanes, x: &mut [f64x4], s: f64, t: f64, it: f64)
+    requires quarters { length x.old ≡ 4 * (length x.old / 4) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures join {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (f : ℕ → ℚ) (u w v : ℚ) → Whole u → Whole w → Whole v →
+        Near m root_size s u → Near m root_size t w → Near m root_size it v → Bears m join_size x.old f →
+        Bears m join_size x.new (quartered (length x.old) (join_of u w v) f)
+    }
+{
     let (s, t, it) = (f64x4::splat(s), f64x4::splat(t), f64x4::splat(it));
     let quarter = x.len() / 4;
     let (x0, rest) = x.split_at_mut(quarter);
@@ -227,25 +332,56 @@ fn join_node(lanes: Lanes, x: &mut [f64x4], s: f64, t: f64, it: f64) {
     }
 }
 
-/// The last four levels, for nodes of four vectors from this one on. The values stay turned, as the
-/// products of values do not mind and `join_leaves` expects.
+/// The last four levels of one node, of four vectors. The values stay turned, as the products of values do
+/// not mind and `join_leaf` expects.
+#[inline(always)]
+fn split_leaf(lanes: Lanes, leaf: [f64x4; 4], node: usize, roots: &[f64x4]) -> [f64x4; 4]
+    ensures split {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length roots.now) r → Table m roots.now r → (d : ℕ) (f : ℕ → ℚ) →
+        ((c : ℕ) → c < 4 → Vector m split_size (vector leaf c) (λ j. red r 16 d node f (4 * c + j))) →
+        (h : ℕ) → h < 4 → Vector m split_size (vector result h) (λ q. red r 1 (d + 4) (16 * node + (4 * q + h)) f 0)
+    }
+{
+    let one = roots[node / 4][node % 4];
+    let two = roots[node / 2];
+    let k = 2 * (node % 2);
+    let rows = lanes.split(leaf, f64x4::splat(one), f64x4::splat(two[k]), f64x4::splat(two[k + 1]));
+    let (t, it) = evens_odds(roots[2 * node], roots[2 * node + 1]);
+    lanes.split(turned(rows), roots[node], t, it)
+}
+
+#[inline(always)]
+fn join_leaf(lanes: Lanes, leaf: [f64x4; 4], node: usize, roots: &[f64x4]) -> [f64x4; 4]
+    ensures join {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length roots.now) r → Inverse m (4 * length roots.now) r s → Table m roots.now s →
+        (d : ℕ) (f : ℕ → ℚ) → Wholes f →
+        ((h : ℕ) → h < 4 → Vector m join_size (vector leaf h) (λ q. red r 1 (d + 4) (16 * node + (4 * q + h)) f 0)) →
+        (c : ℕ) → c < 4 → Vector m join_size (vector result c) (λ j. Q.◌*◌ (nat 16) (red r 16 d node f (4 * c + j)))
+    }
+{
+    let (t, it) = evens_odds(roots[2 * node], roots[2 * node + 1]);
+    let rows = turned(lanes.join(leaf, roots[node], t, it));
+    let one = roots[node / 4][node % 4];
+    let two = roots[node / 2];
+    let k = 2 * (node % 2);
+    lanes.join(rows, f64x4::splat(one), f64x4::splat(two[k]), f64x4::splat(two[k + 1]))
+}
+
+/// The last four levels of the nodes from this one on.
 #[inline(never)]
-fn split_leaves(lanes: Lanes, x: &mut [f64x4], first: usize, roots: &[f64x4]) {
+fn split_leaves(lanes: Lanes, x: &mut [f64x4], first: usize, roots: &[f64x4])
+    requires fours { length x.old ≡ 4 * (length x.old / 4) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures split {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length roots.now) r → Table m roots.now r → (d : ℕ) (f : ℕ → ℚ) →
+        Bears m split_size x.old (layer r 16 d first f) → Bears m split_size x.new (leaves r (d + 4) (16 * first) f)
+    }
+{
     let mut node = first;
     let mut at = 0;
     while at + 4 <= x.len() {
         let leaf = &mut x[at..at + 4];
-        let one = roots[node / 4][node % 4];
-        let two = roots[node / 2];
-        let k = 2 * (node % 2);
-        let rows = lanes.split(
-            [leaf[0], leaf[1], leaf[2], leaf[3]],
-            f64x4::splat(one),
-            f64x4::splat(two[k]),
-            f64x4::splat(two[k + 1]),
-        );
-        let (t, it) = evens_odds(roots[2 * node], roots[2 * node + 1]);
-        let c = lanes.split(turned(rows), roots[node], t, it);
+        let c = split_leaf(lanes, [leaf[0], leaf[1], leaf[2], leaf[3]], node, roots);
         leaf[0] = c[0];
         leaf[1] = c[1];
         leaf[2] = c[2];
@@ -256,21 +392,24 @@ fn split_leaves(lanes: Lanes, x: &mut [f64x4], first: usize, roots: &[f64x4]) {
 }
 
 #[inline(never)]
-fn join_leaves(lanes: Lanes, x: &mut [f64x4], first: usize, roots: &[f64x4]) {
+fn join_leaves(lanes: Lanes, x: &mut [f64x4], first: usize, roots: &[f64x4])
+    requires fours { length x.old ≡ 4 * (length x.old / 4) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures join {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length roots.now) r → Inverse m (4 * length roots.now) r s → Table m roots.now s →
+        (d : ℕ) (f : ℕ → ℚ) → Wholes f → Bears m join_size x.old (leaves r (d + 4) (16 * first) f) →
+        Bears m join_size x.new (λ k. Q.◌*◌ (nat 16) (layer r 16 d first f k))
+    }
+{
     let mut node = first;
     let mut at = 0;
     while at + 4 <= x.len() {
         let leaf = &mut x[at..at + 4];
-        let (t, it) = evens_odds(roots[2 * node], roots[2 * node + 1]);
-        let rows = turned(lanes.join([leaf[0], leaf[1], leaf[2], leaf[3]], roots[node], t, it));
-        let one = roots[node / 4][node % 4];
-        let two = roots[node / 2];
-        let k = 2 * (node % 2);
-        let a = lanes.join(rows, f64x4::splat(one), f64x4::splat(two[k]), f64x4::splat(two[k + 1]));
-        leaf[0] = a[0];
-        leaf[1] = a[1];
-        leaf[2] = a[2];
-        leaf[3] = a[3];
+        let c = join_leaf(lanes, [leaf[0], leaf[1], leaf[2], leaf[3]], node, roots);
+        leaf[0] = c[0];
+        leaf[1] = c[1];
+        leaf[2] = c[2];
+        leaf[3] = c[3];
         at += 4;
         node += 1;
     }
@@ -278,13 +417,24 @@ fn join_leaves(lanes: Lanes, x: &mut [f64x4], first: usize, roots: &[f64x4]) {
 
 /// Root `j` of a table.
 #[inline(always)]
-fn root(table: &[f64x4], j: usize) -> f64 {
+fn root(table: &[f64x4], j: usize) -> f64
+    ensures inside { j < 4 * length table.now }
+    ensures is { result ≡ lane (vector table.now (j / 4)) (j % 4) }
+{
     table[j / 4][j % 4]
 }
 
 /// Two levels of every node of `size` vectors, from this node on.
 #[inline(never)]
-fn split_level(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &[f64x4]) {
+fn split_level(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &[f64x4])
+    requires quarters { size ≡ 4 * (size / 4) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures split {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length roots.now) r → Table m roots.now r →
+        (d : ℕ) (f : ℕ → ℚ) → Bears m split_size x.old (layer r (4 * size) d first f) →
+        Bears m split_size x.new (layer r size (d + 2) (4 * first) f)
+    }
+{
     let mut node = first;
     let mut at = 0;
     while at < x.len() {
@@ -295,7 +445,16 @@ fn split_level(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: 
 }
 
 #[inline(never)]
-fn join_level(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &[f64x4]) {
+fn join_level(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &[f64x4])
+    requires quarters { size ≡ 4 * (size / 4) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures join {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length roots.now) r →
+        Inverse m (4 * length roots.now) r s → Table m roots.now s → (d : ℕ) (f : ℕ → ℚ) (c : ℚ) → Wholes f → Whole c →
+        Bears m join_size x.old (λ k. Q.◌*◌ c (layer r size (d + 2) (4 * first) f k)) →
+        Bears m join_size x.new (λ k. Q.◌*◌ (Q.◌*◌ (nat 4) c) (layer r (4 * size) d first f k))
+    }
+{
     let mut node = first;
     let mut at = 0;
     while at < x.len() {
@@ -307,7 +466,14 @@ fn join_level(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &
 
 /// One level of a node, for a length that is not a power of four times the shortest.
 #[inline(never)]
-fn split_once(lanes: Lanes, x: &mut [f64x4], s: f64) {
+fn split_once(lanes: Lanes, x: &mut [f64x4], s: f64)
+    requires halves { length x.old ≡ 2 * (length x.old / 2) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures split {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (A B : ℕ → ℚ) (u : ℚ) → Whole u → Near m root_size s u → Halves m split_size x.old (length x.old / 2) A B →
+        Halves m split_size x.new (length x.old / 2) (λ k. Q.◌+◌ (A k) (Q.◌*◌ u (B k))) (λ k. Q.◌-◌ (A k) (Q.◌*◌ u (B k)))
+    }
+{
     let s = f64x4::splat(s);
     let half = x.len() / 2;
     let (low, high) = x.split_at_mut(half);
@@ -322,7 +488,14 @@ fn split_once(lanes: Lanes, x: &mut [f64x4], s: f64) {
 }
 
 #[inline(never)]
-fn join_once(lanes: Lanes, x: &mut [f64x4], s: f64) {
+fn join_once(lanes: Lanes, x: &mut [f64x4], s: f64)
+    requires halves { length x.old ≡ 2 * (length x.old / 2) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures join {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (A B : ℕ → ℚ) (u : ℚ) → Whole u → Near m root_size s u → Halves m join_size x.old (length x.old / 2) A B →
+        Halves m join_size x.new (length x.old / 2) (λ k. Q.◌+◌ (A k) (B k)) (λ k. Q.◌*◌ u (Q.◌-◌ (A k) (B k)))
+    }
+{
     let s = f64x4::splat(s);
     let half = x.len() / 2;
     let (low, high) = x.split_at_mut(half);
@@ -336,13 +509,25 @@ fn join_once(lanes: Lanes, x: &mut [f64x4], s: f64) {
 }
 
 /// Whether a length is twice a power of four times the shortest.
-fn odd_level(length: usize) -> bool {
+fn odd_level(length: usize) -> bool
+    ensures is { (a : ℕ) → length ≡ 4 * 2 ^ a → (result ≡ true → a % 2 ≡ 1) × (result ≡ false → a % 2 ≡ 0) }
+{
     (length / SHORTEST).trailing_zeros() % 2 == 1
 }
 
 impl Transform {
     /// For pieces whose roots are below `4 · count`.
-    fn new(prime: (u64, u64), count: usize) -> Transform {
+    fn new(prime: (u64, u64), count: usize) -> Transform
+        ensures same_prime { result.field.prime ≡ prime.0 }
+        ensures setting {
+            prime.0 ≤ 956 * 2 ^ 40 → 2 ^ 49 < prime.0 → Setting prime.0 result.lanes.minus_prime result.lanes.inverse result.lanes.rounder
+        }
+        ensures primes { prime.0 ≤ 956 * 2 ^ 40 → (i : ℕ) → i < 4 → Good (lane result.lanes.prime i) × (val (lane result.lanes.prime i) ≡ nat prime.0) }
+        ensures enough { (count ≤ length result.roots) × (count ≤ length result.roots_back) }
+        ensures rooted {
+            prime.0 ≤ 956 * 2 ^ 40 → 2 ^ 49 < prime.0 → (g : ℚ) × Whole g × Rooted prime.0 g false result.roots × Rooted prime.0 g true result.roots_back
+        }
+    {
         let field = Field::new(prime.0, prime.1);
         let p = prime.0 as f64;
         let lanes = Lanes {
@@ -357,7 +542,15 @@ impl Transform {
     }
 
     /// The transform of what one node has.
-    fn forward(&self, x: &mut [f64x4], node: usize) {
+    fn forward(&self, x: &mut [f64x4], node: usize)
+        requires shape { (a : ℕ) × (length x.old ≡ 4 * 2 ^ a) }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures forward {
+            (m : ℕ) → Setting m self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length self.now.roots) r → Table m self.now.roots r →
+            (a : ℕ) → length x.old ≡ 4 * 2 ^ a → (d : ℕ) (f : ℕ → ℚ) → Bears m split_size x.old (red r (4 * length x.old) d node f) →
+            Bears m split_size x.new (leaves r (d + (a + 4)) (node * (4 * length x.old)) f)
+        }
+    {
         let length = x.len();
         if odd_level(length) {
             split_once(self.lanes, x, root(&self.roots, node));
@@ -387,7 +580,16 @@ impl Transform {
     }
 
     /// What undoes `forward`, but for a division by the number of entries.
-    fn backward(&self, x: &mut [f64x4], node: usize) {
+    fn backward(&self, x: &mut [f64x4], node: usize)
+        requires shape { (a : ℕ) × (length x.old ≡ 4 * 2 ^ a) }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures backward {
+            (m : ℕ) → Setting m self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length self.now.roots_back) r →
+            Inverse m (4 * length self.now.roots_back) r s → Table m self.now.roots_back s → (a : ℕ) → length x.old ≡ 4 * 2 ^ a → (d : ℕ) (f : ℕ → ℚ) → Wholes f →
+            Bears m join_size x.old (leaves r (d + (a + 4)) (node * (4 * length x.old)) f) →
+            Bears m join_size x.new (λ k. Q.◌*◌ (nat (4 * length x.old)) (red r (4 * length x.old) d node f k))
+        }
+    {
         let length = x.len();
         if odd_level(length) {
             let (low, high) = x.split_at_mut(length / 2);
@@ -457,7 +659,15 @@ impl Transform {
 
     /// `x = x · y / n` for each value, where `n` is the number of entries, a power of two, of which the
     /// prime less 1 is a multiple. It gives sizes up to 1.
-    fn products(&self, x: &mut [f64x4], y: Option<&[f64x4]>, n: usize) {
+    fn products(&self, x: &mut [f64x4], y: Option<&[f64x4]>, n: usize)
+        ensures same_length { length x.new ≡ length x.old }
+        ensures products {
+            Setting self.now.field.prime self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder → (c : ℕ) → self.now.field.prime ≡ c * n + 1 → 4 ≤ n →
+            (A B : ℕ → ℚ) → Wholes A → Wholes B → Bears self.now.field.prime split_size x.old A →
+            length x.old ≤ length (other_of (λ l. l.now) x.old y) → Bears self.now.field.prime split_size (other_of (λ l. l.now) x.old y) B →
+            Bears self.now.field.prime join_size x.new (λ k. Q.◌*◌ (neg (nat c)) (Q.◌*◌ (A k) (B k)))
+        }
+    {
         let lanes = self.lanes;
         // Times `n`, this is `1 - p`.
         let scale = f64x4::splat(-((self.field.prime() / n as u64) as f64));
@@ -480,7 +690,19 @@ impl Transform {
     }
 
     /// The product's coefficients, one piece after another, each piece modulo its polynomial.
-    fn pieces(&self, a: &[f64x4], b: Option<&[f64x4]>, pieces: &[Piece]) -> Vec<f64x4> {
+    fn pieces(&self, a: &[f64x4], b: Option<&[f64x4]>, pieces: &[Piece]) -> Vec<f64x4>
+        requires planned { Planned (λ p. p.length) (λ p. p.node) pieces.now }
+        ensures size { length result ≡ offset (λ p. p.length) pieces.now (length pieces.now) }
+        ensures pieces {
+            Setting self.now.field.prime self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder →
+            (r : ℕ → ℚ) → Forwards self.now.field.prime self.now.roots r → Backwards self.now.field.prime self.now.roots_back r → r 0 ≡ 𝟙 →
+            Served (λ p. p.length) (λ p. p.node) pieces.now self.now.field.prime (length self.now.roots) →
+            Served (λ p. p.length) (λ p. p.node) pieces.now self.now.field.prime (length self.now.roots_back) →
+            (lc : ℕ) (A B C : ℕ → ℚ) → Wholes A → Wholes B → Wholes C → Convolves (4 * length a.now) (4 * length (other_of (λ l. l.now) a.now b)) lc A B C →
+            Bears self.now.field.prime split_size a.now A → Bears self.now.field.prime split_size (other_of (λ l. l.now) a.now b) B →
+            Pieced (λ p. p.length) (λ p. p.node) pieces.now self.now.field.prime result lc C (length pieces.now)
+        }
+    {
         let mut x = vec![f64x4::splat(0.0); total(pieces)];
         let mut y = vec![f64x4::splat(0.0); if b.is_some() { pieces[0].length } else { 0 }];
         let mut at = 0;
@@ -513,7 +735,16 @@ impl Transform {
     /// after it are for, so that the piece is `low - high`. The polynomial of each later piece divides
     /// `x^h - 1`, modulo which that number is `low + high`. So such a piece, less the folded
     /// `low - high`, is twice `high`.
-    fn recover(&self, x: &mut [f64x4], pieces: &[Piece]) {
+    fn recover(&self, x: &mut [f64x4], pieces: &[Piece])
+        ensures same_length { length x.new ≡ length x.old }
+        ensures recovered {
+            Setting self.now.field.prime self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder →
+            Planned (λ p. p.length) (λ p. p.node) pieces.now → Chained (λ p. p.length) (λ p. p.node) pieces.now → 0 < length pieces.now →
+            length x.old ≡ offset (λ p. p.length) pieces.now (length pieces.now) → (lc : ℕ) (C : ℕ → ℚ) → Wholes C →
+            lc ≤ 4 * length x.old → ((k : ℕ) → lc ≤ k → C k ≡ 𝟘) →
+            Pieced (λ p. p.length) (λ p. p.node) pieces.now self.now.field.prime x.old lc C (length pieces.now) → Bears self.now.field.prime join_size x.new C
+        }
+    {
         let lanes = self.lanes;
         let half = f64x4::splat(-((self.field.prime() / 2) as f64));
         let mut at = 0;
@@ -558,7 +789,13 @@ struct Piece {
 }
 
 /// Adds `a` to `x`, modulo `x^n - 1` or `x^n + 1`.
-fn fold(lanes: Lanes, x: &mut [f64x4], a: &[f64x4], negative: bool) {
+fn fold(lanes: Lanes, x: &mut [f64x4], a: &[f64x4], negative: bool)
+    ensures same_length { length x.new ≡ length x.old }
+    ensures folded {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (A X : ℕ → ℚ) → Wholes A → Wholes X → Bears m split_size a.now A → Bears m split_size x.old X →
+        Bears m split_size x.new (λ k. Q.◌+◌ (X k) (folds (sign negative) (4 * length x.old) (4 * length a.now) A k))
+    }
+{
     let mut start = 0;
     let mut turned = false;
     while start < a.len() {
@@ -575,7 +812,13 @@ fn fold(lanes: Lanes, x: &mut [f64x4], a: &[f64x4], negative: bool) {
 }
 
 /// Takes `a` from `x`, modulo `x^n - 1` or `x^n + 1`.
-fn unfold(lanes: Lanes, x: &mut [f64x4], a: &[f64x4], negative: bool) {
+fn unfold(lanes: Lanes, x: &mut [f64x4], a: &[f64x4], negative: bool)
+    ensures same_length { length x.new ≡ length x.old }
+    ensures unfolded {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (A X : ℕ → ℚ) → Wholes A → Wholes X → Bears m split_size a.now A → Bears m split_size x.old X →
+        Bears m split_size x.new (λ k. Q.◌-◌ (X k) (folds (sign negative) (4 * length x.old) (4 * length a.now) A k))
+    }
+{
     let mut start = 0;
     let mut turned = true;
     while start < a.len() {
@@ -591,7 +834,9 @@ fn unfold(lanes: Lanes, x: &mut [f64x4], a: &[f64x4], negative: bool) {
     }
 }
 
-fn total(pieces: &[Piece]) -> usize {
+fn total(pieces: &[Piece]) -> usize
+    ensures total { result ≡ offset (λ p. p.length) pieces.now (length pieces.now) }
+{
     let mut sum = 0;
     let mut i = 0;
     while i < pieces.len() {
@@ -605,7 +850,9 @@ fn total(pieces: &[Piece]) -> usize {
 ///
 /// Each but the last is `x^h + 1`, and all after it divide `x^h - 1`, so that `recover` can put the
 /// pieces together. Each length is at least `least`, a power of two.
-fn plan(terms: usize, least: usize) -> Vec<Piece> {
+fn plan(terms: usize, least: usize) -> Vec<Piece>
+    ensures plan { (a : ℕ) → least ≡ 4 * 2 ^ a → least ≤ 2 ^ 24 → terms ≤ 2 ^ 26 → Plan (λ p. p.length) (λ p. p.node) result terms least }
+{
     let mut left = (terms + 3) / 4;
     let mut pieces = Vec::with_capacity(PIECES_MOST);
     loop {
@@ -623,7 +870,9 @@ fn plan(terms: usize, least: usize) -> Vec<Piece> {
 }
 
 /// The residues of some limbs for each prime, of a size a little above 1/2 at most.
-fn residues(a: &[u64], lanes: [Lanes; 3]) -> [Vec<f64x4>; 3] {
+fn residues(a: &[u64], lanes: [Lanes; 3]) -> [Vec<f64x4>; 3]
+    ensures residues { Residual (λ l. l.minus_prime) (λ l. l.inverse) (λ l. l.rounder) (λ v. v) lanes a.now result }
+{
     let count = (a.len() + 3) / 4;
     let mut x0 = Vec::with_capacity(count);
     let mut x1 = Vec::with_capacity(count);
@@ -654,7 +903,9 @@ fn residues(a: &[u64], lanes: [Lanes; 3]) -> [Vec<f64x4>; 3] {
 
 /// 32 bits of each limb as doubles.
 #[inline(always)]
-fn halves(four: [u64; 4], shift: u32) -> f64x4 {
+fn halves(four: [u64; 4], shift: u32) -> f64x4
+    ensures halves { (i : ℕ) → i < 4 → Counts (lane result i) (get_or four i 0 / 2 ^ shift % 2 ^ 32) }
+{
     f64x4::from_array([
         (four[0] >> shift) as u32 as f64,
         (four[1] >> shift) as u32 as f64,
@@ -665,7 +916,9 @@ fn halves(four: [u64; 4], shift: u32) -> f64x4 {
 
 /// Plain residues as limbs.
 #[inline(always)]
-fn limbs_of(plain: f64x4) -> [u64; 4] {
+fn limbs_of(plain: f64x4) -> [u64; 4]
+    ensures limbs { (i : ℕ) (k : ℕ) → i < 4 → k < 2 ^ 52 → Counts (lane plain i) k → get_or result i 0 ≡ k }
+{
     let shifted = (plain + f64x4::splat(WHOLE)).to_array();
     let mask = (1u64 << 52) - 1;
     [
@@ -680,7 +933,13 @@ fn limbs_of(plain: f64x4) -> [u64; 4] {
 /// above them.
 ///
 /// A coefficient is `v1 + p1·v2 + p1·p2·v3`, with each `v` from 0 to below its prime.
-fn combine(r: &mut [u64], x: [&[f64x4]; 3], transforms: &[Transform; 3]) -> [u64; 3] {
+fn combine(r: &mut [u64], x: [&[f64x4]; 3], transforms: &[Transform; 3]) -> [u64; 3]
+    ensures same_length { length r.new ≡ length r.old }
+    ensures sum {
+        Primed (λ t. t.field.prime) (λ t. t.lanes.minus_prime) (λ t. t.lanes.inverse) (λ t. t.lanes.rounder) (λ t. t.lanes.prime) (λ t. t.roots) (λ t. t.roots_back) transforms.now →
+        (P : ℕ → ℕ) → Under P (length r.old) → Carried (λ y. y.now) x P (length r.old) → value r.new + radix (length r.old) * value result ≡ summed_to P (length r.old)
+    }
+{
     let [first, second, third] = transforms;
     let (p1, p2) = (first.field.prime(), second.field.prime());
     let inverse_12 = f64x4::splat(INVERSE_12);
@@ -714,14 +973,21 @@ fn combine(r: &mut [u64], x: [&[f64x4]; 3], transforms: &[Transform; 3]) -> [u64
 }
 
 /// Whether this file can take a product of operands of these lengths.
-pub(crate) fn takes(a: usize, b: usize) -> bool {
+pub(crate) fn takes(a: usize, b: usize) -> bool
+    ensures fits { result ≡ true → Fits a b }
+{
     a.min(b) >= 1 && a.min(b) <= TERMS_MOST && a + b <= LENGTH_MOST
 }
 
 /// The three primes' transforms, with roots enough for these pieces.
-fn transforms_for(pieces: &[Piece]) -> [Transform; 3] {
+fn transforms_for(pieces: &[Piece]) -> [Transform; 3]
+    ensures ready {
+        Stocked (λ t. t.field.prime) (λ t. t.lanes.minus_prime) (λ t. t.lanes.inverse) (λ t. t.lanes.rounder) (λ t. t.lanes.prime) (λ t. t.roots) (λ t. t.roots_back)
+            (λ p. p.length) (λ p. p.node) result pieces.now
+    }
+{
     // Node `j` of `n` vectors uses the roots below `2n · (j + 1)`.
-    let mut count = 2;
+    let mut count: usize = 2;
     let mut i = 0;
     while i < pieces.len() {
         count = count.max(pieces[i].length * (pieces[i].node + 1) / 2);
@@ -731,7 +997,11 @@ fn transforms_for(pieces: &[Piece]) -> [Transform; 3] {
 }
 
 /// `r = a · b`, or `a · a` without `b`, where `r` has as many limbs as both and `takes` takes them.
-fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
+fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>)
+    requires room { length r.old ≡ length a.now + length (factor_of (λ r. r.now) a.now b) }
+    requires fits { Fits (length a.now) (length (factor_of (λ r. r.now) a.now b)) }
+    ensures product { value r.new ≡ value a.now * value (factor_of (λ r. r.now) a.now b) }
+{
     let other = match b {
         Some(b) => b.len(),
         None => a.len(),
@@ -752,7 +1022,13 @@ fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
         Some(b) => residues(b, lanes),
         None => [Vec::new(), Vec::new(), Vec::new()],
     };
-    let run = |k: usize| {
+    let run = |k: usize| -> Vec<f64x4>
+        requires planned { Planned (λ p. p.length) (λ p. p.node) pieces.now }
+        ensures ran {
+            Ran (λ t. t.field.prime) (λ t. t.lanes.minus_prime) (λ t. t.lanes.inverse) (λ t. t.lanes.rounder) (λ t. t.lanes.prime) (λ t. t.roots) (λ t. t.roots_back) (λ v. v)
+                (λ p. p.length) (λ p. p.node) transforms.now of_a.now of_b.now b.now pieces.now k result
+        }
+    {
         let mut x = transforms[k].pieces(&of_a[k], if b.is_some() { Some(&of_b[k][..]) } else { None }, &pieces);
         transforms[k].recover(&mut x, &pieces);
         x
@@ -903,7 +1179,12 @@ impl Shared {
 }
 
 /// `product` for `terms` terms, on about `threads` threads.
-fn threaded(r: &mut [u64], a: &[u64], b: Option<&[u64]>, terms: usize, threads: usize) {
+fn threaded(r: &mut [u64], a: &[u64], b: Option<&[u64]>, terms: usize, threads: usize)
+    requires room { length r.old ≡ length a.now + length (factor_of (λ r. r.now) a.now b) }
+    requires fits { Fits (length a.now) (length (factor_of (λ r. r.now) a.now b)) }
+    requires terms { terms + 1 ≡ length a.now + length (factor_of (λ r. r.now) a.now b) }
+    ensures product { value r.new ≡ value a.now * value (factor_of (λ r. r.now) a.now b) }
+{
     // A row has this part of a power of two, so that there are a few jobs for each thread.
     let mut length = SHORTEST;
     while 4 * length < terms {

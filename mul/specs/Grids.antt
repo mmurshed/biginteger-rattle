@@ -1,0 +1,153 @@
+-- An array as rows of `C` entries, and what the copies in and out of it keep.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul.specs.Polys use power
+from Rattle.mul.specs.Residues use Whole
+from Rattle.mul.specs.Stages use stage
+from Rattle.mul.specs.States use Held
+from Rattle.mul.specs.Stages use block-at
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
+from native.Nat use mul-le-mul
+from reals.Rational.Rat use ℚ
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- Entry `c` of row `r` stands for `F r c`.
+abbrev pub Grid : (p : ℕ) (l : List ℕ) (R C : ℕ) (F : ℕ → ℕ → ℚ) → Type 0
+Grid p l R C F = (r c : ℕ) → r < R → c < C → Held p (get_or l (r * C + c) 0) (F r c)
+
+abbrev pub Entire : (ℕ → ℕ → ℚ) → Type 0
+Entire F = (r c : ℕ) → Whole (F r c)
+
+-- A root of unity of order `n`, from what the generator stands for.
+abbrev pub root_of : (p : ℕ) (g : ℚ) (n : ℕ) → ℚ
+root_of p g n = power g ((p - 1) / n)
+
+-- The columns transformed, each by itself.
+abbrev pub by_column : (p k R : ℕ) (g : ℚ) (F : ℕ → ℕ → ℚ) → ℕ → ℕ → ℚ
+by_column p k R g F r c = stage k (R / 2) (root_of p g R) (λ t. F t c) r
+
+-- `count` columns from `first` on, copied out so that each is in one piece.
+abbrev pub Gathered : (x out : List ℕ) (R C first count : ℕ) → Type 0
+Gathered x out R C first count = (r j : ℕ) → r < R → j < count → get_or out (j * R + r) 0 ≡ get_or x (r * C + (first + j)) 0
+
+-- And back, where the other columns stay.
+abbrev pub Scattered : (x out new : List ℕ) (R C first count : ℕ) → Type 0
+Scattered x out new R C first count =
+    ((r j : ℕ) → r < R → j < count → get_or new (r * C + (first + j)) 0 ≡ get_or out (j * R + r) 0)
+    × ((r c : ℕ) → r < R → c < C → (c < first) ⊎ (first + count ≤ c) → get_or new (r * C + c) 0 ≡ get_or x (r * C + c) 0)
+
+-- A power of two, and at least 2.
+abbrev pub Twos : ℕ → Type 0
+Twos n = (k : ℕ) × (n ≡ 2 * 2 ^ k)
+
+-- ---- The copies while they run: the rows below `row` are done, and the first `at` columns of `row`
+
+abbrev pub Reached : (r j row at : ℕ) → Type 0
+Reached r j row at = (r < row) ⊎ ((r ≡ row) × (j < at))
+
+abbrev pub Gathering : (x out : List ℕ) (R C first count row at : ℕ) → Type 0
+Gathering x out R C first count row at =
+    (r j : ℕ) → r < R → j < count → Reached r j row at → get_or out (j * R + r) 0 ≡ get_or x (r * C + (first + j)) 0
+
+abbrev pub Scattering : (x out new : List ℕ) (R C first count row at : ℕ) → Type 0
+Scattering x out new R C first count row at =
+    ((r j : ℕ) → r < R → j < count → Reached r j row at → get_or new (r * C + (first + j)) 0 ≡ get_or out (j * R + r) 0)
+    × ((r c : ℕ) → r < R → c < C → (c < first) ⊎ (first + count ≤ c) → get_or new (r * C + c) 0 ≡ get_or x (r * C + c) 0)
+
+-- A place gives its row and column.
+pub places : (a b r s R : ℕ) → r < R → s < R → a * R + r ≡ b * R + s → (a ≡ b) × (r ≡ s)
+places a b r s R u v is =
+    let x = block-at a R r u in
+    let y = block-at b R s v in
+    (sym x.0 ∙ ap (λ (t : ℕ). t / R) is ∙ y.0, sym x.1 ∙ ap (λ (t : ℕ). t % R) is ∙ y.1)
+
+pub place-inside : (a r R n : ℕ) → a < n → r < R → a * R + r < n * R
+place-inside a r R n u v =
+    let most : (a + 1) * R ≤ n * R = mul-le-mul omega omega in
+    omega most
+
+newly : (r j row at : ℕ) → Reached r j row (at + 1) → Reached r j row at ⊎ ((r ≡ row) × (j ≡ at))
+newly r j row at (inl above) = inl (inl above)
+newly r j row at (inr (is , less)) =
+    let either : (j < at) ⊎ (j ≡ at) = omega in
+    elim either [ inl before ↦ inl (inr (is, before)) | inr here ↦ inr (is, here) ]
+
+pub gathering-step :
+    (x out : List ℕ) (R C first count row at v to : ℕ) → row < R → at < count → to ≡ at * R + row → to < length out →
+    v ≡ get_or x (row * C + (first + at)) 0 → Gathering x out R C first count row at → Gathering x (set out to v) R C first count row (at + 1)
+gathering-step x out R C first count row at v to inside below to-is fits v-is all r j r-in j-in reached = elim (newly r j row at reached) [
+      inl before ↦
+        let other : to ≢ j * R + r = λ same. clash before (places at j row r R inside r-in (sym to-is ∙ same)) in
+        get_or-set-ne out to (j * R + r) v 0 other ∙ all r j r-in j-in before
+    | inr (r-is , j-is) ↦
+        let here : j * R + r ≡ to = ap (λ (t : ℕ). t * R + r) j-is ∙ ap (λ (t : ℕ). at * R + t) r-is ∙ sym to-is in
+        ap (λ (t : ℕ). get_or (set out to v) t 0) here ∙ get_or-set_same out to v 0 fits ∙ v-is
+        ∙ sym (ap (λ (t : ℕ). get_or x (t * C + (first + j)) 0) r-is ∙ ap (λ (t : ℕ). get_or x (row * C + (first + t)) 0) j-is)
+    ]
+  where
+    clash : Reached r j row at → (at ≡ j) × (row ≡ r) → ⊥
+    clash (inl above) (_ , same) = omega
+    clash (inr (_ , less)) (same , _) = omega
+
+pub gathering-row : (x out : List ℕ) (R C first count row at : ℕ) → count ≤ at → Gathering x out R C first count row at → Gathering x out R C first count (row + 1) 0
+gathering-row x out R C first count row at all-in all r j r-in j-in (inl below) =
+    let either : (r < row) ⊎ (r ≡ row) = omega in
+    all r j r-in j-in (elim either [ inl before ↦ inl before | inr here ↦ inr (here, omega) ])
+gathering-row x out R C first count row at all-in all r j r-in j-in (inr (_ , none)) = absurd omega
+
+pub gathering-start : (x out : List ℕ) (R C first count : ℕ) → Gathering x out R C first count 0 0
+gathering-start x out R C first count r j r-in j-in (inl none) = absurd omega
+gathering-start x out R C first count r j r-in j-in (inr (_ , none)) = absurd omega
+
+pub gathering-end : (x out : List ℕ) (R C first count row : ℕ) → R ≤ row → Gathering x out R C first count row 0 → Gathered x out R C first count
+gathering-end x out R C first count row over all r j r-in j-in = all r j r-in j-in (inl omega)
+
+pub scattering-start : (x out : List ℕ) (R C first count : ℕ) → Scattering x out x R C first count 0 0
+scattering-start x out R C first count = (none, λ r c r-in c-in way. refl')
+  where
+    none : (r j : ℕ) → r < R → j < count → Reached r j 0 0 → get_or x (r * C + (first + j)) 0 ≡ get_or out (j * R + r) 0
+    none r j r-in j-in (inl never) = absurd omega
+    none r j r-in j-in (inr (_ , never)) = absurd omega
+    refl' : {t : ℕ} → t ≡ t
+    refl' = omega
+
+pub scattering-step :
+    (x out new : List ℕ) (R C first count row at v to : ℕ) → first + count ≤ C → row < R → at < count → to ≡ row * C + (first + at) → to < length new →
+    v ≡ get_or out (at * R + row) 0 → Scattering x out new R C first count row at → Scattering x out (set new to v) R C first count row (at + 1)
+scattering-step x out new R C first count row at v to wide inside below to-is fits v-is (done , kept) = (done', kept')
+  where
+    clash : (r j : ℕ) → Reached r j row at → (row ≡ r) × (first + at ≡ first + j) → ⊥
+    clash r j (inl above) (same , _) = omega
+    clash r j (inr (_ , less)) (_ , same) = omega
+    done' : (r j : ℕ) → r < R → j < count → Reached r j row (at + 1) → get_or (set new to v) (r * C + (first + j)) 0 ≡ get_or out (j * R + r) 0
+    done' r j r-in j-in reached = elim (newly r j row at reached) [
+          inl before ↦
+            let other : to ≢ r * C + (first + j) = λ same. clash r j before (places row r (first + at) (first + j) C omega omega (sym to-is ∙ same)) in
+            get_or-set-ne new to (r * C + (first + j)) v 0 other ∙ done r j r-in j-in before
+        | inr (r-is , j-is) ↦
+            let here : r * C + (first + j) ≡ to = ap (λ (t : ℕ). t * C + (first + j)) r-is ∙ ap (λ (t : ℕ). row * C + (first + t)) j-is ∙ sym to-is in
+            ap (λ (t : ℕ). get_or (set new to v) t 0) here ∙ get_or-set_same new to v 0 fits ∙ v-is
+            ∙ sym (ap (λ (t : ℕ). get_or out (t * R + r) 0) j-is ∙ ap (λ (t : ℕ). get_or out (at * R + t) 0) r-is)
+        ]
+    kept' : (r c : ℕ) → r < R → c < C → (c < first) ⊎ (first + count ≤ c) → get_or (set new to v) (r * C + c) 0 ≡ get_or x (r * C + c) 0
+    kept' r c r-in c-in outside =
+        let other : to ≢ r * C + c = λ same.
+            let both = places row r (first + at) c C omega c-in (sym to-is ∙ same) in
+            elim outside [ inl left ↦ omega (both.1, left) | inr right ↦ omega (both.1, right) ] in
+        get_or-set-ne new to (r * C + c) v 0 other ∙ kept r c r-in c-in outside
+
+pub scattering-row :
+    (x out new : List ℕ) (R C first count row at : ℕ) → count ≤ at → Scattering x out new R C first count row at → Scattering x out new R C first count (row + 1) 0
+scattering-row x out new R C first count row at all-in (done , kept) = (done', kept)
+  where
+    done' : (r j : ℕ) → r < R → j < count → Reached r j (row + 1) 0 → get_or new (r * C + (first + j)) 0 ≡ get_or out (j * R + r) 0
+    done' r j r-in j-in (inl below) =
+        let either : (r < row) ⊎ (r ≡ row) = omega in
+        done r j r-in j-in (elim either [ inl before ↦ inl before | inr here ↦ inr (here, omega) ])
+    done' r j r-in j-in (inr (_ , none)) = absurd omega
+
+pub scattering-end :
+    (x out new : List ℕ) (R C first count row : ℕ) → R ≤ row → Scattering x out new R C first count row 0 → Scattered x out new R C first count
+scattering-end x out new R C first count row over (done , kept) = (λ r j r-in j-in. done r j r-in j-in (inl omega), kept)
