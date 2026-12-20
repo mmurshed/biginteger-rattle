@@ -128,10 +128,34 @@ pub(crate) fn to_decimal(negative: bool, a: &[u64]) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// Eight bytes as one word, the first in the lowest byte.
+fn word(bytes: &[u8]) -> u64 {
+    (bytes[0] as u64)
+        | (bytes[1] as u64) << 8
+        | (bytes[2] as u64) << 16
+        | (bytes[3] as u64) << 24
+        | (bytes[4] as u64) << 32
+        | (bytes[5] as u64) << 40
+        | (bytes[6] as u64) << 48
+        | (bytes[7] as u64) << 56
+}
+
+/// The value of eight decimal digits, packed by `word`: pairs, then fours, then the eight.
+fn eight(chunk: u64) -> u64 {
+    let v = chunk - 0x3030303030303030;
+    let v = (v * 10 + (v >> 8)) & 0x00ff00ff00ff00ff;
+    let v = (v * 100 + (v >> 16)) & 0x0000ffff0000ffff;
+    (v * 10000 + (v >> 32)) & 0xffffffff
+}
+
 /// The value of at most 19 decimal digits.
 fn read_piece(digits: &[u8]) -> u64 {
     let mut value = 0;
     let mut i = 0;
+    while i + 8 <= digits.len() {
+        value = value * 100_000_000 + eight(word(&digits[i..i + 8]));
+        i += 8;
+    }
     while i < digits.len() {
         value = value * 10 + (digits[i] - b'0') as u64;
         i += 1;
@@ -197,7 +221,18 @@ fn signed(text: &[u8]) -> Option<(bool, &[u8])> {
 
 pub(crate) fn parse_decimal(text: &[u8]) -> Option<(bool, Vec<u64>)> {
     let (negative, digits) = signed(text)?;
+    // Eight bytes at a time: a byte is a digit when neither subtracting `'0'` nor adding `0x7f - '9'`
+    // sets its top bit, nor is the top bit set before.
     let mut i = 0;
+    while i + 8 <= digits.len() {
+        let chunk = word(&digits[i..i + 8]);
+        let below = chunk.wrapping_sub(0x3030303030303030);
+        let above = chunk.wrapping_add(0x4646464646464646);
+        if (chunk | below | above) & 0x8080808080808080 != 0 {
+            return None;
+        }
+        i += 8;
+    }
     while i < digits.len() {
         if digits[i] < b'0' || digits[i] > b'9' {
             return None;
