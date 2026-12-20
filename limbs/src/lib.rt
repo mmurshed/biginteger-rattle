@@ -8,8 +8,7 @@
 //! An `asm fn` is a loop, and x86-64 machine code from `specs/Code.antt` that a proved build runs in its
 //! place. `specs/Machine/` proves that the code meets the same contract. AnTT has checked those proofs.
 //!
-//! NOT YET CHECKED by `bazel build`, though Rattle's trial of the proofs, `bazel run //limbs:limbs.dev`, passes.
-//! `compare` has no contract on its result yet.
+//! `bazel build //limbs` passes, so each function meets its contract. `compare` has none on its result yet.
 
 #![targets("x86_64-linux")]
 #![total]
