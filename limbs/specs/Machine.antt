@@ -1,0 +1,12 @@
+-- The machine code of `Code.antt` meets the kernels' contracts.
+
+pub mod Digits
+pub mod Products
+pub mod Frame
+pub mod AddN
+pub mod SubN
+pub mod AddSame
+pub mod SubSame
+pub mod MulOne
+pub mod AddMulOne
+pub mod SubMulOne

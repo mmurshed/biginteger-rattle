@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "numtheory",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//bigint",
+        "//bigspec",
+        "//div",
+        "//limbs",
+        "//mul",
+        "@rattle//library/std",
+    ],
+)

@@ -1,6 +1,7 @@
 -- The specification of the library: what limbs mean, what each routine claims, and the laws that proofs cite.
 pub mod Number
 pub mod Claims
+pub mod Algorithms
 pub mod Laws
 pub from Claims use *
 pub from Number use *

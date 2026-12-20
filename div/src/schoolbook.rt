@@ -1,0 +1,100 @@
+//! Division one quotient limb at a time: by a single limb, and Knuth's Algorithm D.
+
+#![dialect(Rust)]
+
+use limbs::{add_assign, submul_1};
+
+/// `(2^128 - 1) / d - 2^64`, for a `d` whose top bit is set: what turns a division by `d` into products.
+fn reciprocal(d: u64) -> u64 {
+    // The two limbs `!d` and all ones are the dividend less `d · 2^64`, and their quotient fits a limb.
+    ((((!d) as u128) << 64 | u64::MAX as u128) / d as u128) as u64
+}
+
+/// The quotient and the remainder of the two limbs `high` and `low` by `d`, where `high` is below `d`,
+/// the top bit of `d` is set and `v` is its reciprocal. This is Möller and Granlund's division.
+fn divide_2_by_1(high: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
+    let (q0, carry) = v.carrying_mul(high, low);
+    let mut q1 = (carry + high).wrapping_add(1);
+    let mut remainder = low.wrapping_sub(q1.wrapping_mul(d));
+    if remainder > q0 {
+        q1 = q1.wrapping_sub(1);
+        remainder = remainder.wrapping_add(d);
+    }
+    if remainder >= d {
+        q1 += 1;
+        remainder -= d;
+    }
+    (q1, remainder)
+}
+
+/// `q = a / d` for a limb `d` that is not zero. Returns the remainder.
+pub fn divide_1(q: &mut [u64], a: &[u64], d: u64) -> u64 {
+    let shift = d.leading_zeros();
+    let divisor = d << shift;
+    let v = reciprocal(divisor);
+    let mut remainder = 0;
+    let mut i = a.len();
+    if shift == 0 {
+        while i > 0 {
+            i -= 1;
+            let (quotient, rest) = divide_2_by_1(remainder, a[i], divisor, v);
+            q[i] = quotient;
+            remainder = rest;
+        }
+        return remainder;
+    }
+    // The dividend is shifted as it is read, so that no copy of it is made.
+    if i > 0 {
+        remainder = a[i - 1] >> (64 - shift);
+    }
+    while i > 0 {
+        i -= 1;
+        let below = if i > 0 { a[i - 1] >> (64 - shift) } else { 0 };
+        let (quotient, rest) = divide_2_by_1(remainder, (a[i] << shift) | below, divisor, v);
+        q[i] = quotient;
+        remainder = rest;
+    }
+    remainder >> shift
+}
+
+/// Knuth's Algorithm D, in place. See `divide` of the crate for what `q`, `a` and `d` are.
+pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64]) {
+    let n = d.len();
+    let top = d[n - 1];
+    let next = d[n - 2];
+    let v = reciprocal(top);
+    let mut j = q.len();
+    while j > 0 {
+        j -= 1;
+        // A guess from the top two limbs of what is left and the top limb of the divisor. It is the
+        // quotient limb or above it, and the test against the next limb leaves it at most one above.
+        let (u2, u1, u0) = (a[j + n], a[j + n - 1], a[j + n - 2]);
+        let (mut guess, mut rest, mut test) = if u2 >= top {
+            let (sum, over) = u1.overflowing_add(top);
+            (!0, sum, !over)
+        } else {
+            let (quotient, remainder) = divide_2_by_1(u2, u1, top, v);
+            (quotient, remainder, true)
+        };
+        while test {
+            let (low, high) = guess.carrying_mul(next, 0);
+            if high > rest || (high == rest && low > u0) {
+                guess -= 1;
+                let (sum, over) = rest.overflowing_add(top);
+                rest = sum;
+                test = !over;
+            } else {
+                test = false;
+            }
+        }
+        let borrow = submul_1(&mut a[j..j + n], d, guess);
+        let (limb, under) = a[j + n].overflowing_sub(borrow);
+        a[j + n] = limb;
+        if under {
+            guess -= 1;
+            let carry = add_assign(&mut a[j..j + n], d);
+            a[j + n] = a[j + n].wrapping_add(carry);
+        }
+        q[j] = guess;
+    }
+}

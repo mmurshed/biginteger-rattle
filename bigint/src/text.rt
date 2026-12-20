@@ -1,0 +1,241 @@
+//! Numbers to text and back, in decimal and in hexadecimal.
+//!
+//! A limb holds 19 decimal digits, so decimal text is read and written 19 digits at a time. A short
+//! number takes one pass over its limbs for each such piece. A long one is split in two at a power of
+//! ten that is a square of the one below, so that the cost is that of a few products and divisions of
+//! the whole length.
+
+#![dialect(Rust)]
+
+use limbs::{add_assign, copy, increment, mul_1, significant};
+
+/// How many decimal digits a piece has.
+const PIECE_DIGITS: usize = 19;
+/// Ten to that many: the largest power of ten that fits a limb.
+const PIECE: u64 = 10_000_000_000_000_000_000;
+/// With at most this many limbs, a number is written a piece at a time.
+const WRITE_THRESHOLD: usize = 22;
+/// With at most this many pieces, a text is read a piece at a time.
+const READ_THRESHOLD: usize = 64;
+
+/// The powers `PIECE^(2^k)` for `k` below `count`, each the square of the one before.
+fn powers(count: usize) -> Vec<Vec<u64>> {
+    let mut list: Vec<Vec<u64>> = Vec::with_capacity(count);
+    let mut k = 0;
+    while k < count {
+        let next = if k == 0 {
+            vec![PIECE]
+        } else {
+            let mut square = mul::sqr(&list[k - 1]);
+            let length = significant(&square);
+            square.truncate(length);
+            square
+        };
+        list.push(next);
+        k += 1;
+    }
+    list
+}
+
+/// The 19 digits of a piece, or without the zeros in front when not `padded`. Zero then has no digits.
+fn write_piece(mut piece: u64, padded: bool, out: &mut Vec<u8>) {
+    let mut digits = [b'0'; PIECE_DIGITS];
+    let mut first = PIECE_DIGITS;
+    let mut i = PIECE_DIGITS;
+    while i > 0 {
+        i -= 1;
+        digits[i] = b'0' + (piece % 10) as u8;
+        piece /= 10;
+        if digits[i] != b'0' {
+            first = i;
+        }
+    }
+    let start = if padded { 0 } else { first };
+    out.extend_from_slice(&digits[start..]);
+}
+
+/// The digits of a number below `PIECE^(2^level)`: all `19 · 2^level` of them when `padded`, and
+/// without the zeros in front otherwise, so that zero has no digits.
+fn write(a: &[u64], level: usize, list: &[Vec<u64>], padded: bool, out: &mut Vec<u8>) {
+    let a = &a[..significant(a)];
+    if a.len() <= WRITE_THRESHOLD || level == 0 {
+        // The pieces come out lowest first, by divisions by a limb.
+        let mut pieces = Vec::new();
+        let mut left = a.to_vec();
+        let mut quotient = vec![0; a.len()];
+        let mut length = a.len();
+        while length > 0 {
+            let remainder = div::divide_1(&mut quotient[..length], &left[..length], PIECE);
+            pieces.push(remainder);
+            copy(&mut left[..length], &quotient[..length]);
+            length = significant(&left[..length]);
+        }
+        if padded {
+            let mut missing = (1usize << level) - pieces.len();
+            while missing > 0 {
+                write_piece(0, true, out);
+                missing -= 1;
+            }
+        }
+        let mut i = pieces.len();
+        let mut first = !padded;
+        while i > 0 {
+            i -= 1;
+            write_piece(pieces[i], !first, out);
+            first = false;
+        }
+        return;
+    }
+    let power = &list[level - 1];
+    if a.len() < power.len() {
+        if padded {
+            write(&[], level - 1, list, true, out);
+        }
+        write(a, level - 1, list, padded, out);
+        return;
+    }
+    let (high, low) = div::divrem(a, power);
+    let leading = padded || significant(&high) != 0;
+    write(&high, level - 1, list, padded, out);
+    write(&low, level - 1, list, leading, out);
+}
+
+pub(crate) fn to_decimal(negative: bool, a: &[u64]) -> String {
+    if a.is_empty() {
+        return String::from("0");
+    }
+    // A limb is fewer than 20 digits, and a level writes `19 · 2^level` of them.
+    let mut level = 0;
+    while (PIECE_DIGITS << level) < 20 * a.len() {
+        level += 1;
+    }
+    let list = powers(level);
+    let mut out = Vec::new();
+    if negative {
+        out.push(b'-');
+    }
+    write(a, level, &list, false, &mut out);
+    String::from_utf8(out).unwrap()
+}
+
+/// The value of at most 19 decimal digits.
+fn read_piece(digits: &[u8]) -> u64 {
+    let mut value = 0;
+    let mut i = 0;
+    while i < digits.len() {
+        value = value * 10 + (digits[i] - b'0') as u64;
+        i += 1;
+    }
+    value
+}
+
+/// The number that decimal digits name, with zero limbs on top allowed.
+fn read(digits: &[u8], list: &[Vec<u64>]) -> Vec<u64> {
+    let pieces = (digits.len() + PIECE_DIGITS - 1) / PIECE_DIGITS;
+    if pieces <= READ_THRESHOLD {
+        // From the left, where the first piece has what the others leave: `value · PIECE + piece`.
+        let mut value = vec![0; pieces];
+        let mut next = vec![0; pieces];
+        let mut length = 0;
+        let mut at = 0;
+        let mut end = digits.len() - (pieces - 1) * PIECE_DIGITS;
+        let mut piece = 0;
+        while piece < pieces {
+            let carry = mul_1(&mut next[..length], &value[..length], PIECE);
+            next[length] = carry;
+            length += 1;
+            increment(&mut next[..length], read_piece(&digits[at..end]));
+            copy(&mut value[..length], &next[..length]);
+            at = end;
+            end += PIECE_DIGITS;
+            piece += 1;
+        }
+        return value;
+    }
+    // The low part is the largest `19 · 2^k` digits that leave a high part.
+    let mut level = 0;
+    while (2usize << level) < pieces {
+        level += 1;
+    }
+    let split = digits.len() - (PIECE_DIGITS << level);
+    let high = read(&digits[..split], list);
+    let low = read(&digits[split..], list);
+    let high = &high[..significant(&high)];
+    let mut value = vec![0; high.len() + list[level].len() + 1];
+    let product = mul::mul(high, &list[level]);
+    copy(&mut value[..product.len()], &product);
+    add_assign(&mut value, &low[..significant(&low)]);
+    value
+}
+
+/// The sign and the digits of a text, if it is digits with at most one sign before them.
+fn signed(text: &[u8]) -> Option<(bool, &[u8])> {
+    let (negative, digits) = match text.first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    if digits.is_empty() { None } else { Some((negative, digits)) }
+}
+
+pub(crate) fn parse_decimal(text: &[u8]) -> Option<(bool, Vec<u64>)> {
+    let (negative, digits) = signed(text)?;
+    let mut i = 0;
+    while i < digits.len() {
+        if digits[i] < b'0' || digits[i] > b'9' {
+            return None;
+        }
+        i += 1;
+    }
+    let pieces = (digits.len() + PIECE_DIGITS - 1) / PIECE_DIGITS;
+    let mut levels = 0;
+    while (2usize << levels) < pieces {
+        levels += 1;
+    }
+    let list = powers(levels + 1);
+    Some((negative, read(digits, &list)))
+}
+
+pub(crate) fn to_hex(negative: bool, a: &[u64]) -> String {
+    if a.is_empty() {
+        return String::from("0");
+    }
+    let letters = b"0123456789abcdef";
+    let mut out = Vec::new();
+    if negative {
+        out.push(b'-');
+    }
+    let mut started = false;
+    let mut i = a.len();
+    while i > 0 {
+        i -= 1;
+        let mut shift = 64;
+        while shift > 0 {
+            shift -= 4;
+            let digit = ((a[i] >> shift) & 15) as usize;
+            if started || digit != 0 {
+                out.push(letters[digit]);
+                started = true;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+pub(crate) fn parse_hex(text: &[u8]) -> Option<(bool, Vec<u64>)> {
+    let (negative, digits) = signed(text)?;
+    let mut limbs = vec![0; (digits.len() + 15) / 16];
+    let mut i = 0;
+    while i < digits.len() {
+        let byte = digits[digits.len() - 1 - i];
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            _ => return None,
+        };
+        limbs[i / 16] |= (digit as u64) << (4 * (i % 16));
+        i += 1;
+    }
+    Some((negative, limbs))
+}

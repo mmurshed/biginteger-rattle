@@ -1,0 +1,293 @@
+//! Quotients and remainders of any length: schoolbook, divide and conquer, and Newton's reciprocal,
+//! behind one entry.
+//!
+//! Every routine here is to meet `Divides` of `bigspec`. Each of the fast ones guesses a quotient,
+//! takes its product with the divisor from the dividend, and then corrects the guess by ones until
+//! the remainder is in range. So a wrong guess costs time and never a wrong answer, and the proof of
+//! each needs only that the corrections keep `dividend = quotient · divisor + remainder`.
+//!
+//! NOT YET CHECKED: no Rattle compiler has run on this crate.
+
+#![dialect(Rust)]
+
+mod exact;
+mod newton;
+mod schoolbook;
+
+use core::cmp::Ordering;
+use limbs::{add_assign, compare, copy, decrement, shl, shr, significant, sub_assign};
+
+ghost { from Rattle.bigspec.specs use Divides, DividesExactly, value };
+
+pub use schoolbook::divide_1;
+
+/// With fewer limbs than this in the divisor or the quotient, the schoolbook division is used.
+pub const RECURSIVE_THRESHOLD: usize = 52;
+/// From this many limbs in the divisor and the quotient, the reciprocal is used. On one thread it was
+/// slower for a single division at every length timed, up to 65,536 limbs. A divisor that is kept has
+/// its reciprocal from the last of these.
+pub const NEWTON_THRESHOLD: usize = 100000;
+/// The same where more than one thread may work: the reciprocal's products are longer, and share more.
+pub const NEWTON_THREADED_THRESHOLD: usize = 24000;
+/// From this many limbs, a divisor that is kept for many divisions keeps its reciprocal.
+pub const KEPT_RECIPROCAL_THRESHOLD: usize = 200;
+
+/// Which algorithm a caller asks for. `Auto` is the one to use, and the others are for tests and timing.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Algorithm {
+    Auto,
+    Schoolbook,
+    Recursive,
+    Newton,
+}
+
+fn choose(algorithm: Algorithm, quotient: usize, divisor: usize) -> Algorithm {
+    if algorithm != Algorithm::Auto {
+        return algorithm;
+    }
+    let size = quotient.min(divisor);
+    if size < RECURSIVE_THRESHOLD {
+        Algorithm::Schoolbook
+    } else if size < NEWTON_THREADED_THRESHOLD || (size < NEWTON_THRESHOLD && mul::threads() == 1) {
+        Algorithm::Recursive
+    } else {
+        Algorithm::Newton
+    }
+}
+
+/// Divides in place by a divisor of at least two limbs whose top bit is set.
+///
+/// `a` has as many limbs as `q` and `d` together, and its top limbs, as many as `d` has, are below `d`.
+/// The quotient goes to `q`, and the remainder is left in the low limbs of `a` with zeros above it.
+///
+/// `kept` is the reciprocal of `d` if the caller has it, and is empty otherwise.
+pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64], algorithm: Algorithm, kept: &[u64]) {
+    let n = d.len();
+    let choice = if !kept.is_empty() && q.len() >= n { Algorithm::Newton } else { choose(algorithm, q.len(), n) };
+    if choice == Algorithm::Schoolbook {
+        schoolbook::divide(q, a, d);
+        return;
+    }
+    let own = if choice == Algorithm::Newton && q.len() >= n && kept.is_empty() {
+        newton::reciprocal(d)
+    } else {
+        Vec::new()
+    };
+    let reciprocal = if kept.is_empty() { &own[..] } else { kept };
+    // One piece of the quotient at a time, from the top, each no longer than the divisor.
+    let mut top = q.len();
+    let mut size = top % n;
+    if size == 0 {
+        size = n;
+    }
+    while top > 0 {
+        let at = top - size;
+        piece(&mut q[at..top], &mut a[at..top + n], d, choice, reciprocal);
+        top = at;
+        size = n;
+    }
+}
+
+/// `divide`, for a quotient no longer than the divisor.
+fn piece(q: &mut [u64], a: &mut [u64], d: &[u64], choice: Algorithm, reciprocal: &[u64]) {
+    let n = d.len();
+    if q.len() == n && choice == Algorithm::Newton {
+        newton::divide(q, a, d, reciprocal);
+    } else if q.len() == n {
+        // Each half of the quotient is shorter than the divisor.
+        let low = n / 2;
+        tops(&mut q[low..], &mut a[low..], d);
+        tops(&mut q[..low], &mut a[..n + low], d);
+    } else {
+        tops(q, a, d);
+    }
+}
+
+/// `divide`, for a quotient that is shorter than the divisor.
+///
+/// The quotient of the top limbs of both is the quotient or a little above it, since the divisor's top
+/// bit is set. One product with the divisor's other limbs then gives the remainder.
+fn tops(q: &mut [u64], a: &mut [u64], d: &[u64]) {
+    let n = d.len();
+    if q.len() < 2 {
+        schoolbook::divide(q, a, d);
+        return;
+    }
+    let low = n - q.len();
+    let (d_low, d_high) = d.split_at(low);
+    if compare(&a[n..], d_high) != Ordering::Less {
+        // The tops are equal, so the guess is the largest quotient, all ones: a - (x - 1)·d, where
+        // x is one above it.
+        let mut i = 0;
+        while i < q.len() {
+            q[i] = !0;
+            i += 1;
+        }
+        let borrow = sub_assign(&mut a[q.len()..], d);
+        let carry = add_assign(a, d);
+        let mut negative = borrow - carry;
+        while negative != 0 {
+            decrement(q, 1);
+            negative -= add_assign(a, d);
+        }
+        return;
+    }
+    divide(q, &mut a[low..], d_high, Algorithm::Auto, &[]);
+    let product = mul::mul(q, d_low);
+    let mut negative = sub_assign(&mut a[..n], &product);
+    while negative != 0 {
+        decrement(q, 1);
+        negative -= add_assign(&mut a[..n], d);
+    }
+}
+
+/// The quotient and the remainder by a divisor that is shifted so that its top bit is set, with the
+/// reciprocal of that if the caller has it. `a` is the dividend as it was given, without zero limbs on
+/// top, and no shorter than the divisor, which has at least two limbs.
+fn divide_shifted(a: &[u64], d: &[u64], shift: u32, algorithm: Algorithm, kept: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    let mut u = vec![0; a.len() + 1];
+    if shift == 0 {
+        copy(&mut u[..a.len()], a);
+    } else {
+        u[a.len()] = shl(&mut u[..a.len()], a, shift);
+    }
+    let mut q = vec![0; a.len() - d.len() + 1];
+    divide(&mut q, &mut u, d, algorithm, kept);
+    let mut r = vec![0; d.len()];
+    if shift == 0 {
+        copy(&mut r, &u[..d.len()]);
+    } else {
+        shr(&mut r, &u[..d.len()], shift);
+    }
+    (q, r)
+}
+
+/// The divisor shifted so that its top bit is set, and by how many bits.
+fn shifted(b: &[u64]) -> (Vec<u64>, u32) {
+    let shift = b[b.len() - 1].leading_zeros();
+    let mut d = vec![0; b.len()];
+    if shift == 0 {
+        copy(&mut d, b);
+    } else {
+        shl(&mut d, b, shift);
+    }
+    (d, shift)
+}
+
+/// The quotient and the remainder by one named algorithm at its top level, for tests and timing.
+///
+/// Zero limbs on top of either operand are allowed, and the divisor is not zero. The quotient has one
+/// limb more than the difference of the operands' lengths, and the remainder as many as the divisor,
+/// so either may have zero limbs on top.
+pub fn divrem_by(algorithm: Algorithm, a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>)
+    requires nonzero { 0 < value b.now }
+    ensures divides { Divides a.now b.now result.0 result.1 }
+{
+    let a = &a[..significant(a)];
+    let b = &b[..significant(b)];
+    assert!(!b.is_empty(), "division by zero");
+    if a.len() < b.len() {
+        return (Vec::new(), a.to_vec());
+    }
+    if b.len() == 1 {
+        let mut q = vec![0; a.len()];
+        let remainder = divide_1(&mut q, a, b[0]);
+        return (q, vec![remainder]);
+    }
+    // Shifted so that the divisor's top bit is set, which the guesses of every algorithm rely on.
+    let (d, shift) = shifted(b);
+    divide_shifted(a, &d, shift, algorithm, &[])
+}
+
+/// The quotient and the remainder. See `divrem_by` for their lengths.
+pub fn divrem(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>)
+    requires nonzero { 0 < value b.now }
+    ensures divides { Divides a.now b.now result.0 result.1 }
+{
+    divrem_by(Algorithm::Auto, a, b)
+}
+
+/// A divisor that is kept for many divisions, with what each of them would compute again: its shifted
+/// form, and for a long divisor its reciprocal.
+pub struct Divider {
+    /// The divisor as it was given, without zero limbs on top.
+    divisor: Vec<u64>,
+    shifted: Vec<u64>,
+    shift: u32,
+    reciprocal: Vec<u64>,
+}
+
+impl Divider {
+    /// Panics if the divisor is zero.
+    pub fn new(b: &[u64]) -> Divider {
+        let b = &b[..significant(b)];
+        assert!(!b.is_empty(), "division by zero");
+        if b.len() == 1 {
+            return Divider { divisor: b.to_vec(), shifted: Vec::new(), shift: 0, reciprocal: Vec::new() };
+        }
+        let (d, shift) = shifted(b);
+        let reciprocal = if b.len() >= KEPT_RECIPROCAL_THRESHOLD { newton::reciprocal(&d) } else { Vec::new() };
+        Divider { divisor: b.to_vec(), shifted: d, shift, reciprocal }
+    }
+
+    /// The divisor.
+    pub fn divisor(&self) -> &[u64] {
+        &self.divisor
+    }
+
+    /// The quotient and the remainder of `a` by the divisor. See `divrem_by` for their lengths.
+    pub fn divrem(&self, a: &[u64]) -> (Vec<u64>, Vec<u64>)
+        ensures divides { Divides a.now self.now.divisor result.0 result.1 }
+    {
+        let a = &a[..significant(a)];
+        if a.len() < self.divisor.len() {
+            return (Vec::new(), a.to_vec());
+        }
+        if self.divisor.len() == 1 {
+            let mut q = vec![0; a.len()];
+            let remainder = divide_1(&mut q, a, self.divisor[0]);
+            return (q, vec![remainder]);
+        }
+        divide_shifted(a, &self.shifted, self.shift, Algorithm::Auto, &self.reciprocal)
+    }
+}
+
+/// The quotient by a divisor that divides. The dividend's high limbs are not read, so where the
+/// divisor does not divide, the result is some number and not the quotient rounded.
+///
+/// Zero limbs on top of either operand are allowed, and the divisor is not zero. The quotient has at
+/// most one limb more than the difference of the operands' lengths, and may have a zero limb on top.
+pub fn div_exact(a: &[u64], b: &[u64]) -> Vec<u64>
+    requires nonzero { 0 < value b.now }
+    ensures exact { DividesExactly a.now b.now result }
+{
+    let a = &a[..significant(a)];
+    let b = &b[..significant(b)];
+    assert!(!b.is_empty(), "division by zero");
+    if a.len() < b.len() {
+        return Vec::new();
+    }
+    // The zero limbs and then the zero bits at the low end of the divisor are at the low end of the
+    // dividend too, and come off both.
+    let mut zeros = 0;
+    while b[zeros] == 0 {
+        zeros += 1;
+    }
+    let a = &a[zeros..];
+    let b = &b[zeros..];
+    let bits = b[0].trailing_zeros();
+    if bits == 0 {
+        return exact::divide(a, b);
+    }
+    let mut odd = vec![0; b.len()];
+    shr(&mut odd, b, bits);
+    let mut rest = vec![0; a.len()];
+    shr(&mut rest, a, bits);
+    // The shift may have emptied the top limb of either.
+    let length = significant(&odd);
+    let size = significant(&rest);
+    if size < length {
+        return Vec::new();
+    }
+    exact::divide(&rest[..size], &odd[..length])
+}

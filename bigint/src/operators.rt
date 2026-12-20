@@ -1,0 +1,101 @@
+//! The operators and the text traits, each one a name for a method of `BigInt`.
+//!
+//! There is no `Ord` here: an order written by hand is to be proved lawful, and `compare` serves until
+//! that is done.
+
+#![dialect(Rust)]
+
+use crate::BigInt;
+use core::ops::{Add, Div, Mul, Neg, Rem, Shl, Shr, Sub};
+use core::str::FromStr;
+use std::fmt;
+
+impl Add<&BigInt> for &BigInt {
+    type Output = BigInt;
+
+    fn add(self, other: &BigInt) -> BigInt {
+        BigInt::add(self, other)
+    }
+}
+
+impl Sub<&BigInt> for &BigInt {
+    type Output = BigInt;
+
+    fn sub(self, other: &BigInt) -> BigInt {
+        BigInt::sub(self, other)
+    }
+}
+
+impl Mul<&BigInt> for &BigInt {
+    type Output = BigInt;
+
+    fn mul(self, other: &BigInt) -> BigInt {
+        BigInt::mul(self, other)
+    }
+}
+
+/// The quotient rounded toward zero. Panics if `other` is zero.
+impl Div<&BigInt> for &BigInt {
+    type Output = BigInt;
+
+    fn div(self, other: &BigInt) -> BigInt {
+        BigInt::div(self, other)
+    }
+}
+
+/// The remainder, which has the sign of the dividend. Panics if `other` is zero.
+impl Rem<&BigInt> for &BigInt {
+    type Output = BigInt;
+
+    fn rem(self, other: &BigInt) -> BigInt {
+        BigInt::rem(self, other)
+    }
+}
+
+impl Neg for &BigInt {
+    type Output = BigInt;
+
+    fn neg(self) -> BigInt {
+        self.negated()
+    }
+}
+
+/// The magnitude times a power of two.
+impl Shl<u64> for &BigInt {
+    type Output = BigInt;
+
+    fn shl(self, count: u64) -> BigInt {
+        BigInt::shl(self, count)
+    }
+}
+
+/// The magnitude divided by a power of two and rounded down.
+impl Shr<u64> for &BigInt {
+    type Output = BigInt;
+
+    fn shr(self, count: u64) -> BigInt {
+        BigInt::shr(self, count)
+    }
+}
+
+/// The number in decimal.
+impl fmt::Display for BigInt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_decimal())
+    }
+}
+
+/// What a text that is not a decimal number gives when it is parsed.
+pub struct ParseError;
+
+/// The number that a decimal text names.
+impl FromStr for BigInt {
+    type Err = ParseError;
+
+    fn from_str(text: &str) -> Result<BigInt, ParseError> {
+        match BigInt::parse_decimal(text) {
+            Some(value) => Ok(value),
+            None => Err(ParseError),
+        }
+    }
+}

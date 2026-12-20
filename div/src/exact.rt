@@ -1,0 +1,100 @@
+//! Division where the divisor is known to divide: Hensel's, from the lowest limb up.
+//!
+//! With an odd divisor, the lowest limbs of the quotient are the lowest limbs of the dividend times
+//! the divisor's inverse modulo a power of the limb. So no limb of the dividend above the quotient's
+//! length is read, and nothing is compared or corrected.
+
+#![dialect(Rust)]
+
+use limbs::{copy, decrement, increment, sub_assign, submul_1};
+
+/// With a shorter divisor or quotient than this, the quotient comes a limb at a time.
+const BLOCK_THRESHOLD: usize = 600;
+
+/// The inverse of an odd limb modulo 2^64.
+fn inverse_limb(d: u64) -> u64 {
+    // An odd number is its own inverse to three bits, and each step doubles the bits that are right.
+    let mut inverse = d;
+    let mut step = 0;
+    while step < 5 {
+        inverse = inverse.wrapping_mul(2u64.wrapping_sub(d.wrapping_mul(inverse)));
+        step += 1;
+    }
+    inverse
+}
+
+/// `q = work / d` modulo the length of `q`, a limb at a time. `work` is as long as `q` and is used up.
+fn schoolbook(q: &mut [u64], work: &mut [u64], d: &[u64]) {
+    let n = q.len();
+    let inverse = inverse_limb(d[0]);
+    let mut i = 0;
+    while i < n {
+        let limb = work[i].wrapping_mul(inverse);
+        q[i] = limb;
+        let size = d.len().min(n - i);
+        let borrow = submul_1(&mut work[i..i + size], &d[..size], limb);
+        decrement(&mut work[i + size..], borrow);
+        i += 1;
+    }
+}
+
+/// The inverse of an odd number modulo `n` limbs, by Newton's step.
+///
+/// Where `v` is right in `have` limbs, `d · v` is 1 there with some `h` above, and the next limbs of
+/// the inverse are those of `-v · h`.
+fn inverse(d: &[u64], n: usize) -> Vec<u64> {
+    let mut v = vec![0; n];
+    v[0] = inverse_limb(d[0]);
+    let mut have = 1;
+    while have < n {
+        let next = (2 * have).min(n);
+        let mut error = mul::mul(&d[..d.len().min(next)], &v[..have]);
+        error.resize(next.max(error.len()), 0);
+        let product = mul::mul(&v[..next - have], &error[have..next]);
+        let mut i = 0;
+        while i < next - have {
+            v[have + i] = !product[i];
+            i += 1;
+        }
+        // Every bit turned and one more is the number with its sign turned.
+        increment(&mut v[have..next], 1);
+        have = next;
+    }
+    v
+}
+
+/// `schoolbook`, a block of limbs at a time: each block of the quotient is one product with the
+/// inverse, and one product with the divisor takes it off what is left.
+fn blockwise(q: &mut [u64], work: &mut [u64], d: &[u64]) {
+    let n = q.len();
+    // Half of a short quotient, so that the inverse is of half its length.
+    let block = d.len().min((n + 1) / 2);
+    let v = inverse(d, block);
+    let mut at = 0;
+    while at < n {
+        let size = block.min(n - at);
+        let product = mul::mul(&work[at..at + size], &v[..size]);
+        copy(&mut q[at..at + size], &product[..size]);
+        if at + size < n {
+            let product = mul::mul(&q[at..at + size], &d[..d.len().min(n - at)]);
+            let reach = (n - at).min(product.len());
+            sub_assign(&mut work[at..], &product[..reach]);
+        }
+        at += size;
+    }
+}
+
+/// The quotient of `a` by an odd `d` that divides it, where neither has a zero limb on top and `a` is
+/// no shorter than `d`.
+pub(crate) fn divide(a: &[u64], d: &[u64]) -> Vec<u64> {
+    let n = a.len() - d.len() + 1;
+    let mut q = vec![0; n];
+    let mut work = a[..n].to_vec();
+    let d = &d[..d.len().min(n)];
+    if d.len() < BLOCK_THRESHOLD {
+        schoolbook(&mut q, &mut work, d);
+    } else {
+        blockwise(&mut q, &mut work, d);
+    }
+    q
+}

@@ -4,7 +4,7 @@
 -- Karatsuba, Toom-3 and the transforms all meet the same `Multiplies`, and every division meets the same
 -- `Divides`.
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.bigspec.specs.Number use radix, value
 from native.List use length
 from std.List use List
@@ -32,6 +32,23 @@ AddsScaled old a m r carry = value r + carry * radix (length a) ≡ value old + 
 abbrev pub SubtractsScaled : (old a : List ℕ) (m : ℕ) (r : List ℕ) (borrow : ℕ) → Type 0
 SubtractsScaled old a m r borrow = value r + value a * m ≡ value old + borrow * radix (length a)
 
+-- `add_assign` and `increment`: r = old + a, where `a` may be shorter.
+abbrev pub AddsTo : (old a r : List ℕ) (carry : ℕ) → Type 0
+AddsTo old a r carry = value r + carry * radix (length old) ≡ value old + value a
+
+-- `sub_assign` and `decrement`: r = old - a, where `a` may be shorter.
+abbrev pub SubtractsFrom : (old a r : List ℕ) (borrow : ℕ) → Type 0
+SubtractsFrom old a r borrow = value r + value a ≡ value old + borrow * radix (length old)
+
+-- `shr`: r = a / 2^count, and the bits that are left over. `shl` is `Scales` by 2^count.
+abbrev pub ShiftsRight : (a : List ℕ) (count : ℕ) (r : List ℕ) (out : ℕ) → Type 0
+ShiftsRight a count r out = (value r * 2 ^ count + out ≡ value a) × (out < 2 ^ count)
+
+-- `compare`: 0, 1 or 2 for less, equal or greater.
+abbrev pub Compares : (a b : List ℕ) (order : ℕ) → Type 0
+Compares a b order =
+    ((order ≡ 0) → value a < value b) × ((order ≡ 1) → value a ≡ value b) × ((order ≡ 2) → value b < value a)
+
 -- ---- Whole operations.
 
 -- Every multiplication, whatever its algorithm.
@@ -41,3 +58,11 @@ Multiplies a b r = value r ≡ value a * value b
 -- Every division with remainder. The caller rules out a zero divisor.
 abbrev pub Divides : (a b q r : List ℕ) → Type 0
 Divides a b q r = (value a ≡ value q * value b + value r) × (value r < value b)
+
+-- Every square, whatever its algorithm.
+abbrev pub Squares : (a r : List ℕ) → Type 0
+Squares a r = value r ≡ value a * value a
+
+-- `q` is the quotient wherever the divisor divides. Where it does not, nothing is claimed.
+pub DividesExactly : List ℕ → List ℕ → List ℕ → Type 0
+DividesExactly a b q = (k : ℕ) → value a ≡ k * value b → value q ≡ k

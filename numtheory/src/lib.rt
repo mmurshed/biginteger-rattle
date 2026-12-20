@@ -1,0 +1,20 @@
+//! Number theory over `BigInt`: powers modulo a number, primes, common divisors, roots, factorials,
+//! binomial coefficients and the Chinese remainder theorem.
+//!
+//! Where the C++ library throws for an argument out of range, these panic, and each says when.
+//!
+//! NOT YET CHECKED: no Rattle compiler has run on this crate.
+
+#![dialect(Rust)]
+
+mod combinatorics;
+mod crt;
+mod gcd;
+mod modular;
+mod roots;
+
+pub use combinatorics::{binomial, factorial};
+pub use crt::ChineseRemainderPlan;
+pub use gcd::{extended_gcd, extended_gcd_with, gcd, gcd_with, reconstruct_rational, ExtendedGcd};
+pub use modular::{is_probable_prime, next_probable_prime, pow_mod};
+pub use roots::{root_rem, sqrt_rem};

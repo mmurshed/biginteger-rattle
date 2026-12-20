@@ -1,5 +1,4 @@
-# The same options as Rattle's own folder.
-build --@rules_rust//rust/toolchain/channel=nightly
+# The options of Rattle's own folder, but for the one that names its Rust rules, which are not visible here.
 build --incompatible_strict_action_env
 build --sandbox_default_allow_network=false
 build --keep_going

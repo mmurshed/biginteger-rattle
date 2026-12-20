@@ -5,3 +5,35 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- The machine code meets its contracts: `specs/Machine/` has the proofs, which AnTT has checked. How each
+-- goal hands over the parts of its contract is as Rattle's own examples have it.
+use Rattle.limbs.crate.assembly as assembly
+use Rattle.limbs.specs.Machine.AddMulOne as AddMulOne
+use Rattle.limbs.specs.Machine.AddN as AddN
+use Rattle.limbs.specs.Machine.AddSame as AddSame
+use Rattle.limbs.specs.Machine.MulOne as MulOne
+use Rattle.limbs.specs.Machine.SubMulOne as SubMulOne
+use Rattle.limbs.specs.Machine.SubN as SubN
+use Rattle.limbs.specs.Machine.SubSame as SubSame
+
+pub add_n-asm-by_hand {𝓁} : assembly.add_n {𝓁}
+add_n-asm-by_hand _ r a b valid lengths = AddN.implements r.old a.now b.now valid lengths
+
+pub sub_n-asm-by_hand {𝓁} : assembly.sub_n {𝓁}
+sub_n-asm-by_hand _ r a b valid lengths = SubN.implements r.old a.now b.now valid lengths
+
+pub add_same-asm-by_hand {𝓁} : assembly.add_same {𝓁}
+add_same-asm-by_hand _ r a valid lengths = AddSame.implements r.old a.now valid lengths
+
+pub sub_same-asm-by_hand {𝓁} : assembly.sub_same {𝓁}
+sub_same-asm-by_hand _ r a valid lengths = SubSame.implements r.old a.now valid lengths
+
+pub mul_1-asm-by_hand {𝓁} : assembly.mul_1 {𝓁}
+mul_1-asm-by_hand _ r a m valid lengths = MulOne.implements r.old a.now m valid lengths
+
+pub addmul_1-asm-by_hand {𝓁} : assembly.addmul_1 {𝓁}
+addmul_1-asm-by_hand _ r a m valid lengths = AddMulOne.implements r.old a.now m valid lengths
+
+pub submul_1-asm-by_hand {𝓁} : assembly.submul_1 {𝓁}
+submul_1-asm-by_hand _ r a m valid lengths = SubMulOne.implements r.old a.now m valid lengths

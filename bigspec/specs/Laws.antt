@@ -2,7 +2,7 @@
 --
 -- None of these cites a goal of a function, so AnTT checks them without the Rattle compiler.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.bigspec.specs.Number use Limbs, radix, value
 from native.List use drop, get_elem?, get_or, length, replicate, set, take
 from native.Nat use mul-suc, pow-add, suc-add, zero-add
@@ -32,6 +32,13 @@ radix-pow (suc n) =
 pub value-append : (xs ys : List ℕ) → value (xs ++ ys) ≡ value xs + radix (length xs) * value ys
 value-append [] ys = omega
 value-append (x ∷ xs) ys = omega (value-append xs ys)
+
+-- A number is its low limbs, plus its high limbs at their weight. Every split of an operand is this.
+pub value-split :
+    (xs : List ℕ) (n : ℕ) → n ≤ length xs → value xs ≡ value (take n xs) + radix n * value (drop n xs)
+value-split xs zero h = omega
+value-split [] (suc n) h = absurd omega
+value-split (x ∷ xs) (suc n) h = omega (value-split xs n omega)
 
 -- Limbs that fit stand for a number below the next weight.
 pub value-bound : (xs : List ℕ) → Limbs xs → value xs < radix (length xs)

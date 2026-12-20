@@ -1,0 +1,114 @@
+//! Factorials and binomial coefficients, as products of many small factors taken in a balanced order,
+//! so that most of the work is in a few products of long numbers.
+
+#![dialect(Rust)]
+
+use bigint::BigInt;
+
+/// The product of the whole numbers from `low` to `high`, where `low` is at most `high`.
+fn product_of_range(low: u64, high: u64) -> BigInt {
+    if high - low < 8 {
+        let mut product = BigInt::from_u64(low);
+        let mut factor = low;
+        while factor < high {
+            factor += 1;
+            product = product.mul_u64(factor);
+        }
+        return product;
+    }
+    let middle = low + (high - low) / 2;
+    product_of_range(low, middle).mul(&product_of_range(middle + 1, high))
+}
+
+/// The product of a list of limbs, which is 1 for an empty list.
+fn product_of_list(list: &[u64]) -> BigInt {
+    if list.len() <= 8 {
+        let mut product = BigInt::one();
+        let mut i = 0;
+        while i < list.len() {
+            product = product.mul_u64(list[i]);
+            i += 1;
+        }
+        return product;
+    }
+    let (left, right) = list.split_at(list.len() / 2);
+    product_of_list(left).mul(&product_of_list(right))
+}
+
+/// `n!`, where `0!` is 1.
+pub fn factorial(n: u64) -> BigInt {
+    if n < 2 {
+        return BigInt::one();
+    }
+    // The factors of two are a shift: there are `n` less the count of ones in `n` of them.
+    let mut odd = Vec::new();
+    let mut factor = 3;
+    while factor <= n {
+        odd.push(factor >> factor.trailing_zeros());
+        factor += 1;
+    }
+    product_of_list(&odd).shl(n - n.count_ones() as u64)
+}
+
+/// The primes up to `n`, by Eratosthenes's sieve.
+fn primes(n: u64) -> Vec<u64> {
+    let size = n as usize + 1;
+    let mut composite = vec![false; size];
+    let mut list = Vec::new();
+    let mut p = 2;
+    while p < size {
+        if !composite[p] {
+            list.push(p as u64);
+            let mut multiple = p * p;
+            while multiple < size {
+                composite[multiple] = true;
+                multiple += p;
+            }
+        }
+        p += 1;
+    }
+    list
+}
+
+/// With at most this `n`, a binomial coefficient is put together from its prime powers.
+const BINOMIAL_SIEVE_MOST: u64 = 1 << 24;
+
+/// `n` choose `k`: in how many ways `k` of `n` things can be chosen, which is 0 when `k` is above `n`.
+pub fn binomial(n: u64, k: u64) -> BigInt {
+    if k > n {
+        return BigInt::zero();
+    }
+    let k = if k > n - k { n - k } else { k };
+    if k == 0 {
+        return BigInt::one();
+    }
+    if k < 32 || n > BINOMIAL_SIEVE_MOST {
+        // The product of the top `k` factors of `n!`, divided by `k!`.
+        return product_of_range(n - k + 1, n).div(&factorial(k));
+    }
+    // Kummer's theorem: a prime divides the coefficient as often as there are carries when `k` and
+    // `n - k` are added in that prime's base. Each such power is at most `n`.
+    let list = primes(n);
+    let mut powers = Vec::new();
+    let mut i = 0;
+    while i < list.len() {
+        let p = list[i];
+        let mut a = k;
+        let mut b = n - k;
+        let mut carry = 0;
+        let mut power = 1;
+        while a != 0 || b != 0 {
+            carry = if a % p + b % p + carry >= p { 1 } else { 0 };
+            if carry == 1 {
+                power *= p;
+            }
+            a /= p;
+            b /= p;
+        }
+        if power != 1 {
+            powers.push(power);
+        }
+        i += 1;
+    }
+    product_of_list(&powers)
+}
