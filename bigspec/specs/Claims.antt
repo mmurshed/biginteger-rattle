@@ -64,5 +64,5 @@ abbrev pub Squares : (a r : List ℕ) → Type 0
 Squares a r = value r ≡ value a * value a
 
 -- `q` is the quotient wherever the divisor divides. Where it does not, nothing is claimed.
-pub DividesExactly : List ℕ → List ℕ → List ℕ → Type 0
+abbrev pub DividesExactly : List ℕ → List ℕ → List ℕ → Type 0
 DividesExactly a b q = (k : ℕ) → value a ≡ k * value b → value q ≡ k

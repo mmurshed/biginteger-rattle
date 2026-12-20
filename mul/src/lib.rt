@@ -66,25 +66,34 @@ fn transforms(a: &[u64], b: &[u64], from: usize) -> bool {
 }
 
 /// `r = a · b`, by the transform that takes operands of these lengths.
-fn transform(r: &mut [u64], a: &[u64], b: &[u64]) {
+fn transform(r: &mut [u64], a: &[u64], b: &[u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
     if lanes::takes(a.len(), b.len()) {
-        lanes::product(r, a, Some(b));
+        lanes::mul(r, a, b);
     } else {
         ntt::mul(r, a, b);
     }
 }
 
 /// `r = a · a`, by the transform that takes an operand of this length.
-fn transform_square(r: &mut [u64], a: &[u64]) {
+fn transform_square(r: &mut [u64], a: &[u64])
+    requires room { length r.old ≡ length a.now + length a.now }
+    ensures square { Squares a.now r.new }
+{
     if lanes::takes(a.len(), a.len()) {
-        lanes::product(r, a, None);
+        lanes::sqr(r, a);
     } else {
         ntt::sqr(r, a);
     }
 }
 
 /// `r = a · b`, by the recursion. The scratch is at least `scratch_len` of the longer operand.
-pub(crate) fn mul_rec(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
+pub(crate) fn mul_rec(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
     let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
     if b.len() < KARATSUBA_THRESHOLD {
         mul_basecase(r, a, b);
@@ -104,7 +113,10 @@ pub(crate) fn mul_rec(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) 
 }
 
 /// `r = a · a`, by the recursion.
-pub(crate) fn sqr_rec(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
+pub(crate) fn sqr_rec(r: &mut [u64], a: &[u64], scratch: &mut [u64])
+    requires room { length r.old ≡ length a.now + length a.now }
+    ensures square { Squares a.now r.new }
+{
     if a.len() < SQR_KARATSUBA_THRESHOLD {
         sqr_basecase(r, a);
     } else if transforms(a, a, SQR_NTT_THRESHOLD) {
@@ -163,6 +175,7 @@ pub fn sqr_into(r: &mut [u64], a: &[u64])
 
 /// The product, with as many limbs as `a` and `b` together.
 pub fn mul(a: &[u64], b: &[u64]) -> Vec<u64>
+    ensures room { length result ≡ length a.now + length b.now }
     ensures product { Multiplies a.now b.now result }
 {
     let mut r = vec![0; a.len() + b.len()];

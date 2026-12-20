@@ -1,0 +1,258 @@
+-- Whole numbers in doubles, and what the transform's arithmetic does to them modulo a prime.
+
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌^◌
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg, Held-two^, add_good, mul_add_good, mul_good, sub_good
+from RattleFloats.Proofs.Exact use //_same, Multiple, fl_of_Multiple
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Proofs.Held use Held, Multiple-fl_at, Multiple_above, fl_reaches
+from RattleFloats.Proofs.Rounding use fl-fl, fl_error, fl_error_in_binade
+from RattleFloats.Support.Numbers use pow_pos
+from RattleFloats.Value use fl, step, val
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use nat-add, nat-mul, nat_mono, ℚ_algebra
+from reals.Solver.Order use abs-mul, abs-≤, abs_nonneg, mul_cancel, neg-≤-abs, ≤-abs
+from native.List use get_elem?
+from std.List use List
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- A whole number, of either sign.
+abbrev pub Whole : ℚ → Type 0
+Whole x = (p : ℕ) × (n : ℕ) × (x ≡ nat p - nat n)
+
+-- `x` and `y` differ by a whole number of times `m`.
+abbrev pub Alike : (m : ℕ) (x y : ℚ) → Type 0
+Alike m x y = (p : ℕ) × (n : ℕ) × (x ≡ y + (nat p - nat n) * nat m)
+
+one : step binary64 1074 ≡ 𝟙
+one = //_same _ _ _ _ (pow_pos 1074) omega omega
+
+steps : (x : ℚ) → Whole x → Multiple binary64 1074 x
+steps x (p , n , is) = (p, n, lin (is & multiple (nat p - nat n) one) (reify atom) unfold follows in tt)
+
+-- A whole number below 2^53 is not rounded.
+pub whole_stays : (x : ℚ) → Whole x → abs x < nat (2 ^ 53) → fl binary64 x ≡ x
+whole_stays x whole small =
+    fl_of_Multiple binary64 1074 x (steps x whole)
+      (lin (small & multiple (nat (2 ^ 53)) one) (reify atom) unfold follows in tt)
+
+pub sides : (x : ℚ) → (x ≤ abs x) × (neg x ≤ abs x)
+sides x = (≤-abs ℚ_algebra x, neg-≤-abs ℚ_algebra x)
+
+pub whole_of_steps : (x : ℚ) → Multiple binary64 1074 x → Whole x
+whole_of_steps x (p , n , is) = (p, n, lin (is & multiple (nat p - nat n) one) (reify atom) unfold follows in tt)
+
+-- From 2^52 to 2^53 a double is a whole number, and the nearest one.
+pub rounds_whole :
+    (x : ℚ) → nat (2 ^ 52) ≤ x → x < nat (2 ^ 53) →
+    Whole (fl binary64 x) × (abs (fl binary64 x - x) ≤ 1 // 2)
+rounds_whole x least most =
+    let c = nat (2 ^ 52) in
+    let size : abs x ≤ x = abs-≤ ℚ_algebra _ _ (lin least (reify atom) unfold follows in tt) (lin least (reify atom) unfold follows in tt) in
+    let held : Held binary64 c = Held-two^ 52 in
+    let reaches = fl_reaches binary64 c x held (lin (least & sides x) (reify atom) unfold follows in tt) in
+    let (below, above) = fl_error_in_binade binary64 1074 x (lin (most & size & multiple (nat (2 ^ 53)) one) (reify atom) unfold follows in tt) in
+    (whole_of_steps _ (Multiple_above binary64 1074 _ (fl-fl binary64 x)
+        (lin (reaches & multiple c one) (reify atom) unfold follows in tt)),
+      abs-≤ ℚ_algebra _ _ (lin (below & above & one) (reify atom) unfold follows in tt)
+        (lin (below & above & one) (reify atom) unfold follows in tt))
+
+-- ---- Whole numbers stay whole
+
+pub whole-add : (x y : ℚ) → Whole x → Whole y → Whole (x + y)
+whole-add x y (p , n , u) (q , m , v) =
+    (N.◌+◌ p q, N.◌+◌ n m, lin (u & v & nat-add p q & nat-add n m) (reify atom) unfold follows in tt)
+
+pub whole-neg : (x : ℚ) → Whole x → Whole (neg x)
+whole-neg x (p , n , u) = (n, p, lin u (reify atom) unfold follows in tt)
+
+pub whole-sub : (x y : ℚ) → Whole x → Whole y → Whole (x - y)
+whole-sub x y (p , n , u) (q , m , v) =
+    (N.◌+◌ p m, N.◌+◌ n q, lin (u & v & nat-add p m & nat-add n q) (reify atom) unfold follows in tt)
+
+pub whole-mul : (x y : ℚ) → Whole x → Whole y → Whole (x * y)
+whole-mul x y (p , n , u) (q , m , v) =
+    (N.◌+◌ (N.◌*◌ p q) (N.◌*◌ n m), N.◌+◌ (N.◌*◌ p m) (N.◌*◌ n q),
+      lin (multiple y u & multiple (nat p - nat n) v
+        & nat-add (N.◌*◌ p q) (N.◌*◌ n m) & nat-add (N.◌*◌ p m) (N.◌*◌ n q)
+        & nat-mul p q & nat-mul n m & nat-mul p m & nat-mul n q) (reify atom) unfold follows in tt)
+
+pub whole-nat : (n : ℕ) → Whole (nat n)
+whole-nat n = (n, 0, ring (reify atom) unfold alike in tt)
+
+whole-fl : (x : ℚ) → Whole x → Whole (fl binary64 x)
+whole-fl x w = whole_of_steps _ (Multiple-fl_at binary64 1074 x (steps x w))
+
+within : (x b : ℚ) → x ≤ b → neg x ≤ b → abs x ≤ b
+within x b = abs-≤ ℚ_algebra x b
+
+smaller : (x b c : ℚ) → abs x ≤ b → b ≤ c → abs x ≤ c
+smaller x b c h k = lin (h & k) (reify atom) unfold follows in tt
+
+-- ---- Products and quotients of bounds
+
+cancel : (x c M : ℚ) → nat (2 ^ 49) ≤ M → x * M ≤ c * M → x ≤ c
+cancel x c M positive h = mul_cancel ℚ_algebra x c M (lin positive (reify atom) unfold follows in tt) h
+
+product-size : (x e b : ℚ) → abs e ≤ b → abs (x * e) ≤ b * abs x
+product-size x e b small =
+    lin (abs-mul ℚ_algebra x e & small ✕ abs_nonneg ℚ_algebra x) (reify atom) unfold follows in tt
+
+-- ---- The arithmetic of one lane modulo `m`, a number below 15/16 of 2^50
+
+pub record Lane (m : ℕ) (minus inverse rounder : Float) : Type 0 where
+  pub size : N.◌≤◌ m (15 N.* 2 ^ 46)
+  pub least : N.◌≤◌ (2 ^ 49) m
+  pub minus-good : Good minus
+  pub minus-is : val minus ≡ neg (nat m)
+  pub inverse-good : Good inverse
+  pub inverse-near : abs (val inverse * nat m - 𝟙) ≤ 1 // (2 ^ 53)
+  pub rounder-good : Good rounder
+  pub rounder-is : val rounder ≡ nat (3 N.* 2 ^ 51)
+
+-- The number nearest to `h / m`, or one as good.
+pub nearest-quotient :
+    (m : ℕ) (minus inverse rounder h : Float) → Lane m minus inverse rounder → Good h →
+    abs (val h) ≤ nat m * nat (2 ^ 51 N.- 2 ^ 46) →
+    let q = F.sub binary64 (F.mul_add binary64 h inverse rounder) rounder in
+    Good q × Whole (val q) × (abs (val q) ≤ nat (2 ^ 51)) × (abs (val h - val q * nat m) ≤ 1 // 2 * nat m + 1 // (2 ^ 53) * abs (val h))
+nearest-quotient m minus inverse rounder h lane H small =
+    let y = val h * val inverse in
+    let M = nat m in
+    let K = nat (2 ^ 51 N.- 2 ^ 46) in
+    let e = val inverse * M - 𝟙 in
+    let positive : nat (2 ^ 49) ≤ M = nat_mono _ _ lane.least in
+    let (h-up, h-down) = sides (val h) in
+    let near = lane.inverse-near in
+    let (up, down) = sides (val h * e) in
+    let turn = product-size (val h) e _ near in
+    let whole : y * M ≡ val h + val h * e = ring (reify atom) unfold alike in tt in
+    let y-up : y ≤ nat (2 ^ 51 N.- 1) = cancel y (nat (2 ^ 51 N.- 1)) M positive
+        (lin (whole & up & turn & h-up & small & positive) (reify atom) unfold follows in tt) in
+    let y-down : neg y ≤ nat (2 ^ 51 N.- 1) = cancel (neg y) (nat (2 ^ 51 N.- 1)) M positive
+        (lin (whole & down & turn & h-down & small & positive) (reify atom) unfold follows in tt) in
+    let x = y + val rounder in
+    let R = lane.rounder-is in
+    let (T-whole, T-near) = rounds_whole x (lin (y-down & R) (reify atom) unfold follows in tt)
+        (lin (y-up & R) (reify atom) unfold follows in tt) in
+    let (T-good, T-is) = mul_add_good h inverse rounder H lane.inverse-good lane.rounder-good
+        (within _ _ (lin (y-up & R) (reify atom) unfold follows in tt) (lin (y-down & R) (reify atom) unfold follows in tt)) in
+    let t = fl binary64 x in
+    let (t-up, t-down) = sides (t - x) in
+    let q-whole : Whole (t - val rounder) = whole-sub _ _ T-whole (subst Whole (sym R) (whole-nat _)) in
+    let q-size : abs (t - val rounder) ≤ nat (2 ^ 51) = within _ _
+        (lin (t-up & T-near & y-up) (reify atom) unfold follows in tt) (lin (t-down & T-near & y-down) (reify atom) unfold follows in tt) in
+    let taken : val (F.mul_add binary64 h inverse rounder) - val rounder ≡ t - val rounder = ap (λ (z : ℚ). z - val rounder) T-is in
+    let (Q-good, Q-is) = sub_good _ rounder T-good lane.rounder-good
+        (subst (λ (z : ℚ). abs z ≤ nat (2 ^ 1020)) (sym taken) (lin q-size (reify atom) unfold follows in tt)) in
+    let is : val (F.sub binary64 (F.mul_add binary64 h inverse rounder) rounder) ≡ t - val rounder =
+        Q-is ∙ ap (fl binary64) taken ∙ whole_stays _ q-whole (lin q-size (reify atom) unfold follows in tt) in
+    let up' : t - x ≤ 1 // 2 = lin (t-up & T-near) (reify atom) unfold follows in tt in
+    let down' : neg (t - x) ≤ 1 // 2 = lin (t-down & T-near) (reify atom) unfold follows in tt in
+    let positive' : 𝟘 ≤ M = lin positive (reify atom) unfold follows in tt in
+    (Q-good, subst Whole (sym is) q-whole, subst (λ (z : ℚ). abs z ≤ nat (2 ^ 51)) (sym is) q-size,
+      subst (λ (z : ℚ). abs (val h - z * M) ≤ 1 // 2 * M + 1 // (2 ^ 53) * abs (val h)) (sym is)
+        (within _ _
+          (lin (whole & down & turn & down' ✕ positive' & positive) (reify atom) unfold follows in tt)
+          (lin (whole & up & turn & up' ✕ positive' & positive) (reify atom) unfold follows in tt)))
+
+-- `x` less `q` times the modulus, in one fused step.
+pub take-multiple :
+    (m : ℕ) (minus inverse rounder q x : Float) → Lane m minus inverse rounder → Good q → Good x → Whole (val q) → Whole (val x) →
+    abs (val x - val q * nat m) ≤ nat (2 ^ 52) →
+    let r = F.mul_add binary64 q minus x in
+    Good r × (val r ≡ val x - val q * nat m)
+take-multiple m minus inverse rounder q x lane Q X q-whole x-whole small =
+    let same : val q * val minus + val x ≡ val x - val q * nat m =
+        lin (multiple (val q) lane.minus-is) (reify atom) unfold follows in tt in
+    let (G, is) = mul_add_good q minus x Q lane.minus-good X
+        (subst (λ (z : ℚ). abs z ≤ nat (2 ^ 1020)) (sym same) (lin small (reify atom) unfold follows in tt)) in
+    (G, is ∙ ap (fl binary64) same
+      ∙ whole_stays _ (whole-sub _ _ x-whole (whole-mul _ _ q-whole (whole-nat m))) (lin small (reify atom) unfold follows in tt))
+
+alike-of : (m : ℕ) (x q : ℚ) → Whole q → Alike m (x - q * nat m) x
+alike-of m x q (p , n , is) = (n, p, lin (multiple (nat m) is) (reify atom) unfold follows in tt)
+
+-- A lane of `Lanes::reduce`.
+pub reduces :
+    (m : ℕ) (minus inverse rounder x : Float) → Lane m minus inverse rounder → Good x → Whole (val x) →
+    abs (val x) ≤ nat m * nat (2 ^ 51 N.- 2 ^ 46) →
+    let q = F.sub binary64 (F.mul_add binary64 x inverse rounder) rounder in
+    let r = F.mul_add binary64 q minus x in
+    Good r × Whole (val r) × Alike m (val r) (val x) × (abs (val r) ≤ 1 // 2 * nat m + 1 // (2 ^ 53) * abs (val x))
+reduces m minus inverse rounder x lane X x-whole small =
+    let (Q, q-whole, q-size, near) = nearest-quotient m minus inverse rounder x lane X small in
+    let top : nat m ≤ nat (15 N.* 2 ^ 46) = nat_mono _ _ lane.size in
+    let q = F.sub binary64 (F.mul_add binary64 x inverse rounder) rounder in
+    let (G, is) = take-multiple m minus inverse rounder q x lane Q X q-whole x-whole
+        (lin (near & small & top) (reify atom) unfold follows in tt) in
+    (G, subst Whole (sym is) (whole-sub _ _ x-whole (whole-mul _ _ q-whole (whole-nat m))),
+      subst (λ (z : ℚ). Alike m z (val x)) (sym is) (alike-of m (val x) (val q) q-whole),
+      subst (λ (z : ℚ). abs z ≤ 1 // 2 * nat m + 1 // (2 ^ 53) * abs (val x)) (sym is) near)
+
+-- A lane of `Lanes::mul`.
+pub multiplies :
+    (m : ℕ) (minus inverse rounder a b : Float) → Lane m minus inverse rounder → Good a → Good b → Whole (val a) → Whole (val b) →
+    abs (val a * val b) ≤ nat m * nat (2 ^ 51 N.- 2 ^ 47) →
+    let h = F.mul binary64 a b in
+    let low = F.mul_add binary64 a b (F.neg h) in
+    let q = F.sub binary64 (F.mul_add binary64 h inverse rounder) rounder in
+    let r = F.add binary64 (F.mul_add binary64 q minus h) low in
+    Good r × Whole (val r) × Alike m (val r) (val a * val b)
+    × (abs (val r) ≤ 1 // 2 * nat m + 1 // (2 ^ 52) * abs (val a * val b) + 𝟙)
+multiplies m minus inverse rounder a b lane A B a-whole b-whole small =
+    let M = nat m in
+    let x = val a * val b in
+    let h = F.mul binary64 a b in
+    let top : M ≤ nat (15 N.* 2 ^ 46) = nat_mono _ _ lane.size in
+    let least : nat (2 ^ 49) ≤ M = nat_mono _ _ lane.least in
+    let x-whole = whole-mul _ _ a-whole b-whole in
+    let (H, h-is) = mul_good a b A B (lin (small & top) (reify atom) unfold follows in tt) in
+    let h-whole : Whole (val h) = subst Whole (sym h-is) (whole-fl x x-whole) in
+    let (below, above) = fl_error binary64 x in
+    let (x-up, x-down) = sides x in
+    let e = 1 // (2 ^ 53) * abs x + 1 // (2 ^ 1075) in
+    let off : abs (x - val h) ≤ e = within _ _
+        (lin (below & above & h-is) (reify atom) unfold follows in tt) (lin (below & above & h-is) (reify atom) unfold follows in tt) in
+    let (off-up, off-down) = sides (x - val h) in
+    let h-size : abs (val h) ≤ abs x + e = within _ _
+        (lin (off & off-down & x-up) (reify atom) unfold follows in tt) (lin (off & off-up & x-down) (reify atom) unfold follows in tt) in
+    let (N', n-is) = Good-neg h H in
+    let same : x + val (F.neg h) ≡ x - val h = lin n-is (reify atom) unfold follows in tt in
+    let (L, l-is) = mul_add_good a b (F.neg h) A B N'
+        (subst (λ (z : ℚ). abs z ≤ nat (2 ^ 1020)) (sym same) (lin (off & small & top) (reify atom) unfold follows in tt)) in
+    let low-whole = whole-sub _ _ x-whole h-whole in
+    let low-is = l-is ∙ ap (fl binary64) same
+        ∙ whole_stays _ low-whole (lin (off & small & top) (reify atom) unfold follows in tt) in
+    let (Q, q-whole, q-size, near) = nearest-quotient m minus inverse rounder h lane H
+        (lin (h-size & small & least) (reify atom) unfold follows in tt) in
+    let q = F.sub binary64 (F.mul_add binary64 h inverse rounder) rounder in
+    let (R1, r1-is) = take-multiple m minus inverse rounder q h lane Q H q-whole h-whole
+        (lin (near & h-size & small & top) (reify atom) unfold follows in tt) in
+    let total = x - val q * M in
+    let sum : val (F.mul_add binary64 q minus h) + val (F.mul_add binary64 a b (F.neg h)) ≡ total =
+        lin (r1-is & low-is) (reify atom) unfold follows in tt in
+    let (near-up, near-down) = sides (val h - val q * M) in
+    let size : abs total ≤ 1 // 2 * M + 1 // (2 ^ 52) * abs x + 𝟙 = within _ _
+        (lin (near & near-up & off & off-up & h-size & small & top) (reify atom) unfold follows in tt)
+        (lin (near & near-down & off & off-down & h-size & small & top) (reify atom) unfold follows in tt) in
+    let total-whole = whole-sub _ _ x-whole (whole-mul _ _ q-whole (whole-nat m)) in
+    let (R, r-is) = add_good _ _ R1 L
+        (subst (λ (z : ℚ). abs z ≤ nat (2 ^ 1020)) (sym sum) (lin (size & small & top) (reify atom) unfold follows in tt)) in
+    let is = r-is ∙ ap (fl binary64) sum ∙ whole_stays _ total-whole (lin (size & small & top) (reify atom) unfold follows in tt) in
+    (R, subst Whole (sym is) total-whole, subst (λ (z : ℚ). Alike m z x) (sym is) (alike-of m x (val q) q-whole),
+      subst (λ (z : ℚ). abs z ≤ 1 // 2 * M + 1 // (2 ^ 52) * abs x + 𝟙) (sym is) size)
+
+-- ---- Vectors
+
+-- Every lane is a whole number, of size at most `b`.
+abbrev pub Residues : (b : ℚ) (v : List Float) → Type 0
+Residues b v = (i : ℕ) (x : Float) → get_elem? v i ≡ some x → Good x × Whole (val x) × (abs (val x) ≤ b)
+
+-- Lane by lane, `r` is what `f` makes of `a` and `b`, but for multiples of `m`.
+abbrev pub AlikeEach : (m : ℕ) (f : ℚ → ℚ → ℚ) (a b r : List Float) → Type 0
+AlikeEach m f a b r =
+    (i : ℕ) (x y z : Float) → get_elem? a i ≡ some x → get_elem? b i ≡ some y → get_elem? r i ≡ some z → Alike m (val z) (f (val x) (val y))

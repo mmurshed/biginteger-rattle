@@ -5,27 +5,45 @@
 
 #![dialect(Rust)]
 
+use limbs::exact::{add, subtract};
 use crate::{mul_rec, sqr_rec};
 use core::cmp::Ordering;
 use limbs::{add_assign, clear, compare, copy, increment, significant, sub_assign, sub_n};
 
+ghost { from Rattle.bigspec.specs use Multiplies, Squares, radix, value };
+ghost { from native.List use take, drop };
+
 /// `d = |x - y|`, where `y` is no longer than `x`. Returns whether `x` is the smaller.
-fn difference(d: &mut [u64], x: &[u64], y: &[u64]) -> bool {
+fn difference(d: &mut [u64], x: &[u64], y: &[u64]) -> bool
+    requires lengths { length x.now ≡ length d.old }
+    ensures size { cond result (value d.new + value x.now) (value d.new + value y.now) ≡ cond result (value y.now) (value x.now) }
+{
     let n = y.len();
     if significant(&x[n..]) == 0 && compare(&x[..n], y) == Ordering::Less {
-        sub_n(&mut d[..n], y, &x[..n]);
-        clear(&mut d[n..]);
+        let (low, high) = d.split_at_mut(n);
+        let borrow = sub_n(low, y, &x[..n]);
+        clear(high);
+        assert!(borrow == 0);
         true
     } else {
         copy(d, x);
-        sub_assign(d, y);
+        subtract(d, y);
         false
     }
 }
 
 /// `r = low + middle·x + high·x²`, where `r` holds `low` and `high` side by side at `2·half`, and
 /// `sum` holds `low + high` less the third product when `subtract`, and plus it otherwise.
-fn recombine(r: &mut [u64], half: usize, sum: &mut [u64], third: &[u64], subtract: bool) {
+fn recombine(r: &mut [u64], half: usize, sum: &mut [u64], third: &[u64], subtract: bool)
+    requires sum { length sum.old ≡ 2 * half }
+    requires third { length third.now ≤ 2 * half }
+    requires high { length r.old ≤ 4 * half }
+    ensures put_together {
+        value r.new + cond subtract (value third.now * radix half) 0
+        ≡ value r.old + (value (take (2 * half) r.old) + value (drop (2 * half) r.old)) * radix half
+            + cond subtract 0 (value third.now * radix half)
+    }
+{
     let (low, high) = r.split_at(2 * half);
     copy(sum, low);
     let mut carry = add_assign(sum, high);
@@ -34,13 +52,20 @@ fn recombine(r: &mut [u64], half: usize, sum: &mut [u64], third: &[u64], subtrac
     } else {
         carry += add_assign(sum, third);
     }
-    let over = add_assign(&mut r[half..], sum);
-    let top = increment(&mut r[3 * half..], carry);
-    assert!(over == 0 && top == 0);
+    let (_, upper) = r.split_at_mut(half);
+    assert!(sum.len() <= upper.len());
+    add(upper, sum);
+    let (_, top) = r.split_at_mut(3 * half);
+    let over = increment(top, carry);
+    assert!(over == 0);
 }
 
 /// `r = a · b`, where `a` is the longer and `b` has more than half its limbs.
-pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
+pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    requires longer { length b.now ≤ length a.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
     let half = (a.len() + 1) / 2;
     let (a0, a1) = a.split_at(half);
     let (b0, b1) = b.split_at(half);
@@ -57,7 +82,10 @@ pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
 }
 
 /// `r = a · a`.
-pub(crate) fn sqr(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
+pub(crate) fn sqr(r: &mut [u64], a: &[u64], scratch: &mut [u64])
+    requires room { length r.old ≡ length a.now + length a.now }
+    ensures square { Squares a.now r.new }
+{
     let half = (a.len() + 1) / 2;
     let (a0, a1) = a.split_at(half);
     let (work, rest) = scratch.split_at_mut(4 * half);
@@ -72,7 +100,10 @@ pub(crate) fn sqr(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
 }
 
 /// `r = a · b`, where `b` has at most half the limbs of `a`: one product for each piece of `a` as long as `b`.
-pub(crate) fn unbalanced(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
+pub(crate) fn unbalanced(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
     clear(r);
     let (product, rest) = scratch.split_at_mut(2 * b.len());
     let mut at = 0;
@@ -80,8 +111,8 @@ pub(crate) fn unbalanced(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64
         let size = b.len().min(a.len() - at);
         let piece = &mut product[..size + b.len()];
         mul_rec(piece, &a[at..at + size], b, rest);
-        let over = add_assign(&mut r[at..], piece);
-        assert!(over == 0);
+        let (_, upper) = r.split_at_mut(at);
+        add(upper, piece);
         at += size;
     }
 }

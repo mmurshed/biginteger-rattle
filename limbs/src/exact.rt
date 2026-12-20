@@ -1,0 +1,54 @@
+//! The limb kernels where nothing may carry out: each panics if something does, so that what it
+//! leaves is the whole number.
+
+use crate::{add_assign, shl_assign, shr_assign, sub_assign, sub_n};
+
+ghost { from Rattle.bigspec.specs use value };
+
+/// `r = r + a`.
+#[partial]
+pub fn add(r: &mut [u64], a: &[u64])
+    requires shorter { length a.now ≤ length r.old }
+    ensures sum { value r.new ≡ value r.old + value a.now }
+{
+    let over = add_assign(r, a);
+    assert!(over == 0);
+}
+
+/// `r = r - a`.
+#[partial]
+pub fn subtract(r: &mut [u64], a: &[u64])
+    requires shorter { length a.now ≤ length r.old }
+    ensures difference { value r.new + value a.now ≡ value r.old }
+{
+    let borrow = sub_assign(r, a);
+    assert!(borrow == 0);
+}
+
+/// `r = a - b`.
+#[partial]
+pub fn take_from(r: &mut [u64], a: &[u64], b: &[u64])
+    requires lengths { (length a.now ≡ length r.old) × (length b.now ≡ length r.old) }
+    ensures difference { value r.new + value b.now ≡ value a.now }
+{
+    let borrow = sub_n(r, a, b);
+    assert!(borrow == 0);
+}
+
+/// `r = 2·r`.
+#[partial]
+pub fn double(r: &mut [u64])
+    ensures product { value r.new ≡ 2 * value r.old }
+{
+    let over = shl_assign(r, 1);
+    assert!(over == 0);
+}
+
+/// `r = r / 2`, where `r` is even.
+#[partial]
+pub fn halve(r: &mut [u64])
+    ensures quotient { 2 * value r.new ≡ value r.old }
+{
+    let left = shr_assign(r, 1);
+    assert!(left == 0);
+}

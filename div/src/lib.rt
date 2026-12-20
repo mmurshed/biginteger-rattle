@@ -17,7 +17,7 @@ mod schoolbook;
 use core::cmp::Ordering;
 use limbs::{add_assign, compare, copy, decrement, shl, shr, significant, sub_assign};
 
-ghost { from Rattle.bigspec.specs use Divides, DividesExactly, value };
+ghost { from Rattle.bigspec.specs use Divides, DividesExactly, radix, value };
 
 pub use schoolbook::divide_1;
 
@@ -60,7 +60,10 @@ fn choose(algorithm: Algorithm, quotient: usize, divisor: usize) -> Algorithm {
 /// The quotient goes to `q`, and the remainder is left in the low limbs of `a` with zeros above it.
 ///
 /// `kept` is the reciprocal of `d` if the caller has it, and is empty otherwise.
-pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64], algorithm: Algorithm, kept: &[u64]) {
+pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64], algorithm: Algorithm, kept: &[u64])
+    requires lengths { length a.old ≡ length q.old + length d.now }
+    ensures kept { value a.old ≡ value q.new * value d.now + value a.new }
+{
     let n = d.len();
     let choice = if !kept.is_empty() && q.len() >= n { Algorithm::Newton } else { choose(algorithm, q.len(), n) };
     if choice == Algorithm::Schoolbook {
@@ -88,7 +91,10 @@ pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64], algorithm: Algorit
 }
 
 /// `divide`, for a quotient no longer than the divisor.
-fn piece(q: &mut [u64], a: &mut [u64], d: &[u64], choice: Algorithm, reciprocal: &[u64]) {
+fn piece(q: &mut [u64], a: &mut [u64], d: &[u64], choice: Algorithm, reciprocal: &[u64])
+    requires lengths { length a.old ≡ length q.old + length d.now }
+    ensures kept { value a.old ≡ value q.new * value d.now + value a.new }
+{
     let n = d.len();
     if q.len() == n && choice == Algorithm::Newton {
         newton::divide(q, a, d, reciprocal);
@@ -106,7 +112,10 @@ fn piece(q: &mut [u64], a: &mut [u64], d: &[u64], choice: Algorithm, reciprocal:
 ///
 /// The quotient of the top limbs of both is the quotient or a little above it, since the divisor's top
 /// bit is set. One product with the divisor's other limbs then gives the remainder.
-fn tops(q: &mut [u64], a: &mut [u64], d: &[u64]) {
+fn tops(q: &mut [u64], a: &mut [u64], d: &[u64])
+    requires lengths { length a.old ≡ length q.old + length d.now }
+    ensures kept { value a.old ≡ value q.new * value d.now + value a.new }
+{
     let n = d.len();
     if q.len() < 2 {
         schoolbook::divide(q, a, d);
@@ -117,33 +126,54 @@ fn tops(q: &mut [u64], a: &mut [u64], d: &[u64]) {
     if compare(&a[n..], d_high) != Ordering::Less {
         // The tops are equal, so the guess is the largest quotient, all ones: a - (x - 1)·d, where
         // x is one above it.
-        let mut i = 0;
-        while i < q.len() {
-            q[i] = !0;
-            i += 1;
-        }
+        fill_ones(q);
         let borrow = sub_assign(&mut a[q.len()..], d);
         let carry = add_assign(a, d);
-        let mut negative = borrow - carry;
-        while negative != 0 {
-            decrement(q, 1);
-            negative -= add_assign(a, d);
-        }
+        correct(q, a, d, borrow - carry);
         return;
     }
     divide(q, &mut a[low..], d_high, Algorithm::Auto, &[]);
     let product = mul::mul(q, d_low);
-    let mut negative = sub_assign(&mut a[..n], &product);
-    while negative != 0 {
-        decrement(q, 1);
-        negative -= add_assign(&mut a[..n], d);
+    let left = &mut a[..n];
+    let negative = sub_assign(left, &product);
+    correct(q, left, d, negative);
+}
+
+/// Sets every bit.
+fn fill_ones(q: &mut [u64])
+    ensures ones { value q.new + 1 ≡ radix (length q.old) }
+{
+    let mut i = 0;
+    while i < q.len() {
+        q[i] = !0;
+        i += 1;
+    }
+}
+
+/// Takes ones from a quotient that is too large, each for one divisor more in `a`, until `a` has
+/// carried out the `negative` that it borrowed.
+fn correct(q: &mut [u64], a: &mut [u64], d: &[u64], negative: u64)
+    requires shorter { length d.now ≤ length a.old }
+    ensures kept {
+        value q.new * value d.now + value a.new + negative * radix (length a.old) ≡ value q.old * value d.now + value a.old
+    }
+{
+    let mut left = negative;
+    while left != 0 {
+        let under = decrement(q, 1);
+        assert!(under == 0);
+        left -= add_assign(a, d);
     }
 }
 
 /// The quotient and the remainder by a divisor that is shifted so that its top bit is set, with the
 /// reciprocal of that if the caller has it. `a` is the dividend as it was given, without zero limbs on
 /// top, and no shorter than the divisor, which has at least two limbs.
-fn divide_shifted(a: &[u64], d: &[u64], shift: u32, algorithm: Algorithm, kept: &[u64]) -> (Vec<u64>, Vec<u64>) {
+fn divide_shifted(a: &[u64], d: &[u64], shift: u32, algorithm: Algorithm, kept: &[u64]) -> (Vec<u64>, Vec<u64>)
+    requires count { shift < 64 }
+    ensures kept { value a.now * 2 ^ shift ≡ value result.0 * value d.now + value result.1 * 2 ^ shift }
+    ensures less { value result.1 * 2 ^ shift < value d.now }
+{
     let mut u = vec![0; a.len() + 1];
     if shift == 0 {
         copy(&mut u[..a.len()], a);
@@ -152,23 +182,37 @@ fn divide_shifted(a: &[u64], d: &[u64], shift: u32, algorithm: Algorithm, kept: 
     }
     let mut q = vec![0; a.len() - d.len() + 1];
     divide(&mut q, &mut u, d, algorithm, kept);
+    // Every algorithm keeps the dividend and the remainder in step, and this is where the remainder is
+    // seen to be in range.
+    let (left, above) = u.split_at(d.len());
+    assert!(significant(above) == 0);
+    match compare(left, d) {
+        Ordering::Less => {}
+        _ => panic!("the remainder is too large"),
+    }
     let mut r = vec![0; d.len()];
     if shift == 0 {
-        copy(&mut r, &u[..d.len()]);
+        copy(&mut r, left);
     } else {
-        shr(&mut r, &u[..d.len()], shift);
+        let out = shr(&mut r, left, shift);
+        assert!(out == 0);
     }
     (q, r)
 }
 
 /// The divisor shifted so that its top bit is set, and by how many bits.
-fn shifted(b: &[u64]) -> (Vec<u64>, u32) {
+fn shifted(b: &[u64]) -> (Vec<u64>, u32)
+    ensures product { value result.0 ≡ value b.now * 2 ^ result.1 }
+    ensures count { result.1 < 64 }
+{
     let shift = b[b.len() - 1].leading_zeros();
+    assert!(shift < 64);
     let mut d = vec![0; b.len()];
     if shift == 0 {
         copy(&mut d, b);
     } else {
-        shl(&mut d, b, shift);
+        let over = shl(&mut d, b, shift);
+        assert!(over == 0);
     }
     (d, shift)
 }
@@ -214,6 +258,9 @@ pub struct Divider {
     shifted: Vec<u64>,
     shift: u32,
     reciprocal: Vec<u64>,
+    ghost top: { radix (length divisor) ≤ 2 ^ 64 * value divisor },
+    ghost scaled: { (length divisor ≡ 1) ⊎ (value shifted ≡ value divisor * 2 ^ shift) },
+    ghost count: { shift < 64 },
 }
 
 impl Divider {
@@ -275,11 +322,13 @@ pub fn div_exact(a: &[u64], b: &[u64]) -> Vec<u64>
     let a = &a[zeros..];
     let b = &b[zeros..];
     let bits = b[0].trailing_zeros();
+    assert!(bits < 64);
     if bits == 0 {
         return exact::divide(a, b);
     }
     let mut odd = vec![0; b.len()];
-    shr(&mut odd, b, bits);
+    let out = shr(&mut odd, b, bits);
+    assert!(out == 0);
     let mut rest = vec![0; a.len()];
     shr(&mut rest, a, bits);
     // The shift may have emptied the top limb of either.

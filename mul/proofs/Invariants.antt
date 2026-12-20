@@ -1,0 +1,24 @@
+-- The invariants are the hypotheses of the laws in `specs/`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌≤◌
+from Rattle.bigspec.specs use radix, value
+from Rattle.mul.crate.given {𝓁} use karatsuba-unbalanced-given, toom3-div_exact_3-given
+from native.List use drop, length, take
+from std.Path use ◌≡◌
+
+abbrev pub karatsuba-unbalanced : karatsuba-unbalanced-given
+karatsuba-unbalanced = record {
+  loop-at = λ now.
+      (now.at ≤ length now.a.now) × (value now.r.old ≡ value (take now.at now.a.now) * value now.b.now);
+}
+
+abbrev pub toom3-div_exact_3 : toom3-div_exact_3-given
+toom3-div_exact_3 = record {
+  loop-i = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (drop now.i now.r.old ≡ drop now.i now.args.r.old)
+      × (3 * value (take now.i now.r.old) ≡ value (take now.i now.args.r.old) + now.borrow * radix now.i);
+}

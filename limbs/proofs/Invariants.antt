@@ -87,13 +87,13 @@ sub_same = record {
 
 abbrev pub compare : compare-given
 compare = record {
-  limbs = λ now. now.i ≤ length now.a.now;
+  limbs = λ now. (now.i ≤ length now.a.now) × (value (drop now.i now.a.now) ≡ value (drop now.i now.b.now));
   limbs-measure = λ now. now.i;
 }
 
 abbrev pub significant : significant-given
 significant = record {
-  limbs = λ now. now.length ≤ length now.a.now;
+  limbs = λ now. (now.length ≤ length now.a.now) × (value (take now.length now.a.now) ≡ value now.a.now);
   limbs-measure = λ now. now.length;
 }
 

@@ -22,6 +22,8 @@ use std::simd::prelude::*;
 use std::simd::{simd_swizzle, StdFloat};
 use std::sync::Arc;
 
+ghost { from Rattle.bigspec.specs use Multiplies, Squares, value };
+
 /// Primes that are 1 more than a multiple of 2^26, each with a generator of its group.
 const PRIMES: [(u64, u64); 3] = [(1050501621743617, 5), (1050500883546113, 3), (1050497595211777, 13)];
 /// The inverse of the first prime modulo the second, and those of the first two modulo the third, near zero.
@@ -729,7 +731,7 @@ fn transforms_for(pieces: &[Piece]) -> [Transform; 3] {
 }
 
 /// `r = a · b`, or `a · a` without `b`, where `r` has as many limbs as both and `takes` takes them.
-pub(crate) fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
+fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
     let other = match b {
         Some(b) => b.len(),
         None => a.len(),
@@ -1012,4 +1014,22 @@ fn add_after(r: &mut [u64], line: &[u64], carry: [u64; 3], out: [u64; 3]) -> [u6
     let (low, over) = out[0].carrying_add(0, over);
     let (middle, over) = out[1].carrying_add(0, over);
     [low, middle, out[2] + over as u64]
+}
+
+/// `r = a · b`, where `r` has as many limbs as `a` and `b` together and `takes` takes their lengths.
+pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
+    assert!(takes(a.len(), b.len()));
+    product(r, a, Some(b));
+}
+
+/// `r = a · a`, where `r` has twice as many limbs as `a` and `takes` takes their lengths.
+pub(crate) fn sqr(r: &mut [u64], a: &[u64])
+    requires room { length r.old ≡ length a.now + length a.now }
+    ensures square { Squares a.now r.new }
+{
+    assert!(takes(a.len(), a.len()));
+    product(r, a, None);
 }

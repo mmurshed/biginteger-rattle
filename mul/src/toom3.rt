@@ -8,14 +8,20 @@
 #![dialect(Rust)]
 
 use crate::{mul_rec, sqr_rec};
+use limbs::exact::{add, double, halve, subtract, take_from};
 use core::cmp::Ordering;
-use limbs::{add_assign, clear, compare, copy, shl_assign, shr_assign, significant, sub_assign, sub_n};
+use limbs::{clear, compare, copy, significant};
+
+ghost { from Rattle.bigspec.specs use Multiplies, radix, value };
+ghost { from native.List use drop };
 
 /// The inverse of 3 modulo 2^64.
 const INVERSE_OF_3: u64 = 0xAAAA_AAAA_AAAA_AAAB;
 
 /// `r = r / 3`, where 3 divides `r`.
-fn div_exact_3(r: &mut [u64]) {
+fn div_exact_3(r: &mut [u64])
+    ensures quotient { 3 * value r.new ≡ value r.old }
+{
     let mut borrow = 0;
     let mut i = 0;
     while i < r.len() {
@@ -29,40 +35,64 @@ fn div_exact_3(r: &mut [u64]) {
     assert!(borrow == 0);
 }
 
+/// `r = a`, where `r` may be longer.
+fn set(r: &mut [u64], a: &[u64])
+    ensures same { value r.new ≡ value a.now }
+{
+    let (low, high) = r.split_at_mut(a.len());
+    copy(low, a);
+    clear(high);
+}
+
 /// The values of `x0 + x1·t + x2·t²` at 1, -1 and 2, each of one limb more than a piece. Returns whether
 /// the value at -1 is negative, and `minus` is its size.
-fn evaluate(one: &mut [u64], minus: &mut [u64], two: &mut [u64], x0: &[u64], x1: &[u64], x2: &[u64]) -> bool {
+fn evaluate(one: &mut [u64], minus: &mut [u64], two: &mut [u64], x0: &[u64], x1: &[u64], x2: &[u64]) -> bool
+    requires lengths { (length one.old ≡ length x0.now + 1) × (length minus.old ≡ length x0.now + 1) × (length two.old ≡ length x0.now + 1) }
+    requires pieces { (length x1.now ≡ length x0.now) × (length x2.now ≤ length x0.now) }
+    ensures one { value one.new ≡ value x0.now + value x1.now + value x2.now }
+    ensures minus {
+        value minus.new + cond result (value x0.now + value x2.now) (value x1.now)
+        ≡ cond result (value x1.now) (value x0.now + value x2.now)
+    }
+    ensures two { value two.new ≡ value x0.now + 2 * value x1.now + 4 * value x2.now }
+{
     let piece = x0.len();
     // x0 + x2, which both of the first two values start from.
-    copy(&mut one[..piece], x0);
-    one[piece] = 0;
-    add_assign(one, x2);
+    set(one, x0);
+    add(one, x2);
     let negative = one[piece] == 0 && compare(&one[..piece], x1) == Ordering::Less;
     if negative {
-        sub_n(&mut minus[..piece], x1, &one[..piece]);
-        minus[piece] = 0;
+        set(minus, x1);
+        subtract(minus, one);
     } else {
         copy(minus, one);
-        sub_assign(minus, x1);
+        subtract(minus, x1);
     }
-    add_assign(one, x1);
+    add(one, x1);
     // (x2·2 + x1)·2 + x0.
-    clear(two);
-    copy(&mut two[..x2.len()], x2);
-    shl_assign(two, 1);
-    add_assign(two, x1);
-    shl_assign(two, 1);
-    add_assign(two, x0);
+    set(two, x2);
+    double(two);
+    add(two, x1);
+    double(two);
+    add(two, x0);
     negative
 }
 
-/// `r = r + c·x^place`, where `x` is `piece` limbs and the sum fits.
-fn add_at(r: &mut [u64], at: usize, c: &[u64]) {
-    let over = add_assign(&mut r[at..], &c[..significant(c)]);
-    assert!(over == 0);
+/// `r = r + c·2^(64·at)`, where the sum fits.
+fn add_at(r: &mut [u64], at: usize, c: &[u64])
+    ensures sum { value r.new ≡ value r.old + radix at * value c.now }
+{
+    let count = significant(c);
+    let (_, high) = r.split_at_mut(at);
+    assert!(count <= high.len());
+    add(high, &c[..count]);
 }
 
-fn product(r: &mut [u64], a: &[u64], b: &[u64], square: bool, scratch: &mut [u64]) {
+fn product(r: &mut [u64], a: &[u64], b: &[u64], square: bool, scratch: &mut [u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    requires same { square ≡ true → (length a.now ≡ length b.now) × (value a.now ≡ value b.now) }
+    ensures product { Multiplies a.now b.now r.new }
+{
     if square {
         sqr_rec(r, a, scratch);
     } else {
@@ -70,9 +100,55 @@ fn product(r: &mut [u64], a: &[u64], b: &[u64], square: bool, scratch: &mut [u64
     }
 }
 
+/// The three middle coefficients, from a product's values at 1, -1 and 2, where `low` and `high` are the
+/// first and the last one and `negative` says that the value at -1 is. `minus` gets the second, `one` the
+/// third and `two` the fourth.
+fn coefficients(one: &mut [u64], minus: &mut [u64], two: &mut [u64], low: &[u64], high: &[u64], negative: bool)
+    requires lengths { (length minus.old ≡ length one.old) × (length two.old ≡ length one.old) }
+    requires ends { (length low.now ≤ length one.old) × (length high.now ≤ length one.old) }
+    ensures found {
+        (c1 c2 c3 : ℕ) →
+        value one.old ≡ value low.now + c1 + c2 + c3 + value high.now →
+        value two.old ≡ value low.now + 2 * c1 + 4 * c2 + 8 * c3 + 16 * value high.now →
+        value minus.old + cond negative (value low.now + c2 + value high.now) (c1 + c3)
+            ≡ cond negative (c1 + c3) (value low.now + c2 + value high.now) →
+        (value minus.new ≡ c1) × (value one.new ≡ c2) × (value two.new ≡ c3)
+    }
+{
+    // two = (W(2) - W(-1)) / 3 = c1 + c2 + 3·c3 + 5·c4, and minus = (W(1) - W(-1)) / 2 = c1 + c3
+    if negative {
+        add(two, minus);
+        add(minus, one);
+    } else {
+        subtract(two, minus);
+        let mut difference = vec![0; one.len()];
+        take_from(&mut difference, one, minus);
+        copy(minus, &difference);
+    }
+    div_exact_3(two);
+    halve(minus);
+    // one = W(1) - W(0) = c1 + c2 + c3 + c4
+    subtract(one, low);
+    // two = (two - one) / 2 - 2·c4 = c3
+    subtract(two, one);
+    halve(two);
+    subtract(two, high);
+    subtract(two, high);
+    // one = one - minus - c4 = c2
+    subtract(one, minus);
+    subtract(one, high);
+    // minus = minus - c3 = c1
+    subtract(minus, two);
+}
+
 /// `r = a · b`, where `a` is the longer and `b` has more than two thirds of its limbs. With `square`,
 /// `b` is `a`.
-pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64], square: bool, scratch: &mut [u64]) {
+pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64], square: bool, scratch: &mut [u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    requires longer { length b.now ≤ length a.now }
+    requires same { square ≡ true → a.now ≡ b.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
     let piece = (a.len() + 2) / 3;
     let (a0, rest) = a.split_at(piece);
     let (a1, a2) = rest.split_at(piece);
@@ -104,35 +180,7 @@ pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64], square: bool, scratch: &m
     product(high, a2, b2, square, scratch);
     clear(middle);
 
-    // w_two = (W(2) - W(-1)) / 3 = c1 + c2 + 3·c3 + 5·c4
-    if negative {
-        add_assign(&mut w_two, &w_minus);
-    } else {
-        sub_assign(&mut w_two, &w_minus);
-    }
-    div_exact_3(&mut w_two);
-    // w_minus = (W(1) - W(-1)) / 2 = c1 + c3
-    if negative {
-        add_assign(&mut w_minus, &w_one);
-    } else {
-        let mut difference = w_one.clone();
-        sub_assign(&mut difference, &w_minus);
-        copy(&mut w_minus, &difference);
-    }
-    shr_assign(&mut w_minus, 1);
-    // w_one = W(1) - W(0) = c1 + c2 + c3 + c4
-    sub_assign(&mut w_one, low);
-    // w_two = (w_two - w_one) / 2 - 2·c4 = c3
-    sub_assign(&mut w_two, &w_one);
-    shr_assign(&mut w_two, 1);
-    sub_assign(&mut w_two, high);
-    sub_assign(&mut w_two, high);
-    // w_one = w_one - w_minus - c4 = c2
-    sub_assign(&mut w_one, &w_minus);
-    sub_assign(&mut w_one, high);
-    // w_minus = w_minus - c3 = c1
-    sub_assign(&mut w_minus, &w_two);
-
+    coefficients(&mut w_one, &mut w_minus, &mut w_two, low, high, negative);
     add_at(r, piece, &w_minus);
     add_at(r, 2 * piece, &w_one);
     add_at(r, 3 * piece, &w_two);

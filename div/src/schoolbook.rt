@@ -4,15 +4,27 @@
 
 use limbs::{add_assign, submul_1};
 
+ghost { from Rattle.bigspec.specs use value };
+ghost { from Rattle.div.specs use IsReciprocal };
+
 /// `(2^128 - 1) / d - 2^64`, for a `d` whose top bit is set: what turns a division by `d` into products.
-fn reciprocal(d: u64) -> u64 {
+fn reciprocal(d: u64) -> u64
+    requires top { 2 ^ 63 ≤ d }
+    ensures inverse { IsReciprocal d result }
+{
     // The two limbs `!d` and all ones are the dividend less `d · 2^64`, and their quotient fits a limb.
     ((((!d) as u128) << 64 | u64::MAX as u128) / d as u128) as u64
 }
 
 /// The quotient and the remainder of the two limbs `high` and `low` by `d`, where `high` is below `d`,
 /// the top bit of `d` is set and `v` is its reciprocal. This is Möller and Granlund's division.
-fn divide_2_by_1(high: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
+fn divide_2_by_1(high: u64, low: u64, d: u64, v: u64) -> (u64, u64)
+    requires top { 2 ^ 63 ≤ d }
+    requires less { high < d }
+    requires inverse { IsReciprocal d v }
+    ensures quotient { result.0 * d + result.1 ≡ high * 2 ^ 64 + low }
+    ensures rest { result.1 < d }
+{
     let (q0, carry) = v.carrying_mul(high, low);
     let mut q1 = (carry + high).wrapping_add(1);
     let mut remainder = low.wrapping_sub(q1.wrapping_mul(d));
@@ -28,7 +40,12 @@ fn divide_2_by_1(high: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
 }
 
 /// `q = a / d` for a limb `d` that is not zero. Returns the remainder.
-pub fn divide_1(q: &mut [u64], a: &[u64], d: u64) -> u64 {
+pub fn divide_1(q: &mut [u64], a: &[u64], d: u64) -> u64
+    requires lengths { length q.old ≡ length a.now }
+    requires nonzero { 0 < d }
+    ensures kept { value a.now ≡ value q.new * d + result }
+    ensures less { result < d }
+{
     let shift = d.leading_zeros();
     let divisor = d << shift;
     let v = reciprocal(divisor);
@@ -57,11 +74,36 @@ pub fn divide_1(q: &mut [u64], a: &[u64], d: u64) -> u64 {
     remainder >> shift
 }
 
+/// Takes `guess · d` from `left`, or one `d` less if that is too much, and returns how many it took.
+/// `left` has one limb more than `d`. Panics if two less would be needed.
+#[inline(always)]
+fn take_off(left: &mut [u64], d: &[u64], guess: u64) -> u64
+    requires lengths { length left.old ≡ length d.now + 1 }
+    ensures taken { value left.new + result * value d.now ≡ value left.old }
+{
+    let (low, top) = left.split_at_mut(d.len());
+    let borrow = submul_1(low, d, guess);
+    let (limb, under) = top[0].overflowing_sub(borrow);
+    top[0] = limb;
+    if !under {
+        return guess;
+    }
+    let carry = add_assign(low, d);
+    let (limb, over) = top[0].overflowing_add(carry);
+    top[0] = limb;
+    assert!(over);
+    guess - 1
+}
+
 /// Knuth's Algorithm D, in place. See `divide` of the crate for what `q`, `a` and `d` are.
-pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64]) {
+pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64])
+    requires lengths { length a.old ≡ length q.old + length d.now }
+    ensures kept { value a.old ≡ value q.new * value d.now + value a.new }
+{
     let n = d.len();
     let top = d[n - 1];
     let next = d[n - 2];
+    assert!(top >> 63 == 1);
     let v = reciprocal(top);
     let mut j = q.len();
     while j > 0 {
@@ -87,14 +129,6 @@ pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64]) {
                 test = false;
             }
         }
-        let borrow = submul_1(&mut a[j..j + n], d, guess);
-        let (limb, under) = a[j + n].overflowing_sub(borrow);
-        a[j + n] = limb;
-        if under {
-            guess -= 1;
-            let carry = add_assign(&mut a[j..j + n], d);
-            a[j + n] = a[j + n].wrapping_add(carry);
-        }
-        q[j] = guess;
+        q[j] = take_off(&mut a[j..j + n + 1], d, guess);
     }
 }

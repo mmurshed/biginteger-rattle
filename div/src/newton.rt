@@ -5,7 +5,10 @@
 
 use crate::schoolbook;
 use core::cmp::Ordering;
+use limbs::exact::subtract;
 use limbs::{add_assign, compare, copy, decrement, increment, significant, sub_assign};
+
+ghost { from Rattle.bigspec.specs use value };
 
 /// With at most this many limbs, the reciprocal is one schoolbook division.
 const RECIPROCAL_BASE: usize = 16;
@@ -53,8 +56,10 @@ pub(crate) fn reciprocal(d: &[u64]) -> Vec<u64> {
         Vec::new()
     };
     let mut v = vec![0; n + 1];
+    assert!(top.len() == half + 1);
     copy(&mut v[n - half..], &top);
     let step = &step[..significant(&step)];
+    assert!(step.len() <= v.len());
     if above {
         sub_assign(&mut v, step);
     } else {
@@ -87,15 +92,18 @@ pub(crate) fn reciprocal(d: &[u64]) -> Vec<u64> {
 /// `d`, and see `divide` of the crate for the rest.
 ///
 /// The product of the top limbs of `a` with `v` is the quotient or up to two below it.
-pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64], v: &[u64]) {
+pub(crate) fn divide(q: &mut [u64], a: &mut [u64], d: &[u64], v: &[u64])
+    requires lengths { length a.old ≡ length q.old + length d.now }
+    ensures kept { value a.old ≡ value q.new * value d.now + value a.new }
+{
     let n = d.len();
     let guess = mul::mul(&a[n - 1..], v);
     copy(q, &guess[n + 1..n + 1 + q.len()]);
     let product = mul::mul(q, d);
-    let under = sub_assign(a, &product);
-    assert!(under == 0);
+    subtract(a, &product);
     while significant(&a[n..]) != 0 || compare(&a[..n], d) != Ordering::Less {
-        sub_assign(a, d);
-        increment(q, 1);
+        subtract(a, d);
+        let over = increment(q, 1);
+        assert!(over == 0);
     }
 }

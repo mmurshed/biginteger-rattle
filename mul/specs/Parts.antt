@@ -1,0 +1,133 @@
+-- A number in parts, where a part of it was written through a slice, and what Karatsuba puts together.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use radix-add, value-append, value-split
+from Rattle.bigspec.specs.Number use radix, value
+from native.List use drop, drop_left, length, length-take_of_le, take, take_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- A slice in two parts after both were written.
+pub written :
+    (old new low high : List ℕ) (k : ℕ) → k ≤ length old → length low ≡ length (take k old) → new ≡ low ++ high →
+    value new ≡ value low + radix k * value high
+written old new low high k fits same back =
+    ap value back ∙ value-append low high
+    ∙ ap (λ (n : ℕ). value low + radix n * value high) (same ∙ length-take_of_le k old fits)
+
+-- The high part went up by `s`, and the low part is as it was.
+pub raised :
+    (old new front low high' : List ℕ) (k s : ℕ) → k ≤ length old → front ≡ take k old → low ≡ front → new ≡ low ++ high' →
+    value high' ≡ value (drop k old) + s →
+    value new ≡ value old + radix k * s
+raised old new front low high' k s fits front-is low-is back up =
+    let low-old : low ≡ take k old = low-is ∙ front-is in
+    written old new low high' k fits (ap length low-old) back
+    ∙ omega (ap value low-old, value-split old k fits, ap (λ (t : ℕ). radix k * t) up)
+
+pub take-of-take : (m n : ℕ) (l : List ℕ) → m ≤ n → take m (take n l) ≡ take m l
+take-of-take zero n l h = refl
+take-of-take (suc m) zero l h = absurd omega
+take-of-take (suc m) (suc n) [] h = refl
+take-of-take (suc m) (suc n) (x ∷ l) h = ap (λ (t : List ℕ). x ∷ t) (take-of-take m n l omega)
+
+-- A slice of the middle, as a step from one prefix to the next.
+pub next-piece :
+    (a part : List ℕ) (at size : ℕ) → at + size ≤ length a → part ≡ drop at (take (at + size) a) →
+    value (take (at + size) a) ≡ value (take at a) + radix at * value part
+next-piece a part at size fits is =
+    let prefix = take (at + size) a in
+    value-split prefix at (omega (length-take_of_le (at + size) a fits))
+    ∙ omega (ap value (take-of-take at (at + size) a omega), ap (λ (l : List ℕ). radix at * value l) is)
+
+pub unbalanced-step :
+    (a part : List ℕ) (at size vb vp vr vr' : ℕ) → at + size ≤ length a → part ≡ drop at (take (at + size) a) →
+    vp ≡ value part * vb → vr ≡ value (take at a) * vb → vr' ≡ vr + radix at * vp →
+    vr' ≡ value (take (at + size) a) * vb
+unbalanced-step a part at size vb vp vr vr' fits is piece kept step =
+    let next = next-piece a part at size fits is in
+    step ∙ omega (kept, ap (λ (t : ℕ). radix at * t) piece, ap (λ (t : ℕ). t * vb) next)
+
+-- What `recombine` leaves. `l` and `h` are the low and the high half of what `r` held.
+pub recombined :
+    (l h t r0 r1 r2 s1 s2 c b carry half : ℕ) (subtract : Bool) →
+    s1 + c * radix (2 * half) ≡ l + h →
+    cond subtract ((s2 + t ≡ s1 + b * radix (2 * half)) × (b + carry ≡ c))
+        ((s2 + b * radix (2 * half) ≡ s1 + t) × (carry ≡ c + b)) →
+    r1 ≡ r0 + radix half * s2 →
+    r2 ≡ r1 + radix (3 * half) * carry →
+    r2 + cond subtract (t * radix half) 0 ≡ r0 + (l + h) * radix half + cond subtract 0 (t * radix half)
+recombined l h t r0 r1 r2 s1 s2 c b carry half true first (second, bits) up top =
+    let weight : radix (3 * half) ≡ radix half * radix (2 * half) =
+        ap radix omega ∙ radix-add half (2 * half) in
+    let sum : s2 + carry * radix (2 * half) + t ≡ l + h =
+        omega (first, second, ap (λ (x : ℕ). x * radix (2 * half)) bits) in
+    omega (up, top, ap (λ (x : ℕ). x * carry) weight, ap (λ (x : ℕ). radix half * x) sum)
+recombined l h t r0 r1 r2 s1 s2 c b carry half false first (second, bits) up top =
+    let weight : radix (3 * half) ≡ radix half * radix (2 * half) =
+        ap radix omega ∙ radix-add half (2 * half) in
+    let sum : s2 + carry * radix (2 * half) ≡ l + h + t =
+        omega (first, second, ap (λ (x : ℕ). x * radix (2 * half)) bits) in
+    omega (up, top, ap (λ (x : ℕ). x * carry) weight, ap (λ (x : ℕ). radix half * x) sum)
+
+-- Karatsuba's identity, with each difference's sign as a flag: `true` where the first part is the smaller.
+pub karatsuba :
+    (a0 a1 b0 b1 da db x third r : ℕ) (na nb same : Bool) →
+    cond na (da + a0) (da + a1) ≡ cond na a1 a0 →
+    cond nb (db + b0) (db + b1) ≡ cond nb b1 b0 →
+    third ≡ da * db →
+    same ≡ cond na nb (cond nb false true) →
+    r + cond same (third * x) 0 ≡ a0 * b0 + x * x * (a1 * b1) + (a0 * b0 + a1 * b1) * x + cond same 0 (third * x) →
+    r ≡ (a0 + x * a1) * (b0 + x * b1)
+karatsuba a0 a1 b0 b1 da db x third r true true true ha hb ht hs h =
+    rw (← ha, ← hb) (omega (rw (← ha, ← hb, ht) at h))
+karatsuba a0 a1 b0 b1 da db x third r false false true ha hb ht hs h =
+    rw (← ha, ← hb) (omega (rw (← ha, ← hb, ht) at h))
+karatsuba a0 a1 b0 b1 da db x third r true false false ha hb ht hs h =
+    rw (← ha, ← hb) (omega (rw (← ha, ← hb, ht) at h))
+karatsuba a0 a1 b0 b1 da db x third r false true false ha hb ht hs h =
+    rw (← ha, ← hb) (omega (rw (← ha, ← hb, ht) at h))
+karatsuba a0 a1 b0 b1 da db x third r true true false ha hb ht hs h = absurd grind
+karatsuba a0 a1 b0 b1 da db x third r false false false ha hb ht hs h = absurd grind
+karatsuba a0 a1 b0 b1 da db x third r true false true ha hb ht hs h = absurd grind
+karatsuba a0 a1 b0 b1 da db x third r false true true ha hb ht hs h = absurd grind
+
+-- The parts of a slice that was written in two halves.
+pub halves :
+    (new low high : List ℕ) (k : ℕ) → length low ≡ k → new ≡ low ++ high →
+    (value new ≡ value low + radix k * value high) × (value (take k new) ≡ value low) × (value (drop k new) ≡ value high)
+halves new low high k size back =
+    (ap value back ∙ value-append low high ∙ ap (λ (n : ℕ). value low + radix n * value high) size,
+      ap value (ap₂ (λ (n : ℕ) (l : List ℕ). take n l) (sym size) back ∙ take_left low high),
+      ap value (ap₂ (λ (n : ℕ) (l : List ℕ). drop n l) (sym size) back ∙ drop_left low high))
+
+pub same-as-itself : (x : Bool) → true ≡ cond x x (cond x false true)
+same-as-itself true = refl
+same-as-itself false = refl
+
+-- `karatsuba` in the words of the code: `r0` is what `recombine` is given, `l` and `h` are its halves.
+pub karatsuba-parts :
+    (a0 a1 b0 b1 da db half third r r0 l h : ℕ) (na nb same : Bool) →
+    cond na (da + a0) (da + a1) ≡ cond na a1 a0 →
+    cond nb (db + b0) (db + b1) ≡ cond nb b1 b0 →
+    third ≡ da * db →
+    same ≡ cond na nb (cond nb false true) →
+    r0 ≡ l + radix (2 * half) * h → l ≡ a0 * b0 → h ≡ a1 * b1 →
+    r + cond same (third * radix half) 0 ≡ r0 + (l + h) * radix half + cond same 0 (third * radix half) →
+    r ≡ (a0 + radix half * a1) * (b0 + radix half * b1)
+karatsuba-parts a0 a1 b0 b1 da db half third r r0 l h na nb same ha hb ht hs whole low high put =
+    let weight : radix (2 * half) ≡ radix half * radix half = ap radix omega ∙ radix-add half half in
+    let sum : r0 ≡ a0 * b0 + radix half * radix half * (a1 * b1) =
+        whole ∙ ap₂ (λ (x y : ℕ). x + radix (2 * half) * y) low high
+        ∙ ap (λ (w : ℕ). a0 * b0 + w * (a1 * b1)) weight in
+    karatsuba a0 a1 b0 b1 da db (radix half) third r na nb same ha hb ht hs
+        (put ∙ ap₂ (λ (x y : ℕ). x + y * radix half + cond same 0 (third * radix half)) sum
+            (ap₂ (λ (x y : ℕ). x + y) low high))
+
+pub whole-split :
+    (kept : List ℕ) (low high half : ℕ) → value kept ≡ low + radix (2 * half) * high →
+    value (take (2 * half) kept) ≡ low → value (drop (2 * half) kept) ≡ high →
+    value kept ≡ value (take (2 * half) kept) + radix (2 * half) * value (drop (2 * half) kept)
+whole-split kept low high half whole l h =
+    whole ∙ ap₂ (λ (x y : ℕ). x + radix (2 * half) * y) (sym l) (sym h)

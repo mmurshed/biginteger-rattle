@@ -17,6 +17,9 @@ use Rattle.limbs.specs.Machine.SubN as SubN
 use Rattle.limbs.specs.Machine.SubSame as SubSame
 
 from Rattle.limbs.crate.needs use
+    compare-limbs-preserved-goal,
+    compare-returns-then-a-b-2-clause-greater-goal, compare-returns-then-a-b-clause-less-goal,
+    significant-limbs-init-goal, significant-limbs-preserved-goal, significant-returns-clause-top-goal,
     add_assign-returns-clause-sum-goal, add_n-limbs-preserved-goal, add_n-returns-clause-sum-goal,
     add_same-limbs-preserved-goal, add_same-returns-clause-sum-goal, addmul_1-limbs-preserved-goal,
     addmul_1-returns-clause-sum-goal, clear-limbs-preserved-goal, clear-returns-clause-zero-goal,
@@ -36,12 +39,13 @@ from Rattle.bigspec.specs.Number use value
 from Rattle.limbs.specs.Basecase use diagonal
 use Rattle.limbs.specs.Basecase as Basecase
 from native.List use drop, length, length-set, set, take
-from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr
 from std.List use List, [], ◌++◌
-from Prim.Native.Nat use bit_or, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Prim.Native.Nat use bit_or, suc, ℕ, ◌<◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 use Rattle.limbs.specs.Shifts as Shifts
 use Rattle.limbs.specs.Parts as Parts
+use Rattle.limbs.specs.Order as Order
 
 pub add_n-asm-by_hand {𝓁} : assembly.add_n {𝓁}
 add_n-asm-by_hand _ r a b valid requires =
@@ -336,3 +340,47 @@ pub sqr_basecase-returns-clause-square {𝓁} : sqr_basecase-returns-clause-squa
 sqr_basecase-returns-clause-square known =
     Basecase.squares-end known.args.a.now known.squares.r _ known.squares.i known.squares.carry known.end-r omega
       known.ranges.a-items known.squares.invariant.2
+
+pub significant-limbs-init {𝓁} : significant-limbs-init-goal {𝓁}
+significant-limbs-init known = (omega, Loops.whole known.args.a.now known.len-length.result omega)
+
+pub significant-limbs-preserved {𝓁} : significant-limbs-preserved-goal {𝓁}
+significant-limbs-preserved known =
+    (omega, ap (λ (n : ℕ). value (take n known.args.a.now)) known.length.is ∙ Loops.zero-on-top known.args.a.now known.limbs.length (known.limbs.length - 1) known.element-a.value
+        omega omega omega known.element-a.is ∙ known.limbs.invariant.1)
+
+compare-next : (i j : ℕ) → 0 < i → j ≡ i - 1 → suc j ≡ i
+compare-next i j above is = omega
+
+pub compare-returns-then-a-b-clause-less {𝓁} : compare-returns-then-a-b-clause-less-goal {𝓁}
+compare-returns-then-a-b-clause-less known _ =
+    let above = ap (λ (n : ℕ). value (drop n known.args.a.now)) (compare-next known.limbs.i known.i.result known.limbs-test.is known.i.is) in
+    let above' = ap (λ (n : ℕ). value (drop n known.args.b.now)) (compare-next known.limbs.i known.i.result known.limbs-test.is known.i.is) in
+    Order.smaller known.args.a.now known.args.b.now known.i.result known.element-a.value known.element-b.value
+      known.ranges.a-items omega omega known.element-a.is known.element-b.is omega
+      (above ∙ known.limbs.invariant.1 ∙ sym above')
+
+pub compare-returns-then-a-b-2-clause-greater {𝓁} : compare-returns-then-a-b-2-clause-greater-goal {𝓁}
+compare-returns-then-a-b-2-clause-greater known _ =
+    let above = ap (λ (n : ℕ). value (drop n known.args.a.now)) (compare-next known.limbs.i known.i.result known.limbs-test.is known.i.is) in
+    let above' = ap (λ (n : ℕ). value (drop n known.args.b.now)) (compare-next known.limbs.i known.i.result known.limbs-test.is known.i.is) in
+    Order.smaller known.args.b.now known.args.a.now known.i.result known.element-b.value known.element-a.value
+      known.ranges.b-items omega omega known.element-b.is known.element-a.is omega
+      (above' ∙ sym known.limbs.invariant.1 ∙ sym above)
+
+pub compare-limbs-preserved {𝓁} : compare-limbs-preserved-goal {𝓁}
+compare-limbs-preserved known =
+    let next = compare-next known.limbs.i known.i.result known.limbs-test.is known.i.is in
+    let above = ap (λ (n : ℕ). value (drop n known.args.a.now)) next in
+    let above' = ap (λ (n : ℕ). value (drop n known.args.b.now)) next in
+    (omega, Order.top-first known.args.a.now known.i.result known.element-a.value known.element-a.is
+      ∙ omega (above, above', known.limbs.invariant.1, known.if-a-b.is, known.if-a-b-2.is,
+          Order.top-first known.args.b.now known.i.result known.element-b.value known.element-b.is))
+
+pub significant-returns-clause-top {𝓁} : significant-returns-clause-top-goal {𝓁}
+significant-returns-clause-top known some =
+    elim known.not-then-length-gt0.branch [
+      inl way ↦ absurd omega
+    | inr way ↦ omega (known.limbs.invariant.1, Order.at-least known.args.a.now (known.limbs.length - 1) known.limbs.length
+        way.element-a.value omega omega omega way.element-a.is)
+    ]

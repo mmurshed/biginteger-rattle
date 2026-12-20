@@ -1,0 +1,38 @@
+-- Two numbers of one length compare as their highest limbs that differ.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use Limbs-take, Limbs_of, value-bound, value-split, value-take-suc
+from Rattle.bigspec.specs.Number use radix, value
+from Rattle.limbs.specs.Loops use element
+from native.List use drop, get_elem?, length, length-take_of_le, take
+from native.Nat use mul-le-mul
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ◌≡◌
+
+pub top-first : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ some x → value (drop i l) ≡ x + 2 ^ 64 * value (drop (suc i) l)
+top-first [] i x is = absurd (grind only (is))
+top-first (y ∷ ys) zero x is = grind only (is)
+top-first (y ∷ ys) (suc i) x is = top-first ys i x is
+
+-- Where the limbs above `i` are the same and limb `i` is smaller.
+pub smaller :
+    (a b : List ℕ) (i x y : ℕ) → ((j z : ℕ) → get_elem? a j ≡ some z → z < 2 ^ 64) →
+    i < length a → length a ≡ length b → get_elem? a i ≡ some x → get_elem? b i ≡ some y → x < y →
+    value (drop (suc i) a) ≡ value (drop (suc i) b) → value a < value b
+smaller a b i x y each inside same is_x is_y less above =
+    let low : value (take i a) < radix i =
+        omega (value-bound (take i a) (Limbs-take i a (Limbs_of a each)), ap radix (length-take_of_le i a omega)) in
+    let step : radix i * suc (value (drop i a)) ≤ radix i * value (drop i b) =
+        mul-le-mul omega (omega (top-first a i x is_x, top-first b i y is_y, above)) in
+    omega (value-split a i omega, value-split b i omega, low, step)
+
+-- A number whose limb `i` is not zero is at least that limb's weight.
+pub at-least :
+    (l : List ℕ) (i n x : ℕ) → n ≡ i + 1 → i < length l → 0 < x → get_elem? l i ≡ some x →
+    radix n ≤ 2 ^ 64 * value (take n l)
+at-least l i n x next inside above is =
+    let same : suc i ≡ n = omega in
+    let up : radix i * 1 ≤ radix i * x = mul-le-mul omega above in
+    let here = element l i x is in
+    omega (value-take-suc l i inside, ap (λ (t : ℕ). radix i * t) here, up, ap radix same, ap (λ (k : ℕ). value (take k l)) same)

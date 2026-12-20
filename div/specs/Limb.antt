@@ -1,0 +1,200 @@
+-- Division of two limbs by one, with a reciprocal in place of a division, and of any number of limbs by one.
+
+from Prim.Native.Nat use bit_or, log2, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Number use value
+from Rattle.limbs.specs.Loops use element
+from Rattle.limbs.specs.Shifts use left-limb, power-pos, value-drop, value-drop-set
+from native.Bits use log2_self-le, lt-log2_self
+from native.List use drop, get_elem?, get_or, length, set
+from native.Nat use div-mul-le_self, lt-div-mul-add, mod-mul-mod, mul-div_cancel, mul-le-mul, pow-add
+from std.List use List, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- `v` is `(2^128 - 1) / d - 2^64`, rounded down.
+abbrev pub IsReciprocal : (d v : ℕ) → Type 0
+IsReciprocal d v =
+    ((v + 2 ^ 64) * d < 2 ^ 128) × (2 ^ 128 ≤ (v + 2 ^ 64) * d + d)
+
+split : (x y : ℕ) → (x ≤ y) ⊎ (y < x)
+split x y = omega
+
+pub reciprocal-is :
+    (d n v : ℕ) → 2 ^ 63 ≤ d → d < 2 ^ 64 → n ≡ (2 ^ 64 - 1 - d) * 2 ^ 64 + (2 ^ 64 - 1) → v ≡ n / d % 2 ^ 64 →
+    IsReciprocal d v
+reciprocal-is d n v top small is v-is =
+    let low = div-mul-le_self n d in
+    let high = lt-div-mul-add {a = n} {b = d} omega in
+    let fits : n / d < 2 ^ 64 = elim (split (2 ^ 64) (n / d)) [
+      inr less ↦ less
+    | inl more ↦ absurd (omega (mul-le-mul {n₁ = 2 ^ 64} {m₁ = d} {n₂ = n / d} {m₂ = d} more omega, low, is))
+    ] in
+    let same : v ≡ n / d = omega in
+    let times = ap (λ (t : ℕ). t * d) same in
+    (omega (times, low, is), omega (times, high, is))
+
+-- ---- Möller and Granlund's division. `p` is the high limb of the guess and `q0` the low one. The guess is the
+-- quotient or at most one below it, and `e` is what it leaves.
+
+record Guess (h l d p q0 : ℕ) : Type 0 where
+  pub e : ℕ
+  pub leaves : p * d + e ≡ h * 2 ^ 64 + l
+  pub least : q0 * d ≤ 2 ^ 64 * e
+  pub most : 2 ^ 64 * e + 2 ^ 64 ≤ d * d + 2 ^ 64 * (2 ^ 64 - d) + q0 * d
+
+guessed : (h l d v q0 c : ℕ) → IsReciprocal d v → h < d → l < 2 ^ 64 → d < 2 ^ 64 → q0 + c * 2 ^ 64 ≡ v * h + l → Guess h l d (c + h) q0
+guessed h l d v q0 c (under, over) less small limb product =
+    let g = 2 ^ 64 - d in
+    let k = 2 ^ 128 - (v + 2 ^ 64) * d in
+    let sum : d + g ≡ 2 ^ 64 = omega in
+    let whole : (v + 2 ^ 64) * d + k ≡ 2 ^ 128 = omega in
+    let first = ap (λ (t : ℕ). t * d) product in
+    let second = ap (λ (t : ℕ). h * t) whole in
+    let third = ap (λ (t : ℕ). l * t) sum in
+    let exact : 2 ^ 64 * ((c + h) * d) + (h * k + l * g + q0 * d) ≡ 2 ^ 64 * (h * 2 ^ 64 + l) = omega (first, second, third) in
+    let k-most : h * k ≤ h * d = mul-le-mul omega omega in
+    let h-most : suc h * d ≤ d * d = mul-le-mul less omega in
+    let l-most : suc l * g ≤ 2 ^ 64 * g = mul-le-mul small omega in
+    record {
+      e = h * 2 ^ 64 + l - (c + h) * d;
+      leaves = omega (exact);
+      least = omega (exact);
+      most = omega (exact, k-most, h-most, l-most);
+    }
+
+near : (d g r q0 : ℕ) → d + g ≡ 2 ^ 64 → 2 ^ 64 * (r + d) + 2 ^ 64 ≤ d * d + 2 ^ 64 * g + q0 * d → q0 < r → r < g
+near d g r q0 sum most above = elim (split g r) [
+      inr less ↦ less
+    | inl more ↦
+        let one : q0 * d ≤ r * d = mul-le-mul omega omega in
+        let two : g * g ≤ r * g = mul-le-mul more omega in
+        absurd (omega (most, one, two, ap (λ (t : ℕ). r * t) sum, ap (λ (t : ℕ). g * t) sum, ap (λ (t : ℕ). d * t) sum))
+    ]
+
+far : (d g e q0 : ℕ) → d + g ≡ 2 ^ 64 → d < 2 ^ 64 → q0 < 2 ^ 64 → q0 * d ≤ 2 ^ 64 * e → q0 < e + g
+far d g e q0 sum small limb least =
+    let one : suc q0 * g ≤ 2 ^ 64 * g = mul-le-mul limb omega in
+    omega (one, least, ap (λ (t : ℕ). q0 * t) sum)
+
+quotient-fits : (h l d p e : ℕ) → h < d → l < 2 ^ 64 → d < 2 ^ 64 → p * d + e ≡ h * 2 ^ 64 + l → d ≤ e → p + 1 < 2 ^ 64
+quotient-fits h l d p e less limb small leaves room = elim (split (2 ^ 64) (p + 1)) [
+    inl more ↦ absurd (omega (mul-le-mul {n₁ = 2 ^ 64} {m₁ = d} {n₂ = p + 1} {m₂ = d} more omega, leaves))
+  | inr fewer ↦ fewer
+  ]
+
+-- The remainder of the guess and one, in a limb, and what the first correction gives.
+pub corrected-once :
+    (h l d v q0 c q1 m r1 : ℕ) → 2 ^ 63 ≤ d → d < 2 ^ 64 → IsReciprocal d v → h < d → l < 2 ^ 64 → q0 < 2 ^ 64 → c + h < 2 ^ 64 →
+    q0 + c * 2 ^ 64 ≡ v * h + l → q1 ≡ (c + h + 1) % 2 ^ 64 → m ≡ q1 * d % 2 ^ 64 → r1 ≡ (l + 2 ^ 64 - m) % 2 ^ 64 →
+    (r1 ≤ q0 → q1 * d + r1 ≡ h * 2 ^ 64 + l)
+    × (q0 < r1 → (q1 + 2 ^ 64 - 1) % 2 ^ 64 * d + (r1 + d) % 2 ^ 64 ≡ h * 2 ^ 64 + l)
+corrected-once h l d v q0 c q1 m r1 top small inverse less limb low-limb fits product q1-is m-is r1-is =
+    let g = 2 ^ 64 - d in
+    let sum : d + g ≡ 2 ^ 64 = omega in
+    let guess = guessed h l d v q0 c inverse less limb small product in
+    let e = guess.e in
+    let p = c + h in
+    let m' : m ≡ (p * d + d) % 2 ^ 64 =
+        m-is ∙ ap (λ (t : ℕ). t * d % 2 ^ 64) q1-is ∙ mod-mul-mod (p + 1) d (2 ^ 64)
+        ∙ ap (λ (t : ℕ). t % 2 ^ 64) omega in
+    let back : (p + 1 + 2 ^ 64 - 1) % 2 ^ 64 ≡ p = omega in
+    let one-less : (q1 + 2 ^ 64 - 1) % 2 ^ 64 ≡ p = omega in
+    elim (split d e) [
+      inl below ↦
+        let r = e - d in
+        let e-is : r + d ≡ e = omega in
+        let most : 2 ^ 64 * (r + d) + 2 ^ 64 ≤ d * d + 2 ^ 64 * g + q0 * d = omega (guess.most, e-is) in
+        let r-small : r < 2 ^ 64 = elim (split r q0) [
+          inl low ↦ omega
+        | inr high ↦ omega (near d g r q0 sum most high)
+        ] in
+        let r1' : r1 ≡ r = omega (guess.leaves) in
+        let no-wrap : p + 1 < 2 ^ 64 = quotient-fits h l d p e less limb small guess.leaves below in
+        let q1' : q1 ≡ p + 1 = omega in
+        ( (λ _. omega (guess.leaves, ap (λ (t : ℕ). t * d) q1')),
+          λ above.
+            let r-near : r < g = near d g r q0 sum most omega in
+            omega (guess.leaves, ap (λ (t : ℕ). t * d) one-less))
+    | inr above ↦
+        let r1' : r1 ≡ e + g = omega (guess.leaves) in
+        let more = far d g e q0 sum small low-limb guess.least in
+        ( (λ never. absurd omega), λ _. omega (guess.leaves, ap (λ (t : ℕ). t * d) one-less))
+    ]
+
+-- ---- The shift that puts the top bit in its place
+
+pub top-bit :
+    (d s : ℕ) → 0 < d → d < 2 ^ 64 → log2 d + 1 + s ≡ 64 →
+    (d * 2 ^ s % 2 ^ 64 ≡ d * 2 ^ s) × (2 ^ 63 ≤ d * 2 ^ s) × (d * 2 ^ s < 2 ^ 64)
+top-bit d s positive small zeros =
+    let p = 2 ^ s in
+    let low : 2 ^ log2 d * p ≤ d * p = mul-le-mul (log2_self-le d positive) omega in
+    let high : suc d * p ≤ 2 ^ suc (log2 d) * p = mul-le-mul (lt-log2_self d) omega in
+    let is63 : log2 d + s ≡ 63 = omega in
+    let is64 : suc (log2 d) + s ≡ 64 = omega in
+    let least : 2 ^ log2 d * p ≡ 2 ^ 63 = sym (pow-add 2 (log2 d) s) ∙ ap (λ (k : ℕ). 2 ^ k) is63 in
+    let most : 2 ^ suc (log2 d) * p ≡ 2 ^ 64 = sym (pow-add 2 (suc (log2 d)) s) ∙ ap (λ (k : ℕ). 2 ^ k) is64 in
+    let room = power-pos s in
+    let fits : d * p < 2 ^ 64 = omega (high, most, room) in
+    (omega (fits), omega (low, least), fits)
+
+-- ---- The limbs from the top down
+
+pub one-more :
+    (a q : List ℕ) (i j x g d before after : ℕ) → j + 1 ≡ i → j < length a → j < length q → get_elem? a j ≡ some x →
+    value (drop i a) ≡ value (drop i q) * d + before → g * d + after ≡ before * 2 ^ 64 + x →
+    value (drop j a) ≡ value (drop j (set q j g)) * d + after
+one-more a q i j x g d before after next inside inside' is kept step =
+    let same : suc j ≡ i = omega in
+    let above = ap (λ (k : ℕ). value (drop k a)) same in
+    let above' = ap (λ (k : ℕ). value (drop k q)) same in
+    value-drop a j x inside is
+    ∙ omega (above, kept, step, ap (λ (t : ℕ). t * d) (value-drop-set q j g inside'), ap (λ (t : ℕ). t * d) above')
+
+-- The bits that the limb below `i` sends up when it is shifted.
+abbrev pub spill : (a : List ℕ) (s i : ℕ) → ℕ
+spill a s i = get_or (0 ∷ a) i 0 / 2 ^ (64 - s)
+
+pub spill-none : (a : List ℕ) (s i : ℕ) → i ≡ 0 → spill a s i ≡ 0
+spill-none a s i none = ap (λ (k : ℕ). spill a s k) none ∙ omega
+
+pub spill-of : (a : List ℕ) (s i j x : ℕ) → j + 1 ≡ i → get_elem? a j ≡ some x → spill a s i ≡ x / 2 ^ (64 - s)
+spill-of a s i j x next is =
+    let same : i ≡ suc j = omega in
+    ap (λ (k : ℕ). spill a s k) same ∙ ap (λ (t : ℕ). t / 2 ^ (64 - s)) (element a j x is)
+
+pub one-more-shifted :
+    (a q : List ℕ) (s i j x below limb g d before after : ℕ) → s < 64 → j + 1 ≡ i → j < length a → j < length q → x < 2 ^ 64 →
+    get_elem? a j ≡ some x → below ≡ spill a s j → below < 2 ^ s → limb ≡ bit_or (x * 2 ^ s % 2 ^ 64) below →
+    value (drop i a) * 2 ^ s + spill a s i ≡ value (drop i q) * d + before → g * d + after ≡ before * 2 ^ 64 + limb →
+    value (drop j a) * 2 ^ s + spill a s j ≡ value (drop j (set q j g)) * d + after
+one-more-shifted a q s i j x below limb g d before after count next inside inside' small is below-is fits limb-is kept step =
+    let same : suc j ≡ i = omega in
+    let above = ap (λ (k : ℕ). value (drop k a)) same in
+    let above' = ap (λ (k : ℕ). value (drop k q)) same in
+    let split = (left-limb x s below count fits small).0 in
+    omega (ap (λ (t : ℕ). t * 2 ^ s) (value-drop a j x inside is), ap (λ (t : ℕ). t * 2 ^ s) above, kept, step, split, limb-is, below-is,
+      spill-of a s i j x next is, ap (λ (t : ℕ). t * d) (value-drop-set q j g inside'), ap (λ (t : ℕ). t * d) above')
+
+-- The remainder was shifted too, and comes back whole.
+pub shifted-back :
+    (a q d r p : ℕ) → 0 < p → a * p ≡ q * (d * p) + r → r < d * p → (a ≡ q * d + r / p) × (r / p < d)
+shifted-back a q d r p positive kept less =
+    let k = a - q * d in
+    let r-is : r ≡ k * p = elim (split (q * d) a) [
+      inl under ↦
+        let whole : k + q * d ≡ a = omega in
+        omega (ap (λ (t : ℕ). t * p) whole, kept)
+    | inr over ↦ absurd (omega (mul-le-mul {n₁ = suc a} {m₁ = p} {n₂ = q * d} {m₂ = p} over omega, kept))
+    ] in
+    let out : r / p ≡ k = ap (λ (t : ℕ). t / p) r-is ∙ mul-div_cancel k positive in
+    let size : k < d = elim (split d k) [
+      inl more ↦ absurd (omega (mul-le-mul {n₁ = d} {m₁ = p} {n₂ = k} {m₂ = p} more omega, less, r-is))
+    | inr fewer ↦ fewer
+    ] in
+    let under : q * d ≤ a = elim (split (q * d) a) [
+      inl fine ↦ fine
+    | inr over ↦ absurd (omega (mul-le-mul {n₁ = suc a} {m₁ = p} {n₂ = q * d} {m₂ = p} over omega, kept))
+    ] in
+    (omega (out), omega (out, size))

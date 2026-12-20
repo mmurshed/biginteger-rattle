@@ -1,0 +1,144 @@
+-- The transform of 2^k numbers as a recursion on halves, and that the transform back undoes it.
+--
+-- A block is a tree whose two branches are the lower and the upper half of the entries. `ntt`'s loops go
+-- level by level, and do to the entries what `forward` and `backward` here do to the tree.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.mul.specs.Polys use alike-add, alike-neg, alike-same, alike-scale, alike-trans
+from Rattle.mul.specs.Residues use Alike, Whole, whole-add, whole-mul, whole-sub
+from RattleFloats.Solve.Rat use alike, atom, ring
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙, ◌*◌, ◌+◌, ◌-◌
+
+abbrev pub Block : ℕ → Type 0
+Block zero = ℚ
+Block (suc k) = Block k × Block k
+
+abbrev pub add : (k : ℕ) → Block k → Block k → Block k
+add zero x y = x + y
+add (suc k) (a , b) (c , d) = (add k a c, add k b d)
+
+abbrev pub sub : (k : ℕ) → Block k → Block k → Block k
+sub zero x y = x - y
+sub (suc k) (a , b) (c , d) = (sub k a c, sub k b d)
+
+-- `w` to the power `2^k`, by squaring.
+abbrev pub squared : ℕ → ℚ → ℚ
+squared zero w = w
+squared (suc k) w = squared k (w * w)
+
+-- Entry `j` times `c · w^j`.
+abbrev pub twist : (k : ℕ) (c w : ℚ) → Block k → Block k
+twist zero c w x = x * c
+twist (suc k) c w (a , b) = (twist k c w a, twist k (c * squared k w) w b)
+
+abbrev pub forward : (k : ℕ) (w : ℚ) → Block k → Block k
+forward zero w x = x
+forward (suc k) w (a , b) = (forward k (w * w) (add k a b), forward k (w * w) (twist k 𝟙 w (sub k a b)))
+
+abbrev pub backward : (k : ℕ) (w : ℚ) → Block k → Block k
+backward zero w x = x
+backward (suc k) w (a , b) =
+    let u = backward k (w * w) a in
+    let v = twist k 𝟙 w (backward k (w * w) b) in
+    (add k u v, sub k u v)
+
+abbrev pub Wholes : (k : ℕ) → Block k → Type 0
+Wholes zero x = Whole x
+Wholes (suc k) (a , b) = Wholes k a × Wholes k b
+
+-- Entry by entry, `x` is `c · y` modulo `m`.
+abbrev pub Times : (m k : ℕ) (c : ℚ) (x y : Block k) → Type 0
+Times m zero c x y = Alike m x (c * y)
+Times m (suc k) c (a , b) (d , e) = Times m k c a d × Times m k c b e
+
+-- ---- Wholes
+
+pub wholes-add : (k : ℕ) (x y : Block k) → Wholes k x → Wholes k y → Wholes k (add k x y)
+wholes-add zero x y u v = whole-add x y u v
+wholes-add (suc k) (a , b) (c , d) (u , u') (v , v') = (wholes-add k a c u v, wholes-add k b d u' v')
+
+pub wholes-sub : (k : ℕ) (x y : Block k) → Wholes k x → Wholes k y → Wholes k (sub k x y)
+wholes-sub zero x y u v = whole-sub x y u v
+wholes-sub (suc k) (a , b) (c , d) (u , u') (v , v') = (wholes-sub k a c u v, wholes-sub k b d u' v')
+
+pub whole-squared : (k : ℕ) (w : ℚ) → Whole w → Whole (squared k w)
+whole-squared zero w h = h
+whole-squared (suc k) w h = whole-squared k (w * w) (whole-mul w w h h)
+
+pub wholes-twist : (k : ℕ) (c w : ℚ) (x : Block k) → Whole c → Whole w → Wholes k x → Wholes k (twist k c w x)
+wholes-twist zero c w x hc hw h = whole-mul x c h hc
+wholes-twist (suc k) c w (a , b) hc hw (u , v) =
+    (wholes-twist k c w a hc hw u, wholes-twist k (c * squared k w) w b (whole-mul _ _ hc (whole-squared k w hw)) hw v)
+
+-- ---- A root and its inverse
+
+inverse-mul : (m : ℕ) (a b c d : ℚ) → Whole (a * b) → Alike m (a * b) 𝟙 → Alike m (c * d) 𝟙 → Alike m ((a * c) * (b * d)) 𝟙
+inverse-mul m a b c d whole one two =
+    alike-trans m _ ((a * b) * 𝟙) _
+      (alike-trans m _ ((a * b) * (c * d)) _ (alike-same m _ _ (ring (reify atom) unfold alike in tt)) (alike-scale m (a * b) _ _ whole two))
+      (alike-trans m _ (a * b) _ (alike-same m _ _ (ring (reify atom) unfold alike in tt)) one)
+
+inverse-squared : (m k : ℕ) (w v : ℚ) → Whole w → Whole v → Alike m (w * v) 𝟙 → Alike m (squared k w * squared k v) 𝟙
+inverse-squared m zero w v hw hv one = one
+inverse-squared m (suc k) w v hw hv one =
+    inverse-squared m k (w * w) (v * v) (whole-mul _ _ hw hw) (whole-mul _ _ hv hv) (inverse-mul m w v w v (whole-mul _ _ hw hv) one one)
+
+-- ---- What the recursion needs
+
+-- A multiple of a twist is untwisted by the inverse.
+untwist :
+    (m k : ℕ) (t c d w v : ℚ) (x y : Block k) → Whole t → Whole c → Whole d → Whole w → Whole v → Wholes k y →
+    Alike m (c * d) 𝟙 → Alike m (w * v) 𝟙 → Times m k t x (twist k c w y) → Times m k t (twist k d v x) y
+untwist m zero t c d w v x y ht hc hd hw hv hy one two same =
+    alike-trans m _ (d * (t * (y * c))) _
+      (alike-trans m _ (d * x) _ (alike-same m _ _ (ring (reify atom) unfold alike in tt)) (alike-scale m d _ _ hd same))
+      (alike-trans m _ ((t * y) * (c * d)) _ (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans m _ ((t * y) * 𝟙) _ (alike-scale m (t * y) _ _ (whole-mul _ _ ht hy) one)
+          (alike-same m _ _ (ring (reify atom) unfold alike in tt))))
+untwist m (suc k) t c d w v (a , b) (e , f) ht hc hd hw hv (he , hf) one two (p , q) =
+    (untwist m k t c d w v a e ht hc hd hw hv he one two p,
+      untwist m k t (c * squared k w) (d * squared k v) w v b f ht
+        (whole-mul _ _ hc (whole-squared k w hw)) (whole-mul _ _ hd (whole-squared k v hv)) hw hv hf
+        (inverse-mul m c d _ _ (whole-mul _ _ hc hd) one (inverse-squared m k w v hw hv two)) two q)
+
+sum-twice : (m k : ℕ) (t : ℚ) (u v a b : Block k) → Times m k t u (add k a b) → Times m k t v (sub k a b) → Times m k (nat 2 * t) (add k u v) a
+sum-twice m zero t u v a b p q =
+    alike-trans m _ _ _ (alike-add m _ _ _ _ p q) (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+sum-twice m (suc k) t (u , u') (v , v') (a , a') (b , b') (p , p') (q , q') = (sum-twice m k t u v a b p q, sum-twice m k t u' v' a' b' p' q')
+
+difference-twice : (m k : ℕ) (t : ℚ) (u v a b : Block k) → Times m k t u (add k a b) → Times m k t v (sub k a b) → Times m k (nat 2 * t) (sub k u v) b
+difference-twice m zero t u v a b p q =
+    alike-trans m _ _ _
+      (alike-trans m _ (u + neg v) _ (alike-same m _ _ (ring (reify atom) unfold alike in tt)) (alike-add m _ _ _ _ p (alike-neg m _ _ q)))
+      (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+difference-twice m (suc k) t (u , u') (v , v') (a , a') (b , b') (p , p') (q , q') =
+    (difference-twice m k t u v a b p q, difference-twice m k t u' v' a' b' p' q')
+
+-- How many entries there are.
+abbrev pub count : ℕ → ℚ
+count zero = 𝟙
+count (suc k) = nat 2 * count k
+
+whole-count : (k : ℕ) → Whole (count k)
+whole-count zero = (1, 0, ring (reify atom) unfold alike in tt)
+whole-count (suc k) = whole-mul _ _ (2, 0, ring (reify atom) unfold alike in tt) (whole-count k)
+
+whole-one : Whole 𝟙
+whole-one = whole-count 0
+
+-- The transform back of the transform is each entry times their number.
+pub undone :
+    (m k : ℕ) (w v : ℚ) (x : Block k) → Whole w → Whole v → Alike m (w * v) 𝟙 → Wholes k x →
+    Times m k (count k) (backward k v (forward k w x)) x
+undone m zero w v x hw hv one hx = alike-same m _ _ (ring (reify atom) unfold alike in tt)
+undone m (suc k) w v (a , b) hw hv one (ha , hb) =
+    let ww = whole-mul _ _ hw hw in
+    let vv = whole-mul _ _ hv hv in
+    let next = inverse-mul m w v w v (whole-mul _ _ hw hv) one one in
+    let d = sub k a b in
+    let hd = wholes-sub k a b ha hb in
+    let low = undone m k (w * w) (v * v) (add k a b) ww vv next (wholes-add k a b ha hb) in
+    let high = undone m k (w * w) (v * v) (twist k 𝟙 w d) ww vv next (wholes-twist k 𝟙 w d whole-one hw hd) in
+    let high' = untwist m k (count k) 𝟙 𝟙 w v _ d (whole-count k) whole-one whole-one hw hv hd
+        (alike-same m _ _ (ring (reify atom) unfold alike in tt)) one high in
+    (sum-twice m k (count k) _ _ a b low high', difference-twice m k (count k) _ _ a b low high')
