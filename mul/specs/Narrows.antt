@@ -1,0 +1,322 @@
+-- The first levels of a transform on a range of columns, as the jobs of `lanes` do them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul.specs.Halves use Halves
+from Rattle.mul.specs.Layers use layer, layer-node
+from Rattle.mul.specs.Nodes use at-most, child-high, child-low, halves-bears, same-power, some-power, twice
+from Rattle.mul.specs.Planning use power-sum
+from Rattle.mul.specs.Polys use alike-same, alike-scale, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat
+from Rattle.mul.specs.Stages use Wholes
+use Rattle.mul.specs.Slices as Slices
+from Rattle.mul.specs.Trees use Roots, point, red, whole-red
+from Rattle.mul.specs.Vectors use Bears, near-same
+from RattleFloats.Ieee use Float
+from RattleFloats.Solve.Rat use alike, atom, ring
+from reals.Rational.Rat use nat, ℚ, 𝟘, 𝟙
+from reals.Rational.RatLaws use nat-mul
+use reals.Rational.Rat as Q
+from native.List use length
+from native.Nat use div-add-mod', mod-lt, mul-le-mul
+from Rattle.mul.specs.Folds use fold-block, folds
+from Rattle.mul.specs.Garner use folds-past
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One level of every node
+
+-- Node `b` from `first` on, at the places that the loops have.
+pub at-node :
+    (r : ℕ → ℚ) (n d first b j at k : ℕ) (f : ℕ → ℚ) → k < 4 * n → at ≡ b * n → j ≡ first + b → layer r (4 * n) d first f (4 * at + k) ≡ red r (4 * n) d j f k
+at-node r n d first b j at k f less is-at is-j =
+    let place : 4 * at ≡ b * (4 * n) = let flat : 4 * (b * n) ≡ b * (4 * n) = grind in omega (is-at, flat) in
+    ap (λ (p : ℕ). layer r (4 * n) d first f (p + k)) place ∙ layer-node r (4 * n) d first b k f less ∙ ap (λ (t : ℕ). red r (4 * n) d t f k) (sym is-j)
+
+-- Its two children.
+pub at-low :
+    (r : ℕ → ℚ) (n h d first b j at k : ℕ) (f : ℕ → ℚ) → n ≡ 2 * h → k < 4 * h → at ≡ b * n → j ≡ first + b →
+    layer r (4 * h) (d + 1) (2 * first) f (4 * at + k) ≡ Q.◌+◌ (red r (4 * n) d j f k) (Q.◌*◌ (r j) (red r (4 * n) d j f (k + 4 * h)))
+at-low r n h d first b j at k f two less is-at is-j =
+    let place : at ≡ 2 * b * h = let flat : b * (2 * h) ≡ 2 * b * h = grind in is-at ∙ ap (λ (t : ℕ). b * t) two ∙ flat in
+    let deep : d + 1 ≡ suc d = omega in
+    let long : 2 * (4 * h) ≡ 4 * n = omega two in
+    at-node r h (d + 1) (2 * first) (2 * b) (2 * j) at k f less place (omega is-j) ∙ ap (λ (e : ℕ). red r (4 * h) e (2 * j) f k) deep ∙ child-low r (4 * h) d j k f
+    ∙ ap (λ (l : ℕ). Q.◌+◌ (red r l d j f k) (Q.◌*◌ (r j) (red r l d j f (k + 4 * h)))) long
+
+pub at-high :
+    (r : ℕ → ℚ) (n h d first b j at k : ℕ) (f : ℕ → ℚ) → n ≡ 2 * h → k < 4 * h → at ≡ b * n → j ≡ first + b →
+    layer r (4 * h) (d + 1) (2 * first) f (4 * at + (4 * h + k)) ≡ Q.◌-◌ (red r (4 * n) d j f k) (Q.◌*◌ (r j) (red r (4 * n) d j f (k + 4 * h)))
+at-high r n h d first b j at k f two less is-at is-j =
+    let place : at + h ≡ (2 * b + 1) * h = let flat : b * (2 * h) + h ≡ (2 * b + 1) * h = grind in ap (λ (t : ℕ). t + h) (is-at ∙ ap (λ (t : ℕ). b * t) two) ∙ flat in
+    let deep : d + 1 ≡ suc d = omega in
+    let long : 2 * (4 * h) ≡ 4 * n = omega two in
+    let spot : 4 * at + (4 * h + k) ≡ 4 * (at + h) + k = omega in
+    ap (layer r (4 * h) (d + 1) (2 * first) f) spot
+    ∙ at-node r h (d + 1) (2 * first) (2 * b + 1) (2 * j + 1) (at + h) k f less place (omega is-j) ∙ ap (λ (e : ℕ). red r (4 * h) e (2 * j + 1) f k) deep
+    ∙ child-high r (4 * h) d j k f ∙ ap (λ (l : ℕ). Q.◌-◌ (red r l d j f k) (Q.◌*◌ (r j) (red r l d j f (k + 4 * h)))) long
+
+pub pair-down :
+    (m : ℕ) (b' : ℚ) (x : List (List Float)) (r : ℕ → ℚ) (n h d first b j at : ℕ) (f : ℕ → ℚ) → length x ≡ 2 * h → n ≡ 2 * h → at ≡ b * n → j ≡ first + b →
+    Halves m b' x h (λ k. Q.◌+◌ (layer r (4 * n) d first f (4 * at + k)) (Q.◌*◌ (r j) (layer r (4 * n) d first f (4 * at + (k + 4 * h)))))
+      (λ k. Q.◌-◌ (layer r (4 * n) d first f (4 * at + k)) (Q.◌*◌ (r j) (layer r (4 * n) d first f (4 * at + (k + 4 * h))))) →
+    Bears m b' x (λ k. layer r (4 * h) (d + 1) (2 * first) f (4 * at + k))
+pair-down m b' x r n h d first b j at f size two is-at is-j =
+    halves-bears m b' x h _ _ (λ k. layer r (4 * h) (d + 1) (2 * first) f (4 * at + k)) size
+      (λ k c less. near-same m b' c _ _ (alike-same m _ _ (ap₂ (λ (u v : ℚ). Q.◌+◌ u (Q.◌*◌ (r j) v)) (here k less) (there k less) ∙ sym (at-low r n h d first b j at k f two less is-at is-j))))
+      (λ k c less. near-same m b' c _ _ (alike-same m _ _ (ap₂ (λ (u v : ℚ). Q.◌-◌ u (Q.◌*◌ (r j) v)) (here k less) (there k less) ∙ sym (at-high r n h d first b j at k f two less is-at is-j))))
+  where
+    here : (k : ℕ) → k < 4 * h → layer r (4 * n) d first f (4 * at + k) ≡ red r (4 * n) d j f k
+    here k less = at-node r n d first b j at k f (omega (less, two)) is-at is-j
+
+    there : (k : ℕ) → k < 4 * h → layer r (4 * n) d first f (4 * at + (k + 4 * h)) ≡ red r (4 * n) d j f (k + 4 * h)
+    there k less = at-node r n d first b j at (k + 4 * h) f (omega (less, two)) is-at is-j
+
+-- The two halves together again, where `s` is the inverse of the root.
+pub pair-up :
+    (m l : ℕ) (b' : ℚ) (x : List (List Float)) (r s : ℕ → ℚ) (n h d first b j at : ℕ) (f : ℕ → ℚ) (c : ℚ) → length x ≡ 2 * h → n ≡ 2 * h → at ≡ b * n → j ≡ first + b →
+    Roots m l r → j < l → Alike m (Q.◌*◌ (s j) (r j)) 𝟙 → Wholes f → Whole c →
+    Halves m b' x h
+      (λ k. Q.◌+◌ (Q.◌*◌ c (layer r (4 * h) (d + 1) (2 * first) f (4 * at + k))) (Q.◌*◌ c (layer r (4 * h) (d + 1) (2 * first) f (4 * at + (k + 4 * h)))))
+      (λ k. Q.◌*◌ (s j) (Q.◌-◌ (Q.◌*◌ c (layer r (4 * h) (d + 1) (2 * first) f (4 * at + k))) (Q.◌*◌ c (layer r (4 * h) (d + 1) (2 * first) f (4 * at + (k + 4 * h)))))) →
+    Bears m b' x (λ k. Q.◌*◌ (Q.◌*◌ (nat 2) c) (layer r (4 * n) d first f (4 * at + k)))
+pair-up m l b' x r s n h d first b j at f c size two is-at is-j roots inside inverse hf hc =
+    halves-bears m b' x h _ _ (λ k. Q.◌*◌ (Q.◌*◌ (nat 2) c) (layer r (4 * n) d first f (4 * at + k))) size
+      (λ k y less. near-same m b' y _ _ (alike-same m _ _ (ap₂ (λ (u v : ℚ). Q.◌+◌ (Q.◌*◌ c u) (Q.◌*◌ c v)) (low k less) (high k less) ∙ sum _ _ _ _
+          ∙ ap (Q.◌*◌ (Q.◌*◌ (nat 2) c)) (sym (at-node r n d first b j at k f (omega (less, two)) is-at is-j)))))
+      (λ k y less. near-same m b' y _ _ (alike-trans m _ _ _
+          (alike-same m _ _ (ap₂ (λ (u v : ℚ). Q.◌*◌ (s j) (Q.◌-◌ (Q.◌*◌ c u) (Q.◌*◌ c v))) (low k less) (high k less) ∙ difference _ _ _ _ _))
+          (alike-trans m _ _ _ (alike-scale m (Q.◌*◌ (Q.◌*◌ (nat 2) c) (g (k + 4 * h))) _ _ (whole-mul _ _ (whole-mul _ _ (whole-nat 2) hc) (hg (k + 4 * h))) inverse)
+            (alike-same m _ _ (one _ ∙ ap (Q.◌*◌ (Q.◌*◌ (nat 2) c))
+              (let turn : 4 * h + k ≡ k + 4 * h = omega in
+               sym (ap (λ (t : ℕ). layer r (4 * n) d first f (4 * at + t)) turn ∙ at-node r n d first b j at (k + 4 * h) f (omega (less, two)) is-at is-j)))))))
+  where
+    g : ℕ → ℚ
+    g = red r (4 * n) d j f
+
+    hg : Wholes g
+    hg = whole-red m l r (4 * n) d j f roots (omega inside) hf
+
+    low : (k : ℕ) → k < 4 * h → layer r (4 * h) (d + 1) (2 * first) f (4 * at + k) ≡ Q.◌+◌ (g k) (Q.◌*◌ (r j) (g (k + 4 * h)))
+    low k less = at-low r n h d first b j at k f two less is-at is-j
+
+    high : (k : ℕ) → k < 4 * h → layer r (4 * h) (d + 1) (2 * first) f (4 * at + (k + 4 * h)) ≡ Q.◌-◌ (g k) (Q.◌*◌ (r j) (g (k + 4 * h)))
+    high k less =
+        let turn : k + 4 * h ≡ 4 * h + k = omega in
+        ap (λ (t : ℕ). layer r (4 * h) (d + 1) (2 * first) f (4 * at + t)) turn ∙ at-high r n h d first b j at k f two less is-at is-j
+
+    sum : (c u v p : ℚ) → Q.◌+◌ (Q.◌*◌ c (Q.◌+◌ u (Q.◌*◌ p v))) (Q.◌*◌ c (Q.◌-◌ u (Q.◌*◌ p v))) ≡ Q.◌*◌ (Q.◌*◌ (nat 2) c) u
+    sum c u v p = ring (reify atom) unfold alike in tt
+
+    difference : (c u v p q : ℚ) → Q.◌*◌ q (Q.◌-◌ (Q.◌*◌ c (Q.◌+◌ u (Q.◌*◌ p v))) (Q.◌*◌ c (Q.◌-◌ u (Q.◌*◌ p v)))) ≡ Q.◌*◌ (Q.◌*◌ (Q.◌*◌ (nat 2) c) v) (Q.◌*◌ q p)
+    difference c u v p q = ring (reify atom) unfold alike in tt
+
+    one : (x : ℚ) → Q.◌*◌ x 𝟙 ≡ x
+    one x = ring (reify atom) unfold alike in tt
+
+-- ---- The sizes of the levels
+
+-- One step of `forward_to` over the sizes, where `stop` is the last.
+pub down-step :
+    (stop s c size node first L : ℕ) → 0 < stop → 4 ≤ size / stop → size ≡ stop * 2 ^ c → L ≡ size * 2 ^ (2 * s) → first ≡ node * 2 ^ (2 * s) →
+    (c' : ℕ) × (size ≡ 4 * (size / 4)) × (size / 4 ≡ stop * 2 ^ c') × (L ≡ size / 4 * 2 ^ (2 * (s + 1))) × (4 * first ≡ node * 2 ^ (2 * (s + 1)))
+down-step stop s c size node first L some more is whole place = go c is (parts c is)
+  where
+    quotient : (a n q : ℕ) → 0 < n → a ≡ n * q → a / n ≡ q
+    quotient a n q some is = let flat : n * q ≡ q * n + 0 = grind in Slices.div-place a n q 0 (is ∙ flat) some
+
+    parts : (c : ℕ) → size ≡ stop * 2 ^ c → size / stop ≡ 2 ^ c
+    parts c is = quotient size stop (2 ^ c) some is
+
+    up : 2 ^ (2 * (s + 1)) ≡ 4 * 2 ^ (2 * s)
+    up = let p : 2 * (s + 1) ≡ suc (suc (2 * s)) = omega in ap (λ (t : ℕ). 2 ^ t) p ∙ omega (twice (suc (2 * s)), twice (2 * s))
+
+    Goal : Type 0
+    Goal = (c' : ℕ) × (size ≡ 4 * (size / 4)) × (size / 4 ≡ stop * 2 ^ c') × (L ≡ size / 4 * 2 ^ (2 * (s + 1))) × (4 * first ≡ node * 2 ^ (2 * (s + 1)))
+
+    go : (c : ℕ) → size ≡ stop * 2 ^ c → size / stop ≡ 2 ^ c → Goal
+    go zero is q = absurd (omega (more, q))
+    go (suc zero) is q = absurd (omega (more, q))
+    go (suc (suc c)) is q =
+        let power : 2 ^ suc (suc c) ≡ 4 * 2 ^ c = omega (twice (suc c), twice c) in
+        let flat : stop * (4 * 2 ^ c) ≡ 4 * (stop * 2 ^ c) = grind in
+        let four : size ≡ 4 * (stop * 2 ^ c) = is ∙ ap (λ (t : ℕ). stop * t) power ∙ flat in
+        let quarter : size ≡ 4 * (size / 4) = omega four in
+        let p : 4 * (size / 4) * 2 ^ (2 * s) ≡ size / 4 * (4 * 2 ^ (2 * s)) = grind in
+        let q : 4 * (node * 2 ^ (2 * s)) ≡ node * (4 * 2 ^ (2 * s)) = grind in
+        (c, quarter, omega four, whole ∙ ap (λ (t : ℕ). t * 2 ^ (2 * s)) quarter ∙ p ∙ ap (λ (t : ℕ). size / 4 * t) (sym up),
+          ap (λ (t : ℕ). 4 * t) place ∙ q ∙ ap (λ (t : ℕ). node * t) (sym up))
+
+pub cancelled : (stop a b : ℕ) → 0 < stop → stop * a ≡ stop * b → a ≡ b
+cancelled stop a b some is = elim (side a b) [ inl less ↦ absurd (omega (strict a b less, is)) | inr other ↦ elim other [ inl same ↦ same | inr less ↦ absurd (omega (strict b a less, is)) ] ]
+  where
+    side : (a b : ℕ) → (a < b) ⊎ ((a ≡ b) ⊎ (b < a))
+    side a b = omega
+
+    strict : (a b : ℕ) → a < b → stop * a < stop * b
+    strict a b less = let more : stop * (a + 1) ≤ stop * b = mul-le-mul (at-most stop) (omega less) in let flat : stop * (a + 1) ≡ stop * a + stop = grind in omega (more, flat, some)
+
+-- The number of levels, from the loop's state.
+pub levels : (stop c s e size L : ℕ) → 0 < stop → size ≡ stop * 2 ^ c → L ≡ size * 2 ^ (2 * s) → L ≡ stop * 2 ^ e → e ≡ c + 2 * s
+levels stop c s e size L some is whole shape =
+    let flat : stop * 2 ^ c * 2 ^ (2 * s) ≡ stop * (2 ^ c * 2 ^ (2 * s)) = grind in
+    same-power e (c + 2 * s) (cancelled stop _ _ some (sym shape ∙ whole ∙ ap (λ (t : ℕ). t * 2 ^ (2 * s)) is ∙ flat ∙ ap (λ (t : ℕ). stop * t) (sym (power-sum c (2 * s)))))
+
+-- The end of `forward_to`'s loop: there is one more level, or none.
+pub down-end : (stop c size : ℕ) → 0 < stop → size / stop < 4 → size ≡ stop * 2 ^ c → (stop < size → (c ≡ 1) × (size ≡ 2 * stop)) × (size ≤ stop → (c ≡ 0) × (size ≡ stop))
+down-end stop zero size some less is = (λ more. absurd (omega (more, is)), λ _. (refl, omega is))
+down-end stop (suc zero) size some less is = (λ _. (refl, omega is), λ short. absurd (omega (short, is, some)))
+down-end stop (suc (suc c)) size some less is =
+    let power : 2 ^ suc (suc c) ≡ 4 * 2 ^ c = omega (twice (suc c), twice c) in
+    let q = let flat : stop * 2 ^ suc (suc c) ≡ 2 ^ suc (suc c) * stop + 0 = grind in Slices.div-place size stop (2 ^ suc (suc c)) 0 (is ∙ flat) some in
+    absurd (omega (less, q, power, some-power c))
+
+-- The start of `backward_from`, by whether the number of levels is odd.
+pub nodes-of : (stop e L : ℕ) → 0 < stop → L ≡ stop * 2 ^ e → L / stop ≡ 2 ^ e
+nodes-of stop e L some is = let flat : stop * 2 ^ e ≡ 2 ^ e * stop + 0 = grind in Slices.div-place L stop (2 ^ e) 0 (is ∙ flat) some
+
+pub odd-start : (stop e L : ℕ) → e % 2 ≡ 1 → L ≡ stop * 2 ^ e → (t : ℕ) × (e ≡ 1 + 2 * t) × (2 ^ e / 2 ≡ 2 ^ (2 * t)) × (L ≡ stop * 2 * 2 ^ (2 * t))
+odd-start stop e L odd is =
+    let t : ℕ = e / 2 in
+    let up : e ≡ suc (2 * t) = omega odd in
+    let power : 2 ^ e ≡ 2 * 2 ^ (2 * t) = ap (λ (x : ℕ). 2 ^ x) up ∙ twice (2 * t) in
+    let flat : stop * (2 * 2 ^ (2 * t)) ≡ stop * 2 * 2 ^ (2 * t) = grind in
+    (t, omega up, omega power, is ∙ ap (λ (x : ℕ). stop * x) power ∙ flat)
+
+pub even-start : (stop e L : ℕ) → e % 2 ≡ 0 → L ≡ stop * 2 ^ e → (t : ℕ) × (e ≡ 2 * t) × (L ≡ stop * 2 ^ (2 * t))
+even-start stop e L even is = let up : e ≡ 2 * (e / 2) = omega even in (e / 2, up, is ∙ ap (λ (x : ℕ). stop * 2 ^ x) up)
+
+-- One step of its loop.
+pub up-step :
+    (stop t u size L node : ℕ) → 0 < stop → size < L → size ≡ stop * 2 ^ u → L ≡ size * 2 ^ (2 * t) →
+    (t' : ℕ) × (t ≡ suc t') × (4 * size ≡ stop * 2 ^ (u + 2)) × (L ≡ 4 * size * 2 ^ (2 * t')) × (L / (4 * size) ≡ 2 ^ (2 * t')) × (node * 2 ^ (2 * t) ≡ 4 * (node * 2 ^ (2 * t')))
+up-step stop zero u size L node some less is whole = absurd (omega (less, whole))
+up-step stop (suc t) u size L node some less is whole = (t, refl, grown, long, nodes-of (4 * size) (2 * t) L (omega (is, positive)) long, places)
+  where
+    positive : 0 < stop * 2 ^ u
+    positive = let more : 1 * 1 ≤ stop * 2 ^ u = mul-le-mul {n₁ = 1} {m₁ = 1} (omega some) (omega (some-power u)) in omega more
+
+    four : 2 ^ (2 * suc t) ≡ 4 * 2 ^ (2 * t)
+    four = let p : 2 * suc t ≡ suc (suc (2 * t)) = omega in ap (λ (x : ℕ). 2 ^ x) p ∙ omega (twice (suc (2 * t)), twice (2 * t))
+
+    grown : 4 * size ≡ stop * 2 ^ (u + 2)
+    grown = let flat : 4 * (stop * 2 ^ u) ≡ stop * (2 ^ u * 2 ^ 2) = grind in ap (λ (x : ℕ). 4 * x) is ∙ flat ∙ ap (λ (x : ℕ). stop * x) (sym (power-sum u 2))
+
+    long : L ≡ 4 * size * 2 ^ (2 * t)
+    long = let flat : size * (4 * 2 ^ (2 * t)) ≡ 4 * size * 2 ^ (2 * t) = grind in whole ∙ ap (λ (x : ℕ). size * x) four ∙ flat
+
+    places : node * 2 ^ (2 * suc t) ≡ 4 * (node * 2 ^ (2 * t))
+    places = let flat : node * (4 * 2 ^ (2 * t)) ≡ 4 * (node * 2 ^ (2 * t)) = grind in ap (λ (x : ℕ). node * x) four ∙ flat
+
+pub up-end : (stop t u size L : ℕ) → 0 < stop → L ≤ size → size ≡ stop * 2 ^ u → L ≡ size * 2 ^ (2 * t) → (t ≡ 0) × (size ≡ L)
+up-end stop zero u size L some more is whole = (refl, omega whole)
+up-end stop (suc t) u size L some more is whole =
+    let four : 2 ^ (2 * suc t) ≡ 4 * 2 ^ (2 * t) = let p : 2 * suc t ≡ suc (suc (2 * t)) = omega in ap (λ (x : ℕ). 2 ^ x) p ∙ omega (twice (suc (2 * t)), twice (2 * t)) in
+    let positive : 1 * 1 ≤ stop * 2 ^ u = mul-le-mul {n₁ = 1} {m₁ = 1} (omega some) (omega (some-power u)) in
+    let big : size * 2 ≤ size * 2 ^ (2 * suc t) = mul-le-mul (at-most size) (omega (four, some-power (2 * t))) in
+    absurd (omega (more, whole, big, positive, is))
+
+-- The factor that four more nodes bring.
+pub four-more : (u : ℕ) (c : ℚ) → Q.◌*◌ (nat 4) (Q.◌*◌ (nat (2 ^ u)) c) ≡ Q.◌*◌ (nat (2 ^ (u + 2))) c
+four-more u c =
+    let power : 4 * 2 ^ u ≡ 2 ^ (u + 2) = omega (power-sum u 2) in
+    assoc _ _ _ ∙ ap (λ (x : ℚ). Q.◌*◌ x c) (sym (nat-mul 4 (2 ^ u)) ∙ ap nat power)
+  where
+    assoc : (x y z : ℚ) → Q.◌*◌ x (Q.◌*◌ y z) ≡ Q.◌*◌ (Q.◌*◌ x y) z
+    assoc x y z = ring (reify atom) unfold alike in tt
+
+-- The nodes after one level more.
+pub one-more : (node s e first : ℕ) → first ≡ node * 2 ^ (2 * s) → e ≡ 1 + 2 * s → 2 * first ≡ node * 2 ^ e
+one-more node s e first place up =
+    let flat : 2 * (node * 2 ^ (2 * s)) ≡ node * (2 * 2 ^ (2 * s)) = grind in
+    let deep : e ≡ suc (2 * s) = omega up in
+    ap (λ (t : ℕ). 2 * t) place ∙ flat ∙ ap (λ (t : ℕ). node * t) (sym (ap (λ (t : ℕ). 2 ^ t) deep ∙ twice (2 * s)))
+
+pub one-time : (c : ℚ) → Q.◌*◌ (nat (2 ^ 0)) c ≡ c
+one-time c = ring (reify atom) unfold alike in tt
+
+-- ---- A polynomial cut to some columns
+
+-- Where entry `k` of a range is, in rows of `V` from column `o` on of rows of `W`.
+abbrev pub place : (W V o k : ℕ) → ℕ
+place W V o k = k / V * W + (o + k % V)
+
+abbrev pub narrowed : (W V o : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+narrowed W V o f k = f (place W V o k)
+
+pub place-next : (W V o h k : ℕ) → 0 < V → place W V o (k + h * V) ≡ place W V o k + h * W
+place-next W V o h k wide =
+    let whole : k + h * V ≡ (k / V + h) * V + k % V = let flat : (k / V + h) * V ≡ k / V * V + h * V = grind in omega (flat, div-add-mod' k V) in
+    let top : (k + h * V) / V ≡ k / V + h = Slices.div-place (k + h * V) V (k / V + h) (k % V) whole (mod-lt k wide) in
+    let rest : (k + h * V) % V ≡ k % V = Slices.mod-place (k + h * V) V (k / V + h) (k % V) whole (mod-lt k wide) in
+    let flat : (k / V + h) * W ≡ k / V * W + h * W = grind in
+    ap₂ (λ (a b : ℕ). a * W + (o + b)) top rest ∙ omega flat
+
+pub place-in : (W V o h k : ℕ) → o + V ≤ W → 0 < V → k < h * V → place W V o k < h * W
+place-in W V o h k fits wide less =
+    let low : (k / V < h) ⊎ (h ≤ k / V) = omega in
+    let top : k / V < h = elim low [ inl low ↦ low | inr high ↦ let more : h * V ≤ k / V * V = mul-le-mul high (at-most V) in absurd (omega (more, div-add-mod' k V, less)) ] in
+    let more : (k / V + 1) * W ≤ h * W = mul-le-mul (omega top) (at-most W) in
+    let flat : (k / V + 1) * W ≡ k / V * W + W = grind in
+    omega (more, flat, mod-lt k wide, fits)
+
+-- A level doesn't mix columns, so it does the same to some columns as to all.
+pub red-narrowed :
+    (r : ℕ → ℚ) (W V o h d j k : ℕ) (f : ℕ → ℚ) → 0 < V → red r (h * V) d j (narrowed W V o f) k ≡ narrowed W V o (red r (h * W) d j f) k
+red-narrowed r W V o h zero j k f wide = refl
+red-narrowed r W V o h (suc d) j k f wide =
+    let two : 2 * (h * V) ≡ 2 * h * V = grind in
+    let two' : 2 * h * W ≡ 2 * (h * W) = grind in
+    let same : (t : ℕ) → red r (2 * (h * V)) d (j / 2) (narrowed W V o f) t ≡ red r (2 * (h * W)) d (j / 2) f (place W V o t) = λ t.
+          ap (λ (n : ℕ). red r n d (j / 2) (narrowed W V o f) t) two ∙ red-narrowed r W V o (2 * h) d (j / 2) t f wide ∙ ap (λ (n : ℕ). red r n d (j / 2) f (place W V o t)) two' in
+    ap₂ (λ (u v : ℚ). Q.◌+◌ u (Q.◌*◌ (point r j) v)) (same k) (same (k + h * V) ∙ ap (red r (2 * (h * W)) d (j / 2) f) (place-next W V o h k wide))
+
+-- Whole rounds of the folding.
+rounds-narrowed :
+    (s : ℚ) (W V o h q k : ℕ) (f : ℕ → ℚ) → 0 < h → 0 < V → o + V ≤ W → k < h * V → folds s (h * V) (q * (h * V)) (narrowed W V o f) k ≡ folds s (h * W) (q * (h * W)) f (place W V o k)
+rounds-narrowed s W V o h zero k f high wide fits less =
+    let a : 0 * (h * V) ≡ 0 = omega in let b : 0 * (h * W) ≡ 0 = omega in
+    ap (λ (c : ℕ). folds s (h * V) c (narrowed W V o f) k) a ∙ sym (ap (λ (c : ℕ). folds s (h * W) c f (place W V o k)) b)
+rounds-narrowed s W V o h (suc q) k f high wide fits less =
+    let a : suc q * (h * V) ≡ q * (h * V) + h * V = grind in
+    let b : suc q * (h * W) ≡ q * (h * W) + h * W = grind in
+    let inside = place-in W V o h k fits wide less in
+    let spot : place W V o (q * (h * V) + k) ≡ q * (h * W) + place W V o k =
+          let turn : q * (h * V) + k ≡ k + q * h * V = let flat : q * (h * V) ≡ q * h * V = grind in omega flat in
+          let turn' : q * h * W ≡ q * (h * W) = grind in
+          ap (place W V o) turn ∙ place-next W V o (q * h) k wide ∙ omega turn' in
+    ap (λ (c : ℕ). folds s (h * V) c (narrowed W V o f) k) a
+    ∙ (fold-block s (h * V) q (h * V) k (narrowed W V o f) (omega less) (at-most (h * V)) less).0 less
+    ∙ ap₂ (λ (u v : ℚ). Q.◌+◌ u (Q.◌*◌ (power s q) v)) (rounds-narrowed s W V o h q k f high wide fits less) (ap f spot)
+    ∙ sym ((fold-block s (h * W) q (h * W) (place W V o k) f (omega inside) (at-most (h * W)) inside).0 inside)
+    ∙ sym (ap (λ (c : ℕ). folds s (h * W) c f (place W V o k)) b)
+
+pub folds-narrowed :
+    (s : ℚ) (W V o h c c' k : ℕ) (f : ℕ → ℚ) → 0 < h → 0 < V → o + V ≤ W → k < h * V → ((i : ℕ) → c ≤ i → f i ≡ 𝟘) → ((i : ℕ) → c' ≤ i → narrowed W V o f i ≡ 𝟘) →
+    folds s (h * V) c' (narrowed W V o f) k ≡ folds s (h * W) c f (place W V o k)
+folds-narrowed s W V o h c c' k f high wide fits less none none' =
+    let q : ℕ = c + c' in
+    folds-past s (h * V) c' c' (q * (h * V)) (narrowed W V o f) k (at-most c') (enough c' q (h * V) omega (some h V high wide)) none'
+    ∙ rounds-narrowed s W V o h q k f high wide fits less
+    ∙ folds-past s (h * W) c (q * (h * W)) c f (place W V o k) (enough c q (h * W) omega (some h W high (omega (wide, fits)))) (at-most c) none
+  where
+    some : (a b : ℕ) → 0 < a → 0 < b → 0 < a * b
+    some a b ha hb = let more : 1 * 1 ≤ a * b = mul-le-mul {n₁ = 1} {m₁ = 1} (omega ha) (omega hb) in omega more
+
+    enough : (c q n : ℕ) → c ≤ q → 0 < n → c ≤ q * n
+    enough c q n less some = let more : c * 1 ≤ q * n = mul-le-mul {n₁ = c} {m₁ = 1} less (omega some) in omega more
+
+-- An entry of one row.
+pub place-row : (W V o u c : ℕ) → c < V → place W V o (u * V + c) ≡ u * W + (o + c)
+place-row W V o u c less = ap₂ (λ (a b : ℕ). a * W + (o + b)) (Slices.div-place (u * V + c) V u c refl less) (Slices.mod-place (u * V + c) V u c refl less)
+
+-- An entry of a level on some columns is one of the level on all.
+pub layer-narrowed :
+    (r : ℕ → ℚ) (W V o d first u c : ℕ) (f : ℕ → ℚ) → c < V → layer r V d first (narrowed W V o f) (u * V + c) ≡ red r W d (first + u) f (o + c)
+layer-narrowed r W V o d first u c f less =
+    let one : 1 * V ≡ V = omega in let one' : 1 * W ≡ W = omega in
+    let none : c ≡ 0 * V + c = omega in
+    layer-node r V d first u c (narrowed W V o f) less
+    ∙ ap (λ (n : ℕ). red r n d (first + u) (narrowed W V o f) c) (sym one) ∙ red-narrowed r W V o 1 d (first + u) c f (omega less)
+    ∙ ap (λ (n : ℕ). red r n d (first + u) f (place W V o c)) one'
+    ∙ ap (red r W d (first + u) f) (ap (place W V o) none ∙ place-row W V o 0 c less ∙ omega)

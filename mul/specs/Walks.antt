@@ -1,0 +1,174 @@
+-- The columns of a folded operand, gathered by walking down the lines of the operand, and the order of a transform's rows.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.bigspec.specs use value
+from Rattle.mul.specs.Folds use fold-block, folds, one_at
+from Rattle.mul.specs.Forms use power-add, power-mul
+from Rattle.mul.specs.Matrix use turned
+from Rattle.mul.specs.Polys use power
+from Rattle.mul.specs.Stages use block-at
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
+from native.List use get_or
+from native.Nat use div-add-mod', mod-lt, mul-le-mul
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ, 𝟘
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lines: line `m` of `C` coefficients is added to row `m % R`
+
+pub place-less : (R C r c : ℕ) → r < R → c < C → r * C + c < R * C
+place-less R C r c hr hc = let most : suc r * C ≤ R * C = mul-le-mul {m₂ = C} omega omega in omega (most, hc)
+
+pub line-fold :
+    (s : ℚ) (n R C m r c : ℕ) (f : ℕ → ℚ) → R * C ≡ n → r < R → c < C →
+    (r ≡ m % R → folds s n ((m + 1) * C) f (r * C + c) ≡ Q.◌+◌ (folds s n (m * C) f (r * C + c)) (Q.◌*◌ (power s (m / R)) (f (m * C + c))))
+    × (r ≢ m % R → folds s n ((m + 1) * C) f (r * C + c) ≡ folds s n (m * C) f (r * C + c))
+line-fold s n R C m r c f size hr hc =
+    (λ is.
+       let low = (old.1 (omega (ap (λ (x : ℕ). x * C) is))) in
+       let high = (new.0 (omega (ap (λ (x : ℕ). x * C) is, hc, after-flat))) in
+       ap (λ (x : ℕ). folds s n x f j) after ∙ high
+       ∙ ap (λ (x : ℚ). Q.◌+◌ x (Q.◌*◌ (power s q) (f (q * n + j)))) (sym low ∙ ap (λ (x : ℕ). folds s n x f j) (sym before))
+       ∙ ap (λ (x : ℕ). Q.◌+◌ (folds s n (m * C) f j) (Q.◌*◌ (power s q) (f x))) (omega (before, ap (λ (x : ℕ). x * C) is)),
+     λ other. elim (side r t other) [
+         inl below ↦
+           let most : suc r * C ≤ t * C = mul-le-mul {m₂ = C} omega omega in
+           ap (λ (x : ℕ). folds s n x f j) after ∙ new.0 (omega (most, hc, after-flat)) ∙ sym (old.0 (omega (most, hc))) ∙ ap (λ (x : ℕ). folds s n x f j) (sym before)
+       | inr above ↦
+           let most : suc t * C ≤ r * C = mul-le-mul {m₂ = C} omega omega in
+           ap (λ (x : ℕ). folds s n x f j) after ∙ new.1 (omega (most, after-flat)) ∙ sym (old.1 (omega most)) ∙ ap (λ (x : ℕ). folds s n x f j) (sym before)
+       ])
+  where
+    q : ℕ
+    q = m / R
+    t : ℕ
+    t = m % R
+    j : ℕ
+    j = r * C + c
+    side : (r t : ℕ) → r ≢ t → (r < t) ⊎ (t < r)
+    side r t h = omega h
+    parts : m ≡ q * R + t
+    parts = omega (div-add-mod' m R)
+    inside : t < R
+    inside = mod-lt m (omega hr)
+    wide : q * n ≡ q * R * C
+    wide = omega (ap (λ (x : ℕ). q * x) (sym size))
+    before : m * C ≡ q * n + t * C
+    before = omega (wide, ap (λ (x : ℕ). x * C) parts)
+    after-flat : (t + 1) * C ≡ t * C + C
+    after-flat = omega
+    after : (m + 1) * C ≡ q * n + (t + 1) * C
+    after = omega (before, after-flat)
+    fits : suc t * C ≤ R * C
+    fits = mul-le-mul {m₂ = C} omega omega
+    less : j < n
+    less = omega (place-less R C r c hr hc, size)
+    old : (j < t * C → folds s n (q * n + t * C) f j ≡ Q.◌+◌ (folds s n (q * n) f j) (Q.◌*◌ (power s q) (f (q * n + j)))) × (t * C ≤ j → folds s n (q * n + t * C) f j ≡ folds s n (q * n) f j)
+    old = fold-block s n q (t * C) j f (omega less) (omega (fits, size)) less
+    new : (j < (t + 1) * C → folds s n (q * n + (t + 1) * C) f j ≡ Q.◌+◌ (folds s n (q * n) f j) (Q.◌*◌ (power s q) (f (q * n + j)))) × ((t + 1) * C ≤ j → folds s n (q * n + (t + 1) * C) f j ≡ folds s n (q * n) f j)
+    new = fold-block s n q ((t + 1) * C) j f (omega less) (omega (fits, size, after-flat)) less
+
+-- Lines past the end of the operand add nothing.
+lines-past :
+    (s : ℚ) (n R C m k r c : ℕ) (f : ℕ → ℚ) → R * C ≡ n → r < R → c < C → ((i : ℕ) → m * C + c ≤ i → f i ≡ 𝟘) →
+    folds s n ((m + k) * C) f (r * C + c) ≡ folds s n (m * C) f (r * C + c)
+lines-past s n R C m zero r c f size hr hc none = ap (λ (x : ℕ). folds s n (x * C) f (r * C + c)) omega
+lines-past s n R C m (suc k) r c f size hr hc none =
+    let next : m + suc k ≡ m + k + 1 = omega in
+    let (hit, miss) = line-fold s n R C (m + k) r c f size hr hc in
+    let more : m * C ≤ (m + k) * C = mul-le-mul {m₂ = C} omega omega in
+    let gone = none ((m + k) * C + c) (omega more) in
+    ap (λ (x : ℕ). folds s n (x * C) f (r * C + c)) next
+    ∙ elim (side r ((m + k) % R)) [
+        inl is ↦ hit is ∙ lin (multiple (power s ((m + k) / R)) gone) (reify atom) unfold follows in tt
+      | inr other ↦ miss other
+      ]
+    ∙ lines-past s n R C m k r c f size hr hc none
+  where
+    side : (x y : ℕ) → (x ≡ y) ⊎ (x ≢ y)
+    side x y = omega
+
+folds-rest : (s : ℚ) (n a k j : ℕ) (f : ℕ → ℚ) → ((i : ℕ) → a ≤ i → f i ≡ 𝟘) → folds s n (a + k) f j ≡ folds s n a f j
+folds-rest s n a zero j f none = ap (λ (x : ℕ). folds s n x f j) omega
+folds-rest s n a (suc k) j f none =
+    let next : a + suc k ≡ suc (a + k) = omega in
+    ap (λ (x : ℕ). folds s n x f j) next
+    ∙ lin (multiple (Q.◌*◌ (one_at ((a + k) % n) j) (power s ((a + k) / n))) (none (a + k) omega) & folds-rest s n a k j f none) (reify atom) unfold follows in tt
+
+pub walk-ended :
+    (s : ℚ) (n R C m len r c : ℕ) (f : ℕ → ℚ) → R * C ≡ n → r < R → c < C → len ≤ m * C + c → ((i : ℕ) → len ≤ i → f i ≡ 𝟘) →
+    folds s n (m * C) f (r * C + c) ≡ folds s n len f (r * C + c)
+walk-ended s n R C m len r c f size hr hc over none =
+    let wide : len * 1 ≤ (m + len) * C = mul-le-mul omega (omega hc) in
+    let split : (m + len) * C ≡ len + ((m + len) * C N.- len) = omega wide in
+    sym (lines-past s n R C m len r c f size hr hc (λ i from. none i (omega (over, from))))
+    ∙ ap (λ (x : ℕ). folds s n x f (r * C + c)) split ∙ folds-rest s n len _ (r * C + c) f none
+
+-- The row and the round of the next line.
+pub next-line :
+    (R m : ℕ) → 0 < R → (m % R + 1 ≡ R → ((m + 1) % R ≡ 0) × ((m + 1) / R ≡ m / R + 1)) × (m % R + 1 ≢ R → ((m + 1) % R ≡ m % R + 1) × ((m + 1) / R ≡ m / R))
+next-line R m some =
+    let parts : m ≡ m / R * R + m % R = omega (div-add-mod' m R) in
+    let inside : m % R < R = mod-lt m some in
+    (λ full.
+       let is : m + 1 ≡ (m / R + 1) * R + 0 = omega (parts, full) in
+       let (d, r) = block-at (m / R + 1) R 0 some in
+       (ap (λ (x : ℕ). x % R) is ∙ r, ap (λ (x : ℕ). x / R) is ∙ d),
+     λ more.
+       let is : m + 1 ≡ m / R * R + (m % R + 1) = omega parts in
+       let (d, r) = block-at (m / R) R (m % R + 1) (omega (inside, more)) in
+       (ap (λ (x : ℕ). x % R) is ∙ r, ap (λ (x : ℕ). x / R) is ∙ d))
+
+-- ---- The bits of a row's number in the other order
+
+pub turned-less : (d b : ℕ) → turned d b < 2 ^ d
+turned-less zero b = omega
+turned-less (suc d) b =
+    let up : 2 ^ suc d ≡ 2 * 2 ^ d = omega in
+    let rest = turned-less d (b / 2) in
+    elim (bit b) [
+      inl none ↦ omega (up, rest, ap (λ (x : ℕ). 2 ^ d * x) none)
+    | inr one ↦ omega (up, rest, ap (λ (x : ℕ). 2 ^ d * x) one)
+    ]
+  where
+    bit : (b : ℕ) → (b % 2 ≡ 0) ⊎ (b % 2 ≡ 1)
+    bit b = omega
+
+turned-top : (d l h : ℕ) → l < 2 ^ d → h < 2 → turned (suc d) (l + 2 ^ d * h) ≡ h + 2 * turned d l
+turned-top zero l h less bit = omega (less, bit)
+turned-top (suc d) l h less bit =
+    let up : 2 ^ suc d ≡ 2 * 2 ^ d = omega in
+    let wide : 2 ^ suc d * h ≡ 2 * (2 ^ d * h) = omega (ap (λ (x : ℕ). x * h) up) in
+    let half : (l + 2 ^ suc d * h) / 2 ≡ l / 2 + 2 ^ d * h = omega wide in
+    let odd : (l + 2 ^ suc d * h) % 2 ≡ l % 2 = omega wide in
+    let rest = turned-top d (l / 2) h (omega (less, up)) bit in
+    let high : 2 ^ suc d * ((l + 2 ^ suc d * h) % 2) ≡ 2 * (2 ^ d * (l % 2)) = omega (ap (λ (x : ℕ). 2 ^ suc d * x) odd, ap (λ (x : ℕ). x * (l % 2)) up) in
+    omega (ap (turned (suc d)) half ∙ rest, high)
+
+pub turned-twice : (d b : ℕ) → b < 2 ^ d → turned d (turned d b) ≡ b
+turned-twice zero b less = omega less
+turned-twice (suc d) b less =
+    let up : 2 ^ suc d ≡ 2 * 2 ^ d = omega in
+    let is = turned-top d (turned d (b / 2)) (b % 2) (turned-less d (b / 2)) omega in
+    omega (is, turned-twice d (b / 2) (omega (less, up)))
+
+pub turned-none : (d : ℕ) → turned d 0 ≡ 0
+turned-none zero = refl
+turned-none (suc d) = omega (turned-none d)
+
+-- ---- The powers along a column
+
+-- `v ^ c` and then `v ^ C` for each row are the powers that the places ask for.
+pub column-power : (v : ℚ) (C c r : ℕ) → Q.◌*◌ (power v c) (power (power v C) r) ≡ power v (r * C + c)
+column-power v C c r =
+    let order : c + C * r ≡ r * C + c = omega in
+    ap (λ (x : ℚ). Q.◌*◌ (power v c) x) (sym (power-mul v C r)) ∙ sym (power-add v c (C * r)) ∙ ap (power v) order
+
+-- An operand of no value has no limb but zeros.
+pub zeros : (l : List ℕ) (j : ℕ) → value l ≡ 0 → get_or l j 0 ≡ 0
+zeros [] j is = refl
+zeros (x ∷ l) zero is = omega is
+zeros (x ∷ l) (suc j) is = zeros l j (omega is)

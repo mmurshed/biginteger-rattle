@@ -1,0 +1,152 @@
+-- The ranges of coefficients put end to end, and the pieces of the truncated scheme that they are read from.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs use radix, value
+from Rattle.bigspec.specs.Laws use radix-add, value-append, value-take-set
+from Rattle.mul.specs.Blocks use front-entry, middle-entry
+from Rattle.mul.specs.Cycles use cycle
+from Rattle.mul.specs.Field use Same
+from Rattle.mul.specs.Folds use product_of
+from Rattle.mul.specs.Garner use folded-minus, product-none, summed_to, take-append, unfolded, value-three
+from native.List use drop, get_or, length, length-append, length-set, length-take_of_le, set, take, take_of_length-le
+from native.Nat use div-add-mod'
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, 𝟙
+
+-- ---- A carry of three limbs
+
+-- `e` gives way to `s`, and the rest of the carry goes on.
+pub absorb-step :
+    (V V' R e s rest left total : ℕ) → V' + R * e ≡ V + R * s → s + 2 ^ 64 * rest ≡ e + left → V + R * left ≡ total → V' + (2 ^ 64 * R) * rest ≡ total
+absorb-step V V' R e s rest left total put digit before =
+    let scaled : R * s + (2 ^ 64 * R) * rest ≡ R * e + R * left = omega (ap (λ (t : ℕ). R * t) digit) in
+    omega (put, scaled, before)
+
+-- The three additions, with the bits that they carry.
+pub carried :
+    (a b c e x y z : ℕ) (b0 b1 b2 : Bool) → a + cond b0 (2 ^ 64) 0 ≡ e + x + 0 → b + cond b1 (2 ^ 64) 0 ≡ y + 0 + cond b0 1 0 → c + cond b2 (2 ^ 64) 0 ≡ z + 0 + cond b1 1 0 →
+    a + 2 ^ 64 * value (b ∷ c ∷ cond b2 1 0 ∷ []) ≡ e + (x + 2 ^ 64 * (y + 2 ^ 64 * z))
+carried a b c e x y z b0 b1 b2 one two three = omega (one, two, three, bit b0, bit b1, bit b2)
+  where
+    bit : (x : Bool) → cond x (2 ^ 64) 0 ≡ cond x 1 0 * 2 ^ 64
+    bit false = refl
+    bit true = refl
+
+-- ---- The sum of the coefficients, in two parts
+
+pub summed-split : (P : ℕ → ℕ) (m n : ℕ) → summed_to P (m + n) ≡ summed_to P m + radix m * summed_to (λ i. P (m + i)) n
+summed-split P m zero =
+    let none : m + 0 ≡ m = omega in
+    ap (summed_to P) none ∙ omega
+summed-split P m (suc n) =
+    let next : m + suc n ≡ suc (m + n) = omega in
+    let inner = ap (λ (t : ℕ). t * P (m + n)) (radix-add m n) in
+    let before = summed-split P m n in
+    let spread : radix m * (summed_to (λ i. P (m + i)) n + radix n * P (m + n)) ≡ radix m * summed_to (λ i. P (m + i)) n + (radix m * radix n) * P (m + n) = omega in
+    ap (summed_to P) next ∙ omega (before, inner, spread)
+
+joined-sum :
+    (A R C L N X Y p S T : ℕ) → A + R * p ≡ S → N + C * X ≡ L + p → L + C * Y ≡ T → (A + R * N) + (R * C) * (X + Y) ≡ S + R * T
+joined-sum A R C L N X Y p S T one two three =
+    let a : R * N + (R * C) * X ≡ R * L + R * p = omega (ap (λ (t : ℕ). R * t) two) in
+    let b : R * L + (R * C) * Y ≡ R * T = omega (ap (λ (t : ℕ). R * t) three) in
+    let c : (R * C) * (X + Y) ≡ (R * C) * X + (R * C) * Y = omega in
+    omega (one, a, b, c)
+
+-- A range's limbs go in from `at` on, with the carry from before, and its own carry goes on.
+pub range-joined :
+    (P : ℕ → ℕ) (l new line limbs : List ℕ) (at count pending over carry after : ℕ) → at + count ≤ length l → length line ≡ count →
+    new ≡ (take at (take (at + count) l) ++ line) ++ drop (at + count) l → value (take at l) + radix at * pending ≡ summed_to P at →
+    value line + radix count * over ≡ value limbs + pending → value limbs + radix count * carry ≡ summed_to (λ i. P (at + i)) count → after ≡ over + carry →
+    value (take (at + count) new) + radix (at + count) * after ≡ summed_to P (at + count)
+range-joined P l new line limbs at count pending over carry after fits size new-is before here own after-is =
+    let inner : at ≤ length (take (at + count) l) = omega (length-take_of_le (at + count) l fits) in
+    let F = take at (take (at + count) l) in
+    let long : length F ≡ at = length-take_of_le at (take (at + count) l) inner in
+    let whole : length (F ++ line) ≡ at + count = length-append F line ∙ omega (long, size) in
+    let front : take (at + count) new ≡ F ++ line = ap (take (at + count)) new-is ∙ ap (λ (t : ℕ). take t ((F ++ line) ++ drop (at + count) l)) (sym whole) ∙ take-append (F ++ line) (drop (at + count) l) in
+    let low : value F ≡ value (take at l) = ap value (take-take at (at + count) l omega) in
+    let sum : value (take (at + count) new) ≡ value (take at l) + radix at * value line =
+        ap value front ∙ value-append F line ∙ ap₂ (λ (x t : ℕ). x + radix t * value line) low long in
+    ap₂ (λ (x y : ℕ). x + y) sum (ap₂ (λ (x y : ℕ). x * y) (radix-add at count) after-is)
+    ∙ joined-sum (value (take at l)) (radix at) (radix count) (value limbs) (value line) over carry pending (summed_to P at) (summed_to (λ i. P (at + i)) count) before here own
+    ∙ sym (summed-split P at count)
+  where
+    take-take : (a b : ℕ) (l : List ℕ) → a ≤ b → take a (take b l) ≡ take a l
+    take-take zero b l le = refl
+    take-take (suc a) zero l le = absurd omega
+    take-take (suc a) (suc b) [] le = refl
+    take-take (suc a) (suc b) (x ∷ l) le = ap (λ (t : List ℕ). x ∷ t) (take-take a b l (omega le))
+
+-- The last limb is what is carried out of the rest.
+pub final-limb :
+    (l pending : List ℕ) (terms total : ℕ) → length l ≡ terms + 1 → length pending ≡ 3 → get_or pending 1 0 ≡ 0 → get_or pending 2 0 ≡ 0 →
+    value (take terms l) + radix terms * value pending ≡ total → value (set l terms (get_or pending 0 0)) ≡ total
+final-limb l pending terms total size three none none' sum =
+    let only : value pending ≡ get_or pending 0 0 = omega (value-three pending three, none, none') in
+    let x = get_or pending 0 0 in
+    sym (ap value (take_of_length-le (set l terms x) {i = suc terms} (omega (length-set l terms x, size))))
+    ∙ value-take-set l terms x (omega size) ∙ ap (λ (t : ℕ). value (take terms l) + radix terms * t) (sym only) ∙ sum
+
+-- ---- One more piece of what is read
+
+pub joined-next :
+    (K : ℕ → ℚ → Type 0) (l line new : List ℕ) (start done size : ℕ) (f : ℕ → ℚ) → done + size ≤ length l → length line ≡ size →
+    new ≡ (take done (take (done + size) l) ++ line) ++ drop (done + size) l → ((i : ℕ) → i < size → K (get_or line i 0) (f (start + done + i))) →
+    ((i : ℕ) → i < done → K (get_or l i 0) (f (start + i))) → (i : ℕ) → i < done + size → K (get_or new i 0) (f (start + i))
+joined-next K l line new start done size f room long new-is all before i hi = elim (side i done) [
+      inl less ↦ subst (λ (x : ℕ). K x (f (start + i))) (sym (ap (λ (t : List ℕ). get_or t i 0) new-is ∙ front-entry l line done (done + size) i omega room less)) (before i less)
+    | inr past ↦
+        let j : ℕ = i - done in
+        let is : done + j ≡ i = omega past in
+        let hj : j < size = omega (past, hi) in
+        let there : start + done + j ≡ start + i = omega is in
+        let entry : get_or new i 0 ≡ get_or line j 0 =
+            ap (λ (t : List ℕ). get_or t i 0) new-is ∙ ap (λ (t : ℕ). get_or ((take done (take (done + size) l) ++ line) ++ drop (done + size) l) t 0) (sym is)
+            ∙ middle-entry l line done (done + size) j omega room (omega (hj, long)) in
+        subst (λ (x : ℕ). K x (f (start + i))) (sym entry) (subst (λ (t : ℕ). K (get_or line j 0) (f t)) there (all j hj))
+    ]
+  where
+    side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    side x y = omega
+
+-- ---- A coefficient as an entry of a cyclic product
+
+pub direct-entry :
+    (a b : List ℕ) (n terms j : ℕ) → j < terms → terms ≤ n → terms + 1 ≡ length a + length b → cycle false n a b j ≡ nat (product_of a b j)
+direct-entry a b n terms j inside most size =
+    unfolded 𝟙 n terms (length a + length b) j _ (omega (inside, most)) (omega (inside, most)) most (omega size) (λ i from. product-none a b terms i size from)
+
+-- In the second quarter the product modulo `x^n + 1` is the product itself.
+pub second-entry :
+    (a b : List ℕ) (n q terms j : ℕ) → n ≡ 2 * q → q ≤ j → j < n → terms ≤ n + q → terms + 1 ≡ length a + length b → cycle true n a b j ≡ nat (product_of a b j)
+second-entry a b n q terms j even from inside most size =
+    (folded-minus n q terms (length a + length b) j _ even (omega (even, from, inside)) inside most (omega size) (λ i over. product-none a b terms i size over)).1 from
+
+pub quarter-place : (start q i size : ℕ) → start / q ≡ 1 → start % q + size ≤ q → i < size → (q ≤ start + i) × (start + i < 2 * q)
+quarter-place start q i size one fits inside =
+    let place : start ≡ q + start % q = omega (div-add-mod' start q, ap (λ (t : ℕ). q * t) one) in
+    (omega place, omega (place, fits, inside))
+
+pub next-or : (i j : ℕ) → i < j + 1 → (i < j) ⊎ (i ≡ j)
+next-or i j h = omega h
+
+-- A place past the first quarter and not in the second is in the third.
+pub third-place : (start q j : ℕ) → q ≤ start → ¬ (start / q ≡ 1) → start + j < 2 * q + q → start % q + j < q → 2 * q + (start % q + j) ≡ start + j
+third-place start q j from other below fits = at (start / q) refl (omega (div-add-mod' start q))
+  where
+    at : (d : ℕ) → d ≡ start / q → q * (start / q) + start % q ≡ start → 2 * q + (start % q + j) ≡ start + j
+    at d d-is whole = place d (λ one. other (sym d-is ∙ one)) (ap (λ (t : ℕ). q * t + start % q) d-is ∙ whole)
+      where
+        place : (d : ℕ) → ¬ (d ≡ 1) → q * d + start % q ≡ start → 2 * q + (start % q + j) ≡ start + j
+        place zero not-one is = absurd (omega (is, from, fits))
+        place (suc zero) not-one is = absurd (not-one refl)
+        place (suc (suc zero)) not-one is = omega is
+        place (suc (suc (suc d))) not-one is = absurd (omega (is, below))
+
+pub same-mod : (p x : ℕ) → Same p (x % p) x
+same-mod p x = (x / p, 0, omega (div-add-mod' x p))

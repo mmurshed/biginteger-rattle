@@ -438,7 +438,7 @@ small-enough a b terms i few size ha hb =
     let most : length a N.* ((2 ^ 64 N.- 1) N.* (2 ^ 64 N.- 1)) ≤ (2 ^ 50 N.+ 1) N.* ((2 ^ 64 N.- 1) N.* (2 ^ 64 N.- 1)) = mul-le-mul {m₂ = (2 ^ 64 N.- 1) N.* (2 ^ 64 N.- 1)} count omega in
     omega (each, most)
 
-take-append : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+pub take-append : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
 take-append [] b = refl
 take-append (x ∷ a) b = ap (λ (t : List ℕ). x ∷ t) (take-append a b)
 

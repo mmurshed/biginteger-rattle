@@ -182,6 +182,17 @@ offset len (p ∷ ps) (suc i) = len p N.+ offset len ps i
 abbrev pub Planned : {A : Type 0} (len node : A → ℕ) → List A → Type 0
 Planned {A = A} len node ps = (i : ℕ) (p : A) → get_elem? ps i ≡ some p → ((a : ℕ) × (len p ≡ 4 N.* 2 ^ a)) × (node p < 2)
 
+-- As much of it as `recover` needs, which pieces cut to some columns have too.
+abbrev pub Noded : {A : Type 0} (len node : A → ℕ) → List A → Type 0
+Noded {A = A} len node ps = (i : ℕ) (p : A) → get_elem? ps i ≡ some p → (0 < len p) × (node p < 2)
+
+pub noded-of : {A : Type 0} (len node : A → ℕ) (ps : List A) → Planned len node ps → Noded len node ps
+noded-of len node ps planned i p is = let ((a, shape), low) = planned i p is in (omega (shape, some-two a), low)
+  where
+    some-two : (a : ℕ) → 0 < 2 ^ a
+    some-two zero = omega
+    some-two (suc a) = let twice : 2 ^ suc a ≡ 2 N.* 2 ^ a = grind in omega (some-two a, twice)
+
 -- The transforms have the roots for every piece.
 abbrev pub Served : {A : Type 0} (len node : A → ℕ) → List A → (m count : ℕ) → Type 0
 Served {A = A} len node ps m count = (i : ℕ) (p : A) → get_elem? ps i ≡ some p → ((c : ℕ) × (m ≡ c N.* (4 N.* len p) N.+ 1)) × (len p N.* (node p N.+ 1) ≤ 2 N.* count)

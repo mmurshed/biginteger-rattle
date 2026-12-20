@@ -321,7 +321,7 @@ twos-of x (suc a) more is =
 rows-root : (p n a k R C : ℕ) (g : ℚ) → Shape n a k R C → 1 < R → (p - 1) / n * n + 1 ≡ p → root_of p g R ≡ power (root_of p g n) C
 rows-root p n a k R C g s some divides = root-power p R C n g (sym s.whole) omega divides
 
-columns-root : (p n a k R C : ℕ) (g : ℚ) → Shape n a k R C → 1 < C → (p - 1) / n * n + 1 ≡ p → root_of p g C ≡ power (root_of p g n) (2 ^ a)
+pub columns-root : (p n a k R C : ℕ) (g : ℚ) → Shape n a k R C → 1 < C → (p - 1) / n * n + 1 ≡ p → root_of p g C ≡ power (root_of p g n) (2 ^ a)
 columns-root p n a k R C g s some divides =
     let swap : n ≡ C * R = omega (s.whole) in
     root-power p C R n g swap omega divides ∙ ap (power (root_of p g n)) s.rows

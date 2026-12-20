@@ -36,3 +36,9 @@ pub mod Passage
 pub mod Crossings
 pub mod Vectored
 pub mod Threads
+pub mod Walks
+pub mod Stitches
+pub mod Columns
+pub mod Narrows
+pub mod Strands
+pub mod Sheets

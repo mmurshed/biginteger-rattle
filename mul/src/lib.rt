@@ -1,10 +1,8 @@
 //! Products of any length: schoolbook, Karatsuba, Toom-3 and a transform, behind one entry.
 //!
-//! Every routine here is to meet `Multiplies` or `Squares` of `bigspec`, so the thresholds only choose
+//! Every routine here meets `Multiplies` or `Squares` of `bigspec`, so the thresholds only choose
 //! among routines with one contract. They are the C++ library's, measured on another machine, and are
 //! to be measured again where this runs.
-//!
-//! NOT YET CHECKED: no Rattle compiler has run on this crate.
 
 #![dialect(Rust)]
 

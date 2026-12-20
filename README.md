@@ -4,7 +4,7 @@ A port of the [BigMath](https://github.com/mmurshed/biginteger) C++ big-integer 
 
 ## Where this stands
 
-The whole library is written, and the Rattle compiler accepts all of it in a build without proofs. **`bazel build //limbs` passes: the functions of `limbs` are proved to meet their contracts.** `compare` has no contract on its result yet. The other crates have no proofs, so their first files still say `NOT YET CHECKED` or `NOT YET COMPILED` at the top.
+The whole library is written, and the Rattle compiler accepts all of it in a build without proofs. **`bazel build //limbs //mul //div` passes: the functions of `limbs`, `mul` and `div` are proved to meet their contracts, the threaded products among them.** A function without a contract on its result is proved only not to break the contracts of what it calls. `Divider::new` in `div` has none yet: `Divider::divrem` is proved against the divisor that the value keeps, and nothing states that this is the one given to `new`. The other crates have no proofs, so their first files still say `NOT YET CHECKED` or `NOT YET COMPILED` at the top.
 
 What has been checked, by `tools/test.sh` on an arm64 Mac, and on x86-64 Linux as well but for the planted bugs:
 
@@ -17,6 +17,7 @@ What has been checked, by `tools/test.sh` on an arm64 Mac, and on x86-64 Linux a
 | The driver, compiled by Rattle 3237c14 without proofs at `-O3`, agrees with those vectors, on x86-64 Linux | 172,584 checks, 0 wrong |
 | `bazel run //limbs:limbs.dev`, Rattle's trial of the first crate with contracts to prove | Passes: no goal is left open |
 | `bazel build //limbs`, which gives the verdict | Passes, in 4 minutes on 16 threads with at most 17 GB of memory in use. With a wrong carry planted in `increment` it fails |
+| `bazel build //mul //div`, after that | Passes, in 20 seconds more. With each of three bugs planted in the threaded products of `mul` it fails |
 | Planted bugs are noticed | 36 of 38 in the code, 4 of 4 in the laws, 10 of 10 in the machine code |
 
 The two planted bugs that were not noticed show only for rare numbers: one in the quotient of two limbs by one, for one remainder in 2^64, and one in Lehmer's step, for one value of a coefficient. Vectors drawn at random do not find such a bug. A proof does.
@@ -30,8 +31,8 @@ The plain-Rust build is a test of the algorithms, not of Rattle code: it shows t
 | `bigspec` | 316 | What limbs mean, what each routine claims, the laws of `value`, and the identities behind Karatsuba, Toom-3, division by correction and the square root |
 | `limbs` | 368, and 3,991 of specifications and proofs | The kernels, in plain Rattle with contracts: sums, differences, products by a limb, shifts, comparison, the schoolbook product and square. Seven have x86-64 code too |
 | `pool` | 311 | Threads that are started once and kept, and share lists of jobs |
-| `mul` | 1,359 | Karatsuba, Toom-3, a transform modulo three primes with its truncated, matrix and threaded forms, and the choice among them |
-| `div` | 591 | Division by a limb, Knuth's Algorithm D, divide and conquer, Newton's reciprocal with Barrett's division, Hensel's exact division, and a divisor kept for many divisions |
+| `mul` | 3,947, and 18,315 of specifications and proofs | Karatsuba, Toom-3, a transform modulo three primes with its truncated, matrix and threaded forms, and the choice among them |
+| `div` | 716, and 1,603 of specifications and proofs | Division by a limb, Knuth's Algorithm D, divide and conquer, Newton's reciprocal with Barrett's division, Hensel's exact division, and a divisor kept for many divisions |
 | `bigint` | 903 | The signed integer, held in itself up to four limbs, its operators, bytes, and decimal and hexadecimal text, short and long |
 | `numtheory` | 1,179 | Modular powers, primality, the next prime, common divisors and their coefficients, rational reconstruction, roots, factorials, binomial coefficients, the Chinese remainder theorem |
 | `bigdecimal` | 318 | Decimals with a scale and seven ways to round |
@@ -71,9 +72,9 @@ Most thresholds were set from times of Rattle's own code on an AMD EPYC 9B14, in
 ## To go on from here
 
 1. On x86-64 Linux, `tools/toolchain.sh rattle` builds the Rattle compiler, which took three and a half hours on 16 threads.
-2. `bazel build //limbs` is the verdict on `limbs`, and needs more than 8 GB of memory. `bazel run //limbs:limbs.dev` is the quick check while working.
-3. Give `limbs::compare` a contract on its result: `Compares` in `bigspec/specs/Claims.antt` is what it is to meet.
-4. Then `mul` and `div`, whose entries already state their claims, with the identities in `bigspec/specs/Algorithms.antt`.
+2. `bazel build //limbs //mul //div` is the verdict on these three, and needs more than 8 GB of memory. `bazel run //limbs:limbs.dev` is the quick check while working.
+3. Give `Divider::new` and `Divider::divisor` contracts that name the divisor.
+4. Then `bigint` and what is built on it, which have no proofs yet.
 
 ## Running the checks
 

@@ -7,12 +7,26 @@
 
 #![dialect(Rust)]
 
-use crate::ntt::{reversed, truncated, Field, Garner};
+use crate::ntt::{reversed, scatter, truncated, Field, Garner};
 use pool::Job;
 use std::sync::Arc;
+use std::vec::IntoIter;
 
-ghost { from Rattle.bigspec.specs use value };
-ghost { from Rattle.mul.specs.Cycles use factor as factor_of };
+ghost { from Rattle.bigspec.specs use radix, value };
+ghost { use reals.Rational.Rat as Q };
+ghost { from native.List use get_or };
+ghost { from reals.Rational.Rat use nat, ℚ, 𝟙 };
+ghost { from Rattle.mul.specs.Columns use weighted, Abreast, Blocked, Fenced, Laid, Rowed, Stacked, Upright, either_of, halfway, upright };
+ghost { from Rattle.mul.specs.Cycles use Plain, Plains, cycle, factor as factor_of, sign, spin };
+ghost { from Rattle.mul.specs.Folds use coefficients, folds, product_of };
+ghost { from Rattle.mul.specs.Forms use Form };
+ghost { from Rattle.mul.specs.Garner use prime_at, summed_to };
+ghost { from Rattle.mul.specs.Grids use root_of };
+ghost { from Rattle.mul.specs.Matrix use turned };
+ghost { from Rattle.mul.specs.Polys use power as power_of };
+ghost { from Rattle.mul.specs.Residues use Alike, Whole };
+ghost { from Rattle.mul.specs.Stages use IsProduct, Wholes, stage };
+ghost { from Rattle.mul.specs.States use Held, Stands };
 ghost { from Rattle.mul.specs.Threads use Both, Factors, Shaped };
 
 /// How many columns are transformed together, so that reading them reads whole cache lines. A block is
@@ -89,72 +103,128 @@ impl Part {
         }
     }
 
+    /// Adds an operand, folded to the length, to eight columns that are zero, each in one piece.
+    fn walk(&self, a: &[u64], first: usize, together: &mut [u64])
+        requires inside { first + 8 ≤ self.now.columns }
+        requires room { length together.old ≡ 8 * self.now.rows }
+        requires clear { value together.old ≡ 0 }
+        ensures same_length { length together.new ≡ length together.old }
+        ensures folded {
+            Upright self.now.field.prime together.new self.now.rows self.now.columns 8 first
+                (folds (sign self.now.negative) self.now.n (length a.now) (coefficients a.now))
+        }
+    {
+        let field = &self.field;
+        let mut start = first;
+        let mut row = 0;
+        let mut turned = false;
+        while start < a.len() {
+            let line = &a[start..a.len().min(start + TOGETHER)];
+            let mut j = 0;
+            while j < line.len() {
+                let place = j * self.rows + row;
+                let value = field.enter(line[j]);
+                let before = together[place];
+                together[place] = if turned { field.sub(before, value) } else { field.add(before, value) };
+                j += 1;
+            }
+            start += self.columns;
+            row += 1;
+            if row == self.rows {
+                row = 0;
+                turned = self.negative && !turned;
+            }
+        }
+    }
+
+    /// Each entry times `factor` and the power of `ratio` that its place gives.
+    #[inline]
+    fn weigh(&self, entries: &mut [u64], factor: u64, ratio: u64)
+        ensures same_length { length entries.new ≡ length entries.old }
+        ensures weighed {
+            (u v : ℚ) (f : ℕ → ℚ) → Held self.now.field.prime factor u → Held self.now.field.prime ratio v → Stands self.now.field.prime entries.old f →
+            Stands self.now.field.prime entries.new (λ i. Q.◌*◌ (f i) (Q.◌*◌ u (power_of v i)))
+        }
+    {
+        let field = &self.field;
+        let mut factor = factor;
+        let mut row = 0;
+        while row < entries.len() {
+            entries[row] = field.mul(entries[row], factor);
+            factor = field.mul(factor, ratio);
+            row += 1;
+        }
+    }
+
+    /// Each entry of a column in bit-reversed order times the power of `ratio` that its row gives.
+    #[inline]
+    fn twist(&self, entries: &mut [u64], ratio: u64)
+        requires whole { length entries.old ≡ self.now.rows }
+        ensures same_length { length entries.new ≡ length entries.old }
+        ensures twisted {
+            (t : ℚ) (f : ℕ → ℚ) → Held self.now.field.prime ratio t → Wholes f → Stands self.now.field.prime entries.old f →
+            Stands self.now.field.prime entries.new (λ b. Q.◌*◌ (f b) (power_of t (turned self.now.row_bits b)))
+        }
+    {
+        let field = &self.field;
+        let mut factor = ratio;
+        let mut row = 1;
+        while row < self.rows {
+            let place = reversed(row, self.row_bits);
+            entries[place] = field.mul(entries[place], factor);
+            factor = field.mul(factor, ratio);
+            row += 1;
+        }
+    }
+
+    /// One column, folded already: weighted, transformed and multiplied by what joins columns to rows.
+    fn turn_column(&self, column: usize, row_weight: u64, entries: &mut [u64])
+        requires inside { column < self.now.columns }
+        requires whole { length entries.old ≡ self.now.rows }
+        ensures same_length { length entries.new ≡ length entries.old }
+        ensures turned {
+            (g : ℚ) (f : ℕ → ℚ) → Whole g → Form self.now.field.prime self.now.field.generator g → Wholes f →
+            Held self.now.field.prime row_weight (power_of (spin self.now.field.prime g self.now.n self.now.negative) self.now.columns) →
+            Stands self.now.field.prime entries.old (λ r. f (r * self.now.columns + column)) →
+            Stands self.now.field.prime entries.new (λ r. stage self.now.row_bits (self.now.n / 2) (root_of self.now.field.prime g self.now.n)
+                (λ i. Q.◌*◌ (f i) (power_of (spin self.now.field.prime g self.now.n self.now.negative) i)) (r * self.now.columns + column))
+        }
+    {
+        let field = &self.field;
+        if self.negative {
+            let factor = field.power(self.weight, column as u64);
+            self.weigh(entries, factor, row_weight);
+        }
+        field.forward(entries, &self.column_roots);
+        // The rows are in bit-reversed order now.
+        let ratio = field.power(self.root, column as u64);
+        self.twist(entries, ratio);
+    }
+
     /// Some columns of an operand, folded to the length, weighted, transformed and multiplied by what
     /// joins columns to rows. The block has a row for each row of the matrix.
-    fn columns_forward(&self, a: &[u64], first: usize) -> Vec<u64> {
-        let field = &self.field;
+    fn columns_forward(&self, a: &[u64], first: usize) -> Vec<u64>
+        ensures size { length result ≡ self.now.rows * self.now.width }
+        ensures blocked {
+            (g : ℚ) → Whole g → Form self.now.field.prime self.now.field.generator g →
+            Blocked self.now.field.prime result self.now.rows self.now.columns self.now.width self.now.width first
+                (halfway self.now.field.prime g self.now.n self.now.row_bits self.now.negative a.now)
+        }
+    {
+        assert!(self.width <= self.columns && first <= self.columns - self.width);
         let mut block = vec![0; self.rows * self.width];
         let mut together = vec![0; TOGETHER * self.rows];
-        let row_weight = field.power(self.weight, self.columns as u64);
+        let row_weight = self.field.power(self.weight, self.columns as u64);
         let mut at = 0;
         while at < self.width {
             limbs::clear(&mut together);
-            let mut start = first + at;
-            let mut row = 0;
-            let mut turned = false;
-            while start < a.len() {
-                let line = &a[start..a.len().min(start + TOGETHER)];
-                let mut j = 0;
-                while j < line.len() {
-                    let place = j * self.rows + row;
-                    let value = field.enter(line[j]);
-                    let before = together[place];
-                    together[place] = if turned { field.sub(before, value) } else { field.add(before, value) };
-                    j += 1;
-                }
-                start += self.columns;
-                row += 1;
-                if row == self.rows {
-                    row = 0;
-                    turned = self.negative && !turned;
-                }
-            }
+            self.walk(a, first + at, &mut together);
             let mut j = 0;
             while j < TOGETHER {
-                let column = (first + at + j) as u64;
-                let entries = &mut together[j * self.rows..(j + 1) * self.rows];
-                if self.negative {
-                    let mut factor = field.power(self.weight, column);
-                    let mut row = 0;
-                    while row < entries.len() {
-                        entries[row] = field.mul(entries[row], factor);
-                        factor = field.mul(factor, row_weight);
-                        row += 1;
-                    }
-                }
-                field.forward(entries, &self.column_roots);
-                // The rows are in bit-reversed order now.
-                let ratio = field.power(self.root, column);
-                let mut factor = ratio;
-                let mut row = 1;
-                while row < self.rows {
-                    let place = reversed(row, self.row_bits);
-                    entries[place] = field.mul(entries[place], factor);
-                    factor = field.mul(factor, ratio);
-                    row += 1;
-                }
+                self.turn_column(first + at + j, row_weight, &mut together[j * self.rows..(j + 1) * self.rows]);
                 j += 1;
             }
-            let mut row = 0;
-            while row < self.rows {
-                let line = &mut block[row * self.width + at..row * self.width + at + TOGETHER];
-                let mut j = 0;
-                while j < TOGETHER {
-                    line[j] = together[j * self.rows + row];
-                    j += 1;
-                }
-                row += 1;
-            }
+            scatter(&mut block, &together, self.rows, self.width, at, TOGETHER);
             at += TOGETHER;
         }
         block
@@ -162,8 +232,15 @@ impl Part {
 
     /// One row of the matrix, from the blocks of its columns.
     fn gather(&self, blocks: &[Vec<u64>], row: usize, entries: &mut [u64])
+        requires inside { row < self.now.rows }
+        requires whole { length entries.old ≡ self.now.columns }
         ensures same_length { length entries.new ≡ length entries.old }
+        ensures gathered {
+            (f : ℕ → ℚ) → Abreast self.now.field.prime blocks.now self.now.rows self.now.columns self.now.width f →
+            Stands self.now.field.prime entries.new (λ c. f (row * self.now.columns + c))
+        }
     {
+        assert!(blocks.len() * self.width == self.columns);
         let mut b = 0;
         while b < blocks.len() {
             let line = &blocks[b][row * self.width..(row + 1) * self.width];
@@ -172,97 +249,159 @@ impl Part {
         }
     }
 
+    /// One row of an operand whose columns are done: the rest of the transform.
+    fn row_forward(&self, blocks: &[Vec<u64>], row: usize, entries: &mut [u64])
+        requires inside { row < self.now.rows }
+        requires whole { length entries.old ≡ self.now.columns }
+        ensures same_length { length entries.new ≡ length entries.old }
+        ensures transformed {
+            (k : ℕ) (g : ℚ) (f : ℕ → ℚ) → self.now.n ≡ 2 ^ k → Whole g → Form self.now.field.prime self.now.field.generator g → Wholes f →
+            Abreast self.now.field.prime blocks.now self.now.rows self.now.columns self.now.width
+                (stage self.now.row_bits (self.now.n / 2) (root_of self.now.field.prime g self.now.n) f) →
+            Stands self.now.field.prime entries.new (λ c. stage k (self.now.n / 2) (root_of self.now.field.prime g self.now.n) f (row * self.now.columns + c))
+        }
+    {
+        self.gather(blocks, row, entries);
+        self.field.forward(entries, &self.row_roots);
+    }
+
+    /// One row of the transform, transformed back as far as its columns, and what joins rows to
+    /// columns taken off.
+    fn row_back(&self, row: usize, entries: &mut [u64])
+        requires inside { row < self.now.rows }
+        requires whole { length entries.old ≡ self.now.columns }
+        ensures same_length { length entries.new ≡ length entries.old }
+        ensures undone {
+            (k : ℕ) (g : ℚ) (f : ℕ → ℚ) → self.now.n ≡ 2 ^ k → Whole g → Form self.now.field.prime self.now.field.generator g → Wholes f →
+            Stands self.now.field.prime entries.old (λ c. stage k (self.now.n / 2) (root_of self.now.field.prime g self.now.n) f (row * self.now.columns + c)) →
+            Stands self.now.field.prime entries.new
+                (upright self.now.row_bits self.now.rows self.now.columns (root_of self.now.field.prime g self.now.n) f row)
+        }
+    {
+        self.field.backward(entries, &self.row_roots_back);
+        let ratio = self.field.power(self.root_back, reversed(row, self.row_bits) as u64);
+        self.field.turn(entries, ratio);
+    }
+
     /// Some rows of the product: each row of the operands transformed, multiplied and transformed back,
     /// and what joins rows to columns taken off. Without `y`, the product is a square.
-    fn rows_product(&self, x: &[Vec<u64>], y: Option<&[Vec<u64>]>, first: usize) -> Vec<u64> {
-        let field = &self.field;
+    fn rows_product(&self, x: &[Vec<u64>], y: Option<&[Vec<u64>]>, first: usize) -> Vec<u64>
+        ensures size { length result ≡ self.now.height * self.now.columns }
+        ensures multiplied {
+            (g : ℚ) (a b c : ℕ → ℚ) → Whole g → Form self.now.field.prime self.now.field.generator g → Wholes a → Wholes b → Wholes c →
+            IsProduct self.now.field.prime self.now.n a b c →
+            Abreast self.now.field.prime x.now self.now.rows self.now.columns self.now.width
+                (stage self.now.row_bits (self.now.n / 2) (root_of self.now.field.prime g self.now.n) a) →
+            Abreast self.now.field.prime (either_of (λ r. r.now) x.now y) self.now.rows self.now.columns self.now.width
+                (stage self.now.row_bits (self.now.n / 2) (root_of self.now.field.prime g self.now.n) b) →
+            Rowed self.now.field.prime result self.now.columns self.now.height first
+                (upright self.now.row_bits self.now.rows self.now.columns (root_of self.now.field.prime g self.now.n) c)
+        }
+    {
+        assert!(self.height <= self.rows && first <= self.rows - self.height);
         let mut block = vec![0; self.height * self.columns];
         let mut other = vec![0; self.columns];
         let mut i = 0;
         while i < self.height {
             let row = first + i;
             let entries = &mut block[i * self.columns..(i + 1) * self.columns];
-            self.gather(x, row, entries);
-            field.forward(entries, &self.row_roots);
+            self.row_forward(x, row, entries);
             match y {
-                Some(y) => {
-                    self.gather(y, row, &mut other);
-                    field.forward(&mut other, &self.row_roots);
-                    field.mul_each(entries, &other);
-                }
-                None => {
-                    limbs::copy(&mut other, entries);
-                    field.mul_each(entries, &other);
-                }
+                Some(y) => self.row_forward(y, row, &mut other),
+                None => limbs::copy(&mut other, entries),
             }
-            field.backward(entries, &self.row_roots_back);
-            let ratio = field.power(self.root_back, reversed(row, self.row_bits) as u64);
-            let mut factor = ratio;
-            let mut column = 1;
-            while column < entries.len() {
-                entries[column] = field.mul(entries[column], factor);
-                factor = field.mul(factor, ratio);
-                column += 1;
-            }
+            self.field.mul_each(entries, &other);
+            self.row_back(row, entries);
             i += 1;
         }
         block
     }
 
-    /// Some columns of the product transformed back, as plain residues, from the blocks of its rows.
-    fn columns_back(&self, rows: &[Vec<u64>], first: usize) -> Vec<u64> {
-        let field = &self.field;
-        let mut block = vec![0; self.rows * self.width];
-        let mut together = vec![0; TOGETHER * self.rows];
-        let row_weight = field.power(self.weight_back, self.columns as u64);
-        let mut at = 0;
-        while at < self.width {
-            let mut row = 0;
-            while row < self.rows {
-                let start = (row % self.height) * self.columns + first + at;
-                let line = &rows[row / self.height][start..start + TOGETHER];
-                let mut j = 0;
-                while j < TOGETHER {
-                    together[j * self.rows + row] = line[j];
-                    j += 1;
-                }
-                row += 1;
-            }
+    /// Eight columns of the product, each in one piece, from the blocks of its rows.
+    fn cross(&self, rows: &[Vec<u64>], first: usize, together: &mut [u64])
+        requires inside { first + 8 ≤ self.now.columns }
+        requires room { length together.old ≡ 8 * self.now.rows }
+        ensures same_length { length together.new ≡ length together.old }
+        ensures crossed {
+            (f : ℕ → ℕ → ℚ) → Stacked self.now.field.prime rows.now self.now.columns self.now.height f →
+            (r j : ℕ) → r < self.now.rows → j < 8 → Held self.now.field.prime (get_or together.new (j * self.now.rows + r) 0) (f r (first + j))
+        }
+    {
+        assert!(rows.len() * self.height == self.rows);
+        let mut row = 0;
+        while row < self.rows {
+            let start = (row % self.height) * self.columns + first;
+            let line = &rows[row / self.height][start..start + TOGETHER];
             let mut j = 0;
             while j < TOGETHER {
-                let entries = &mut together[j * self.rows..(j + 1) * self.rows];
-                field.backward(entries, &self.column_roots_back);
-                let mut factor = self.scale;
-                if self.negative {
-                    factor = field.mul(factor, field.power(self.weight_back, (first + at + j) as u64));
-                }
-                let mut row = 0;
-                while row < entries.len() {
-                    entries[row] = field.mul(entries[row], factor);
-                    if self.negative {
-                        factor = field.mul(factor, row_weight);
-                    }
-                    row += 1;
-                }
+                together[j * self.rows + row] = line[j];
                 j += 1;
             }
-            let mut row = 0;
-            while row < self.rows {
-                let line = &mut block[row * self.width + at..row * self.width + at + TOGETHER];
-                let mut j = 0;
-                while j < TOGETHER {
-                    line[j] = together[j * self.rows + row];
-                    j += 1;
-                }
-                row += 1;
+            row += 1;
+        }
+    }
+
+    /// One column transformed back, divided by the length and its weights taken off, as plain residues.
+    fn column_back(&self, column: usize, row_weight: u64, entries: &mut [u64])
+        requires inside { column < self.now.columns }
+        requires whole { length entries.old ≡ self.now.rows }
+        ensures same_length { length entries.new ≡ length entries.old }
+        ensures undone {
+            (g t : ℚ) (f : ℕ → ℚ) → Whole g → Form self.now.field.prime self.now.field.generator g → Wholes f →
+            Held self.now.field.prime self.now.weight_back t → Held self.now.field.prime row_weight (power_of t self.now.columns) →
+            Alike self.now.field.prime (Q.◌*◌ (spin self.now.field.prime g self.now.n self.now.negative) t) 𝟙 →
+            Stands self.now.field.prime entries.old (λ r. upright self.now.row_bits self.now.rows self.now.columns (root_of self.now.field.prime g self.now.n)
+                (λ i. Q.◌*◌ (f i) (power_of (spin self.now.field.prime g self.now.n self.now.negative) i)) r column) →
+            Plains self.now.field.prime entries.new (λ r. f (r * self.now.columns + column))
+        }
+    {
+        let field = &self.field;
+        field.backward(entries, &self.column_roots_back);
+        let mut factor = self.scale;
+        if self.negative {
+            factor = field.mul(factor, field.power(self.weight_back, column as u64));
+        }
+        field.leave_each(entries, factor, row_weight, self.negative);
+    }
+
+    /// Some columns of the product transformed back, as plain residues, from the blocks of its rows.
+    fn columns_back(&self, rows: &[Vec<u64>], first: usize) -> Vec<u64>
+        ensures size { length result ≡ self.now.rows * self.now.width }
+        ensures undone {
+            (g : ℚ) (f : ℕ → ℚ) → Whole g → Form self.now.field.prime self.now.field.generator g → Wholes f →
+            Stacked self.now.field.prime rows.now self.now.columns self.now.height
+                (upright self.now.row_bits self.now.rows self.now.columns (root_of self.now.field.prime g self.now.n)
+                    (λ i. Q.◌*◌ (f i) (power_of (spin self.now.field.prime g self.now.n self.now.negative) i))) →
+            Laid (Plain self.now.field.prime) result self.now.rows self.now.columns self.now.width self.now.width first f
+        }
+    {
+        assert!(self.width <= self.columns && first <= self.columns - self.width);
+        let mut block = vec![0; self.rows * self.width];
+        let mut together = vec![0; TOGETHER * self.rows];
+        let row_weight = self.field.power(self.weight_back, self.columns as u64);
+        let mut at = 0;
+        while at < self.width {
+            self.cross(rows, first + at, &mut together);
+            let mut j = 0;
+            while j < TOGETHER {
+                self.column_back(first + at + j, row_weight, &mut together[j * self.rows..(j + 1) * self.rows]);
+                j += 1;
             }
+            scatter(&mut block, &together, self.rows, self.width, at, TOGETHER);
             at += TOGETHER;
         }
         block
     }
 
     /// The coefficients from `start` on, as many as `out` has, from the blocks of the last step.
-    fn read(&self, blocks: &[Vec<u64>], start: usize, out: &mut [u64]) {
+    fn read(&self, blocks: &[Vec<u64>], start: usize, out: &mut [u64])
+        requires inside { start + length out.old ≤ self.now.n }
+        ensures same_length { length out.new ≡ length out.old }
+        ensures read {
+            (f : ℕ → ℚ) → Fenced (Plain self.now.field.prime) blocks.now self.now.rows self.now.columns self.now.width f →
+            (i : ℕ) → i < length out.old → Plain self.now.field.prime (get_or out.new i 0) (f (start + i))
+        }
+    {
         let mut done = 0;
         while done < out.len() {
             let row = (start + done) / self.columns;
@@ -276,70 +415,486 @@ impl Part {
     }
 }
 
-/// A product modulo one prime that is ready but for the truncated scheme's last step.
+/// Some columns of an operand, done by one job.
+struct Strip {
+    part: Arc<Part>,
+    input: Arc<Vec<u64>>,
+    first: usize,
+    block: Vec<u64>,
+    ghost made: {
+        (g : ℚ) → Whole g → Form part.field.prime part.field.generator g →
+        Blocked part.field.prime block part.rows part.columns part.width part.width first (halfway part.field.prime g part.n part.row_bits part.negative input)
+    },
+}
+
+impl Strip {
+    fn new(part: Arc<Part>, input: Arc<Vec<u64>>, first: usize) -> Strip {
+        let block = part.columns_forward(&input, first);
+        Strip { part, input, first, block }
+    }
+
+    /// The columns from `first` on, if this job did those of that operand.
+    fn take(self, part: &Arc<Part>, input: &Arc<Vec<u64>>, first: usize) -> Vec<u64>
+        ensures made {
+            (g : ℚ) → Whole g → Form part.now.field.prime part.now.field.generator g →
+            Blocked part.now.field.prime result part.now.rows part.now.columns part.now.width part.now.width first
+                (halfway part.now.field.prime g part.now.n part.now.row_bits part.now.negative input.now)
+        }
+    {
+        assert!(Arc::ptr_eq(&self.part, part) && Arc::ptr_eq(&self.input, input) && self.first == first);
+        self.block
+    }
+}
+
+/// An operand whose columns are done. What a job gives says what it was made from, and `collect`
+/// compares that with what it should be. So nothing here rests on the order of the results.
+struct Operand {
+    part: Arc<Part>,
+    input: Arc<Vec<u64>>,
+    blocks: Vec<Vec<u64>>,
+    ghost made: {
+        (g : ℚ) → Whole g → Form part.field.prime part.field.generator g →
+        Abreast part.field.prime blocks part.rows part.columns part.width (halfway part.field.prime g part.n part.row_bits part.negative input)
+    },
+}
+
+impl Operand {
+    fn collect(part: &Arc<Part>, input: &Arc<Vec<u64>>, strips: &mut IntoIter<Strip>) -> Operand {
+        let mut blocks = Vec::with_capacity(part.columns / part.width);
+        while blocks.len() * part.width < part.columns {
+            let strip = match strips.next() {
+                Some(strip) => strip,
+                None => panic!("a job has no result"),
+            };
+            let first = blocks.len() * part.width;
+            blocks.push(strip.take(part, input, first));
+        }
+        Operand { part: part.clone(), input: input.clone(), blocks }
+    }
+}
+
+/// Some rows of a product, done by one job.
+struct Band {
+    part: Arc<Part>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    first: usize,
+    block: Vec<u64>,
+    ghost made: {
+        (g : ℚ) → Whole g → Form part.field.prime part.field.generator g →
+        Rowed part.field.prime block part.columns part.height first
+            (upright part.row_bits part.rows part.columns (root_of part.field.prime g part.n) (weighted part.field.prime g part.n part.negative a b))
+    },
+}
+
+impl Band {
+    /// For a square, `x` and `y` are the same.
+    fn new(x: Arc<Operand>, y: Arc<Operand>, first: usize) -> Band {
+        assert!(Arc::ptr_eq(&x.part, &y.part));
+        let other = if Arc::ptr_eq(&x, &y) { None } else { Some(&y.blocks[..]) };
+        let block = x.part.rows_product(&x.blocks, other, first);
+        Band { part: x.part.clone(), a: x.input.clone(), b: y.input.clone(), first, block }
+    }
+
+    /// The rows from `first` on, if this job did those of that product.
+    fn take(self, part: &Arc<Part>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, first: usize) -> Vec<u64>
+        ensures made {
+            (g : ℚ) → Whole g → Form part.now.field.prime part.now.field.generator g →
+            Rowed part.now.field.prime result part.now.columns part.now.height first
+                (upright part.now.row_bits part.now.rows part.now.columns (root_of part.now.field.prime g part.now.n)
+                    (weighted part.now.field.prime g part.now.n part.now.negative a.now b.now))
+        }
+    {
+        assert!(Arc::ptr_eq(&self.part, part) && self.first == first);
+        assert!(Arc::ptr_eq(&self.a, a) && Arc::ptr_eq(&self.b, b));
+        self.block
+    }
+}
+
+/// A product whose rows are done.
+struct Rows {
+    part: Arc<Part>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    blocks: Vec<Vec<u64>>,
+    ghost made: {
+        (g : ℚ) → Whole g → Form part.field.prime part.field.generator g →
+        Stacked part.field.prime blocks part.columns part.height
+            (upright part.row_bits part.rows part.columns (root_of part.field.prime g part.n) (weighted part.field.prime g part.n part.negative a b))
+    },
+}
+
+impl Rows {
+    fn collect(part: &Arc<Part>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, bands: &mut IntoIter<Band>) -> Rows {
+        let mut blocks = Vec::with_capacity(part.rows / part.height);
+        while blocks.len() * part.height < part.rows {
+            let band = match bands.next() {
+                Some(band) => band,
+                None => panic!("a job has no result"),
+            };
+            let first = blocks.len() * part.height;
+            blocks.push(band.take(part, a, b, first));
+        }
+        Rows { part: part.clone(), a: a.clone(), b: b.clone(), blocks }
+    }
+}
+
+/// Some columns of a product, done by one job.
+struct Slab {
+    part: Arc<Part>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    first: usize,
+    block: Vec<u64>,
+    ghost made: { Laid (Plain part.field.prime) block part.rows part.columns part.width part.width first (cycle part.negative part.n a b) },
+}
+
+impl Slab {
+    fn new(rows: Arc<Rows>, first: usize) -> Slab {
+        let block = rows.part.columns_back(&rows.blocks, first);
+        Slab { part: rows.part.clone(), a: rows.a.clone(), b: rows.b.clone(), first, block }
+    }
+
+    /// The columns from `first` on, if this job did those of that product.
+    fn take(self, part: &Arc<Part>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, first: usize) -> Vec<u64>
+        ensures made {
+            Laid (Plain part.now.field.prime) result part.now.rows part.now.columns part.now.width part.now.width first
+                (cycle part.now.negative part.now.n a.now b.now)
+        }
+    {
+        assert!(Arc::ptr_eq(&self.part, part) && self.first == first);
+        assert!(Arc::ptr_eq(&self.a, a) && Arc::ptr_eq(&self.b, b));
+        self.block
+    }
+}
+
+/// A cyclic product, as plain residues.
+struct Cyclic {
+    part: Arc<Part>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    blocks: Vec<Vec<u64>>,
+    ghost made: { Fenced (Plain part.field.prime) blocks part.rows part.columns part.width (cycle part.negative part.n a b) },
+}
+
+impl Cyclic {
+    fn collect(part: &Arc<Part>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, slabs: &mut IntoIter<Slab>) -> Cyclic {
+        let mut blocks = Vec::with_capacity(part.columns / part.width);
+        while blocks.len() * part.width < part.columns {
+            let slab = match slabs.next() {
+                Some(slab) => slab,
+                None => panic!("a job has no result"),
+            };
+            let first = blocks.len() * part.width;
+            blocks.push(slab.take(part, a, b, first));
+        }
+        Cyclic { part: part.clone(), a: a.clone(), b: b.clone(), blocks }
+    }
+}
+
+/// A product of `terms` terms modulo one prime, ready but for the truncated scheme's last step. Without
+/// that scheme `whole` is all of it, and `rest` the same.
 struct Residues {
-    parts: Vec<Arc<Part>>,
-    blocks: Vec<Vec<Vec<u64>>>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    terms: usize,
+    split: bool,
+    whole: Arc<Cyclic>,
+    rest: Arc<Cyclic>,
+    ghost count: { terms + 1 ≡ length a + length b },
+    ghost operands: { (whole.a ≡ a) × (whole.b ≡ b) × (rest.a ≡ a) × (rest.b ≡ b) },
+    ghost direct: { split ≡ false → (whole.part.negative ≡ false) × (terms ≤ whole.part.n) },
+    ghost halves: {
+        split ≡ true → (whole.part.negative ≡ true) × (rest.part.negative ≡ false) × (whole.part.n ≡ 2 * rest.part.n)
+            × (terms ≤ whole.part.n + rest.part.n) × (rest.part.field.prime ≡ whole.part.field.prime)
+    },
 }
 
 impl Residues {
-    /// The coefficients from `start` on, as many as `out` has. See `Field::product` for the scheme.
-    fn read(&self, start: usize, out: &mut [u64]) {
-        let whole = &self.parts[0];
-        if self.parts.len() == 1 {
-            whole.read(&self.blocks[0], start, out);
+    /// `parts` has the one cyclic product, or the two of the truncated scheme.
+    fn collect(parts: &[Arc<Part>], a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, terms: usize, slabs: &mut IntoIter<Slab>) -> Residues {
+        let whole = Arc::new(Cyclic::collect(&parts[0], a, b, slabs));
+        let split = parts.len() > 1;
+        let rest = if split { Arc::new(Cyclic::collect(&parts[1], a, b, slabs)) } else { whole.clone() };
+        Residues::new(a, b, terms, split, whole, rest)
+    }
+
+    fn new(a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, terms: usize, split: bool, whole: Arc<Cyclic>, rest: Arc<Cyclic>) -> Residues {
+        assert!(Arc::ptr_eq(&whole.a, a) && Arc::ptr_eq(&whole.b, b) && Arc::ptr_eq(&rest.a, a) && Arc::ptr_eq(&rest.b, b));
+        assert!(a.len() > 0 && terms - (a.len() - 1) == b.len());
+        assert!(whole.part.negative == split);
+        if split {
+            assert!(!rest.part.negative && whole.part.n / 2 == rest.part.n && whole.part.n % 2 == 0);
+            assert!(terms <= whole.part.n + rest.part.n && rest.part.field.prime() == whole.part.field.prime());
+        } else {
+            assert!(terms <= whole.part.n);
+        }
+        Residues { a: a.clone(), b: b.clone(), terms, split, whole, rest }
+    }
+
+    /// The coefficients from `start` on, as many as `out` has.
+    fn read(&self, start: usize, out: &mut [u64])
+        requires inside { start + length out.old ≤ self.now.terms }
+        ensures same_length { length out.new ≡ length out.old }
+        ensures read {
+            (i : ℕ) → i < length out.old → Plain self.now.whole.part.field.prime (get_or out.new i 0) (nat (product_of self.now.a self.now.b (start + i)))
+        }
+    {
+        if !self.split {
+            self.whole.part.read(&self.whole.blocks, start, out);
             return;
         }
-        let half = whole.n;
-        let quarter = half / 2;
-        let field = &whole.field;
+        let quarter = self.rest.part.n;
         let mut done = 0;
         while done < out.len() {
             // As far as the next multiple of `quarter`.
             let i = start + done;
-            let inside = i % quarter;
-            let size = (quarter - inside).min(out.len() - done);
-            let range = &mut out[done..done + size];
+            let size = (quarter - i % quarter).min(out.len() - done);
+            self.piece(i, &mut out[done..done + size]);
             done += size;
-            if i / quarter == 1 {
-                whole.read(&self.blocks[0], i, range);
-                continue;
-            }
-            let mut near = vec![0; size];
-            let mut far = vec![0; size];
-            whole.read(&self.blocks[0], inside, &mut near);
-            whole.read(&self.blocks[0], inside + quarter, &mut far);
-            self.parts[1].read(&self.blocks[1], inside, range);
-            let mut j = 0;
-            while j < size {
-                let high = field.half(field.sub(field.sub(range[j], near[j]), far[j]));
-                range[j] = if i < quarter { field.add(near[j], high) } else { high };
-                j += 1;
-            }
+        }
+    }
+
+    /// As `read`, inside one quarter of the truncated scheme. See `Field::product` for the scheme.
+    fn piece(&self, start: usize, out: &mut [u64])
+        requires truncated { self.now.split ≡ true }
+        requires inside { start + length out.old ≤ self.now.terms }
+        requires quarter { start % self.now.rest.part.n + length out.old ≤ self.now.rest.part.n }
+        ensures same_length { length out.new ≡ length out.old }
+        ensures read {
+            (i : ℕ) → i < length out.old → Plain self.now.whole.part.field.prime (get_or out.new i 0) (nat (product_of self.now.a self.now.b (start + i)))
+        }
+    {
+        let quarter = self.rest.part.n;
+        if start / quarter == 1 {
+            self.whole.part.read(&self.whole.blocks, start, out);
+            return;
+        }
+        let inside = start % quarter;
+        let mut near = vec![0; out.len()];
+        let mut far = vec![0; out.len()];
+        self.whole.part.read(&self.whole.blocks, inside, &mut near);
+        self.whole.part.read(&self.whole.blocks, inside + quarter, &mut far);
+        self.rest.part.read(&self.rest.blocks, inside, out);
+        let field = &self.whole.part.field;
+        let mut j = 0;
+        while j < out.len() {
+            let twice = field.sub(field.sub(out[j], near[j]), far[j]);
+            let high = field.half(twice);
+            out[j] = if start < quarter { field.add(near[j], high) } else { high };
+            j += 1;
         }
     }
 }
 
-/// `r = r + c · x^at` for a limb's `x`, where the sum fits. This stops where the carry does.
-fn add_at(r: &mut [u64], at: usize, c: &[u64; 3]) {
-    let mut carry = false;
-    let mut i = 0;
-    while i < 3 || carry {
-        let term = if i < 3 { c[i] } else { 0 };
-        if at + i == r.len() {
-            assert!(!carry && limbs::significant(&c[i.min(3)..]) == 0);
-            return;
+/// The product modulo the three primes, and what puts them together.
+struct Three {
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    terms: usize,
+    one: Residues,
+    two: Residues,
+    three: Residues,
+    garner: Garner,
+    ghost operands: { (one.a ≡ a) × (one.b ≡ b) × (two.a ≡ a) × (two.b ≡ b) × (three.a ≡ a) × (three.b ≡ b) },
+    ghost counts: { (one.terms ≡ terms) × (two.terms ≡ terms) × (three.terms ≡ terms) },
+    ghost primes: {
+        (one.whole.part.field.prime ≡ prime_at (λ f. f.prime) garner.fields 0) × (two.whole.part.field.prime ≡ prime_at (λ f. f.prime) garner.fields 1)
+            × (three.whole.part.field.prime ≡ prime_at (λ f. f.prime) garner.fields 2)
+    },
+}
+
+impl Three {
+    fn new(a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, terms: usize, fields: &[Field; 3], one: Residues, two: Residues, three: Residues) -> Three
+        ensures operands { (result.a ≡ a.now) × (result.b ≡ b.now) × (result.terms ≡ terms) }
+        ensures fields { result.garner.fields ≡ fields.now }
+    {
+        assert!(Arc::ptr_eq(&one.a, a) && Arc::ptr_eq(&two.a, a) && Arc::ptr_eq(&three.a, a));
+        assert!(Arc::ptr_eq(&one.b, b) && Arc::ptr_eq(&two.b, b) && Arc::ptr_eq(&three.b, b));
+        assert!(one.terms == terms && two.terms == terms && three.terms == terms);
+        assert!(one.whole.part.field.prime() == fields[0].prime());
+        assert!(two.whole.part.field.prime() == fields[1].prime());
+        assert!(three.whole.part.field.prime() == fields[2].prime());
+        Three { a: a.clone(), b: b.clone(), terms, one, two, three, garner: Garner::new(fields) }
+    }
+}
+
+/// The limbs that some coefficients fill, and what they carry out, done by one job.
+struct Range {
+    three: Arc<Three>,
+    start: usize,
+    limbs: Vec<u64>,
+    carry: [u64; 3],
+    ghost made: {
+        ((i : ℕ) → product_of three.a three.b i <
+            prime_at (λ f. f.prime) three.garner.fields 0 * prime_at (λ f. f.prime) three.garner.fields 1 * prime_at (λ f. f.prime) three.garner.fields 2) →
+        value limbs + radix (length limbs) * value carry ≡ summed_to (λ i. product_of three.a three.b (start + i)) (length limbs)
+    },
+}
+
+impl Range {
+    fn new(three: Arc<Three>, start: usize, count: usize) -> Range {
+        assert!(start <= three.terms && count <= three.terms - start);
+        let mut x1 = vec![0; count];
+        let mut x2 = vec![0; count];
+        let mut x3 = vec![0; count];
+        three.one.read(start, &mut x1);
+        three.two.read(start, &mut x2);
+        three.three.read(start, &mut x3);
+        let mut limbs = vec![0; count];
+        let carry = three.garner.combine(&mut limbs, &x1, &x2, &x3);
+        Range { three, start, limbs, carry }
+    }
+
+    /// The limbs from `start` on and what they carry out, if this job did those of that product.
+    fn take(self, three: &Arc<Three>, start: usize) -> (Vec<u64>, [u64; 3])
+        ensures made {
+            ((i : ℕ) → product_of three.now.a three.now.b i <
+                prime_at (λ f. f.prime) three.now.garner.fields 0 * prime_at (λ f. f.prime) three.now.garner.fields 1
+                    * prime_at (λ f. f.prime) three.now.garner.fields 2) →
+            value result.0 + radix (length result.0) * value result.1
+                ≡ summed_to (λ i. product_of three.now.a three.now.b (start + i)) (length result.0)
         }
-        let (sum, over) = r[at + i].carrying_add(term, carry);
-        r[at + i] = sum;
-        carry = over;
+    {
+        assert!(Arc::ptr_eq(&self.three, three) && self.start == start);
+        (self.limbs, self.carry)
+    }
+}
+
+/// Adds a number of three limbs to `r`, and returns what doesn't fit, as three limbs again. This stops
+/// where the carry does.
+pub(crate) fn absorb(r: &mut [u64], pending: [u64; 3]) -> [u64; 3]
+    ensures same_length { length r.new ≡ length r.old }
+    ensures sum { value r.new + radix (length r.old) * value result ≡ value r.old + value pending }
+{
+    let mut left = pending;
+    let mut i = 0;
+    while i < r.len() && (left[0] != 0 || left[1] != 0 || left[2] != 0) {
+        let (sum, over) = r[i].carrying_add(left[0], false);
+        let (low, over) = left[1].carrying_add(0, over);
+        let (middle, over) = left[2].carrying_add(0, over);
+        r[i] = sum;
+        left = [low, middle, over as u64];
         i += 1;
+    }
+    left
+}
+
+/// The sum of two numbers of three limbs, which has to fit.
+pub(crate) fn add_three(a: [u64; 3], b: [u64; 3]) -> [u64; 3]
+    ensures sum { value result ≡ value a + value b }
+{
+    let (low, over) = a[0].carrying_add(b[0], false);
+    let (middle, over) = a[1].carrying_add(b[1], over);
+    let (high, over) = a[2].carrying_add(b[2], over);
+    assert!(!over);
+    [low, middle, high]
+}
+
+/// The ranges end to end, each with what the one before carried out.
+fn stitch(r: &mut [u64], three: &Arc<Three>, ranges: &mut IntoIter<Range>)
+    requires room { length r.old ≡ three.now.terms + 1 }
+    requires small {
+        (i : ℕ) → product_of three.now.a three.now.b i <
+            prime_at (λ f. f.prime) three.now.garner.fields 0 * prime_at (λ f. f.prime) three.now.garner.fields 1 * prime_at (λ f. f.prime) three.now.garner.fields 2
+    }
+    ensures same_length { length r.new ≡ length r.old }
+    ensures sum { value r.new ≡ summed_to (product_of three.now.a three.now.b) three.now.terms }
+{
+    let terms = three.terms;
+    let mut pending = [0u64; 3];
+    let mut at = 0;
+    while at < terms {
+        let range = match ranges.next() {
+            Some(range) => range,
+            None => panic!("a job has no result"),
+        };
+        let (limbs, carry) = range.take(three, at);
+        let count = limbs.len();
+        assert!(count <= terms - at);
+        let part = &mut r[at..at + count];
+        limbs::copy(part, &limbs);
+        pending = add_three(absorb(part, pending), carry);
+        at += count;
+    }
+    r[terms] = pending[0];
+    assert!(pending[1] == 0 && pending[2] == 0);
+}
+
+/// The product modulo the three primes. `shapes` has the lengths of the cyclic products for one prime,
+/// and whether each is the negative one.
+fn residues(a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, fields: &[Field; 3], shapes: &[(usize, bool)], grain: usize, terms: usize, threads: usize) -> Three
+    ensures operands { (result.a ≡ a.now) × (result.b ≡ b.now) × (result.terms ≡ terms) }
+    ensures fields { result.garner.fields ≡ fields.now }
+{
+    let mut parts: Vec<Arc<Part>> = Vec::new();
+    for field in fields {
+        for &(length, negative) in shapes {
+            parts.push(Arc::new(Part::new(*field, length, negative, grain)));
+        }
+    }
+    let square = Arc::ptr_eq(a, b);
+
+    let mut jobs: Vec<Job<Strip>> = Vec::new();
+    for part in &parts {
+        add_strips(part, a, &mut jobs);
+        if !square {
+            add_strips(part, b, &mut jobs);
+        }
+    }
+    let mut strips = pool::run(jobs, threads).into_iter();
+
+    let mut jobs: Vec<Job<Band>> = Vec::new();
+    for part in &parts {
+        let x = Arc::new(Operand::collect(part, a, &mut strips));
+        let y = if square { x.clone() } else { Arc::new(Operand::collect(part, b, &mut strips)) };
+        let mut first = 0;
+        while first < part.rows {
+            let (x, y) = (x.clone(), y.clone());
+            jobs.push(Box::new(move || Band::new(x, y, first)));
+            first += part.height;
+        }
+    }
+    let mut bands = pool::run(jobs, threads).into_iter();
+
+    let mut jobs: Vec<Job<Slab>> = Vec::new();
+    for part in &parts {
+        let rows = Arc::new(Rows::collect(part, a, b, &mut bands));
+        let mut first = 0;
+        while first < part.columns {
+            let rows = rows.clone();
+            jobs.push(Box::new(move || Slab::new(rows, first)));
+            first += part.width;
+        }
+    }
+    let mut slabs = pool::run(jobs, threads).into_iter();
+
+    let each = shapes.len();
+    let one = Residues::collect(&parts[..each], a, b, terms, &mut slabs);
+    let two = Residues::collect(&parts[each..2 * each], a, b, terms, &mut slabs);
+    let three = Residues::collect(&parts[2 * each..], a, b, terms, &mut slabs);
+    Three::new(a, b, terms, fields, one, two, three)
+}
+
+/// The jobs over the columns of one operand.
+fn add_strips(part: &Arc<Part>, input: &Arc<Vec<u64>>, jobs: &mut Vec<Job<Strip>>) {
+    let mut first = 0;
+    while first < part.columns {
+        let (own, input) = (part.clone(), input.clone());
+        jobs.push(Box::new(move || Strip::new(own, input, first)));
+        first += part.width;
     }
 }
 
 /// `r = a · b`, or `a · a` without `b`, for a product of `terms` terms, on about `threads` threads.
 /// Returns whether it did, which it does not for a product that is too short.
 pub(crate) fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>, fields: &[Field; 3], terms: usize, threads: usize) -> bool
+    requires room { length r.old ≡ terms + 1 }
+    requires count { terms + 1 ≡ length a.now + length (factor_of (λ r. r.now) a.now b) }
+    requires small {
+        (i : ℕ) → product_of a.now (factor_of (λ r. r.now) a.now b) i <
+            prime_at (λ f. f.prime) fields.now 0 * prime_at (λ f. f.prime) fields.now 1 * prime_at (λ f. f.prime) fields.now 2
+    }
     ensures same_length { length r.new ≡ length r.old }
     ensures product { result ≡ true → value r.new ≡ value a.now * value (factor_of (λ r. r.now) a.now b) }
 {
@@ -351,105 +906,25 @@ pub(crate) fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>, fields: &[Fie
     if shapes[shapes.len() - 1].0 < LENGTH_MIN {
         return false;
     }
-    let operands = if b.is_some() { 2 } else { 1 };
     // A few jobs for each thread, since the threads are not equally fast.
     let grain = (2 * n / threads).max(GRAIN_MIN);
-    let mut parts: Vec<Arc<Part>> = Vec::new();
-    for field in fields {
-        for &(length, negative) in &shapes {
-            parts.push(Arc::new(Part::new(*field, length, negative, grain)));
-        }
-    }
+    let a = Arc::new(a.to_vec());
+    let b = match b {
+        Some(b) => Arc::new(b.to_vec()),
+        None => a.clone(),
+    };
+    let three = Arc::new(residues(&a, &b, fields, &shapes, grain, terms, threads));
 
-    let mut inputs = vec![Arc::new(a.to_vec())];
-    if let Some(b) = b {
-        inputs.push(Arc::new(b.to_vec()));
-    }
-    let mut jobs: Vec<Job<Vec<u64>>> = Vec::new();
-    for part in &parts {
-        for input in &inputs {
-            let mut first = 0;
-            while first < part.columns {
-                let (part, input) = (part.clone(), input.clone());
-                let width = part.width;
-                jobs.push(Box::new(move || part.columns_forward(&input, first)));
-                first += width;
-            }
-        }
-    }
-    let mut blocks = pool::run(jobs, threads).into_iter();
-
-    let mut jobs: Vec<Job<Vec<u64>>> = Vec::new();
-    for part in &parts {
-        let count = part.columns / part.width;
-        let x: Arc<Vec<Vec<u64>>> = Arc::new(blocks.by_ref().take(count).collect());
-        let y: Arc<Vec<Vec<u64>>> = Arc::new(blocks.by_ref().take((operands - 1) * count).collect());
-        let mut first = 0;
-        while first < part.rows {
-            let (part, x, y) = (part.clone(), x.clone(), y.clone());
-            let height = part.height;
-            jobs.push(Box::new(move || {
-                part.rows_product(&x, if y.is_empty() { None } else { Some(&y[..]) }, first)
-            }));
-            first += height;
-        }
-    }
-    let mut blocks = pool::run(jobs, threads).into_iter();
-
-    let mut jobs: Vec<Job<Vec<u64>>> = Vec::new();
-    for part in &parts {
-        let rows: Arc<Vec<Vec<u64>>> = Arc::new(blocks.by_ref().take(part.rows / part.height).collect());
-        let mut first = 0;
-        while first < part.columns {
-            let (part, rows) = (part.clone(), rows.clone());
-            let width = part.width;
-            jobs.push(Box::new(move || part.columns_back(&rows, first)));
-            first += width;
-        }
-    }
-    let mut blocks = pool::run(jobs, threads).into_iter();
-
-    let mut residues = Vec::with_capacity(3);
-    for of_prime in parts.chunks(shapes.len()) {
-        let mut own = Vec::with_capacity(of_prime.len());
-        for part in of_prime {
-            own.push(blocks.by_ref().take(part.columns / part.width).collect());
-        }
-        residues.push(Residues { parts: of_prime.to_vec(), blocks: own });
-    }
-    let residues = Arc::new(residues);
-    let garner = Garner::new(fields);
     let size = (terms / (3 * threads) + 1).max(GRAIN_MIN);
-    let mut jobs: Vec<Job<(Vec<u64>, [u64; 3])>> = Vec::new();
+    let mut jobs: Vec<Job<Range>> = Vec::new();
     let mut start = 0;
     while start < terms {
         let count = size.min(terms - start);
-        let residues = residues.clone();
-        jobs.push(Box::new(move || {
-            let mut x = vec![0; 3 * count];
-            let (x1, rest) = x.split_at_mut(count);
-            let (x2, x3) = rest.split_at_mut(count);
-            residues[0].read(start, x1);
-            residues[1].read(start, x2);
-            residues[2].read(start, x3);
-            let mut out = vec![0; count];
-            let carry = garner.combine(&mut out, x1, x2, x3);
-            (out, carry)
-        }));
+        let three = three.clone();
+        jobs.push(Box::new(move || Range::new(three, start, count)));
         start += count;
     }
-    // Each range is a number of its own, and what it carries out belongs to the limbs after it.
-    r[terms] = 0;
-    let ranges = pool::run(jobs, threads);
-    let mut at = 0;
-    for (range, _) in &ranges {
-        limbs::copy(&mut r[at..at + range.len()], range);
-        at += range.len();
-    }
-    let mut at = 0;
-    for (range, out) in &ranges {
-        at += range.len();
-        add_at(r, at, out);
-    }
+    let mut ranges = pool::run(jobs, threads).into_iter();
+    stitch(r, &three, &mut ranges);
     true
 }

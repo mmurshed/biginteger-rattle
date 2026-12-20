@@ -1,0 +1,460 @@
+-- What the jobs of a threaded product in `lanes` make, and how their results fit together.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.bigspec.specs use radix, value
+from Rattle.mul.specs.Crossings use Under
+from Rattle.mul.specs.Folds use coefficients, folds, product_of
+from Rattle.mul.specs.Garner use summed_to
+from Rattle.mul.specs.Pieces use Backwards, Forwards, offset, round-of
+from Rattle.mul.specs.Trees use red
+from Rattle.mul.specs.Vectors use Bears, Near, join_size, lane, split_size, vector
+from RattleFloats.Ieee use Float
+from Rattle.bigspec.specs.Laws use value-split
+from Rattle.mul.specs.Columns use piece-length
+from Rattle.mul.specs.Folds use entry, past-end
+from Rattle.mul.specs.Garner use conv-none, value-three
+from Rattle.mul.specs.Stitches use final-limb, range-joined
+from Rattle.mul.specs.Layers use part-vector
+from Rattle.mul.specs.Narrows use place, place-row
+from Rattle.mul.specs.Planning use last-read
+from Rattle.mul.specs.Plans use inner-same
+from native.List use drop, drop-append_of_le, drop-take, drop_left, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-replicate, get_or-take, length, length-append, length-drop, length-replicate, length-take_of_le, replicate, set, take, take-append_of_le, take-take, take_left, take_of_length-le
+from native.Nat use div-add-mod', mod-lt, mul-le-mul
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none-ne-some, some_inj
+from std.Option use some
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙
+use reals.Rational.Rat as Q
+from std.Path use ap, ap₂, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- Pieces cut to some columns
+
+-- Each piece is a power of two of rows.
+abbrev pub Rising : {P : Type 0} (len : P → ℕ) (ps : List P) (width : ℕ) → Type 0
+Rising {P = P} len ps width = (i : ℕ) (p : P) → get_elem? ps i ≡ some p → (e : ℕ) × (len p ≡ width * 2 ^ e)
+
+abbrev pub Thinned : {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (R w : ℕ) → Type 0
+Thinned {P = P} len node ps ps' R w =
+    (length ps' ≡ length ps) × ((i : ℕ) (p p' : P) → get_elem? ps i ≡ some p → get_elem? ps' i ≡ some p' → (node p' ≡ node p) × (len p' ≡ len p / R * w))
+
+-- What each of the first `count` pieces has, `F p e` for piece `p` of `2 ^ e` rows.
+abbrev pub Spelt : {P : Type 0} (len : P → ℕ) (ps : List P) (m : ℕ) (b : ℚ) (x : List (List Float)) (w : ℕ) (F : P → ℕ → ℕ → ℚ) (count : ℕ) → Type 0
+Spelt {P = P} len ps m b x w F count =
+    (i : ℕ) (p : P) (e : ℕ) → i < count → get_elem? ps i ≡ some p → len p ≡ w * 2 ^ e → (v l : ℕ) → v < len p → l < 4 →
+    Near m b (lane (vector x (offset len ps i + v)) l) (F p e (4 * v + l))
+
+-- `c e` is what a division by the entries of a whole piece of `2 ^ e` rows takes, and `count` vectors of roots are enough.
+abbrev pub Dividing : {P : Type 0} (len node : P → ℕ) (ps : List P) (m w R : ℕ) (c : ℕ → ℕ) (count : ℕ) → Type 0
+Dividing {P = P} len node ps m w R c count =
+    (i : ℕ) (p : P) (e : ℕ) → get_elem? ps i ≡ some p → len p ≡ w * 2 ^ e → (m ≡ c e * (4 * (R * 2 ^ e)) + 1) × (node p < 4 * count)
+
+-- ---- Ranges of columns
+
+abbrev pub Cut : (bounds : List ℕ) (row : ℕ) → Type 0
+Cut bounds row =
+    (2 ≤ length bounds) × (get_or bounds 0 0 ≡ 0) × (get_or bounds (length bounds - 1) 0 ≡ row)
+    × ((i : ℕ) → i + 1 < length bounds → get_or bounds i 0 < get_or bounds (i + 1) 0)
+
+-- How many rows there are before piece `i`.
+abbrev pub above : {P : Type 0} (len : P → ℕ) (ps : List P) (R i : ℕ) → ℕ
+above len ps R i = offset (λ p. len p / R) ps i
+
+-- Row `u` of a piece after the first levels of an operand's transform.
+abbrev pub there : {P : Type 0} (len node : P → ℕ) (r : ℕ → ℚ) (R : ℕ) (l : List ℕ) (p : P) (e u : ℕ) → ℕ → ℚ
+there len node r R l p e u = red r (4 * R) e (node p * 2 ^ e + u) (folds (round-of (node p)) (4 * len p) (length l) (coefficients l))
+
+-- And of the product before they are undone.
+abbrev pub back : {P : Type 0} (len node : P → ℕ) (r : ℕ → ℚ) (R m lc : ℕ) (C : ℕ → ℚ) (p : P) (e u : ℕ) → ℕ → ℚ
+back len node r R m lc C p e u k =
+    Q.◌*◌ (nat (4 * R)) (red r (4 * R) e (node p * 2 ^ e + u) (λ i. Q.◌*◌ (neg (nat ((m - 1) / (4 * (R * 2 ^ e))))) (folds (round-of (node p)) (4 * len p) lc C i)) k)
+
+-- Row `g` on `w` columns from `from` on.
+abbrev pub Reach : (m : ℕ) (b : ℚ) (x : List (List Float)) (w from g : ℕ) (f : ℕ → ℚ) → Type 0
+Reach m b x w from g f = (v l : ℕ) → v < w → l < 4 → Near m b (lane (vector x (g * w + v)) l) (f (4 * (from + v) + l))
+
+-- Every row of every piece.
+abbrev pub EachRow : {P : Type 0} (len : P → ℕ) (ps : List P) (R : ℕ) (G : (g : ℕ) (p : P) (e u : ℕ) → Type 0) → Type 0
+EachRow {P = P} len ps R G = (i : ℕ) (p : P) (e u : ℕ) → get_elem? ps i ≡ some p → len p ≡ R * 2 ^ e → u < 2 ^ e → G (above len ps R i + u) p e u
+
+-- For each prime, with the roots that its tables have.
+abbrev pub EachPrime : {T : Type 0} (prime : T → ℕ) (roots undo : T → List (List Float)) (ts : List T) (G : (k m : ℕ) (r : ℕ → ℚ) → Type 0) → Type 0
+EachPrime {T = T} prime roots undo ts G =
+    (k : ℕ) (t : T) → get_elem? ts k ≡ some t → (r : ℕ → ℚ) → Forwards (prime t) (roots t) r → Backwards (prime t) (undo t) r → r 0 ≡ 𝟙 → G k (prime t) r
+
+abbrev pub Stranded :
+    {T P : Type 0} (prime : T → ℕ) (roots undo : T → List (List Float)) (len node : P → ℕ) (ts : List T) (ps : List P) (R : ℕ) (bounds : List ℕ) (l : List ℕ) (j : ℕ)
+    (parts : List (List (List Float))) → Type 0
+Stranded prime roots undo len node ts ps R bounds l j parts =
+    EachPrime prime roots undo ts (λ k m r. EachRow len ps R (λ g p e u.
+      Reach m split_size (get_or parts k []) (get_or bounds (j + 1) 0 - get_or bounds j 0) (get_or bounds j 0) g (there len node r R l p e u)))
+
+abbrev pub Columned :
+    {T P : Type 0} (prime : T → ℕ) (roots undo : T → List (List Float)) (len node : P → ℕ) (ts : List T) (ps : List P) (R : ℕ) (bounds : List ℕ) (l : List ℕ)
+    (ranges : List (List (List (List Float)))) → Type 0
+Columned prime roots undo len node ts ps R bounds l ranges = (j : ℕ) → j < length ranges → Stranded prime roots undo len node ts ps R bounds l j (get_or ranges j [])
+
+-- One row from all ranges.
+abbrev pub Abreast : (m : ℕ) (b : ℚ) (ranges : List (List (List (List Float)))) (k : ℕ) (bounds : List ℕ) (g : ℕ) (f : ℕ → ℚ) → Type 0
+Abreast m b ranges k bounds g f =
+    (j : ℕ) → j < length ranges → Reach m b (get_or (get_or ranges j []) k []) (get_or bounds (j + 1) 0 - get_or bounds j 0) (get_or bounds j 0) g f
+
+-- Row `index` of the product of `a` and `b`, for prime `prime'`.
+abbrev pub Lineal :
+    {T P : Type 0} (prime : T → ℕ) (roots undo : T → List (List Float)) (len node : P → ℕ) (ts : List T) (ps : List P) (R terms : ℕ) (a b : List ℕ) (prime' index : ℕ)
+    (entries : List (List Float)) → Type 0
+Lineal prime roots undo len node ts ps R terms a b prime' index entries =
+    EachPrime prime roots undo ts (λ k m r. k ≡ prime' → EachRow len ps R (λ g p e u. g ≡ index →
+      (length entries ≡ R) × Bears m join_size entries (back len node r R m terms (λ i. nat (product_of a b i)) p e u)))
+
+abbrev pub Rowed :
+    {T P : Type 0} (prime : T → ℕ) (roots undo : T → List (List Float)) (len node : P → ℕ) (ts : List T) (ps : List P) (R terms count : ℕ) (a b : List ℕ)
+    (rows : List (List (List Float))) → Type 0
+Rowed prime roots undo len node ts ps R terms count a b rows =
+    (k g : ℕ) → g < count → k * count + g < length rows → Lineal prime roots undo len node ts ps R terms a b k g (get_or rows (k * count + g) [])
+
+-- ---- Limbs
+
+-- The limbs of `count` rows of `size` coefficients each, and what each row carries out.
+abbrev pub Summing : (size : ℕ) (P : ℕ → ℕ) (limbs : List ℕ) (carries : List (List ℕ)) (count : ℕ) → Type 0
+Summing size P limbs carries count =
+    (i : ℕ) → i < count → value (take size (drop (i * size) limbs)) + radix size * value (get_or carries i []) ≡ summed_to (λ j. P (i * size + j)) size
+
+abbrev pub Totalled : (R : ℕ) (bounds : List ℕ) (count : ℕ) (P : ℕ → ℕ) (j : ℕ) (limbs : List ℕ) (carries : List (List ℕ)) → Type 0
+Totalled R bounds count P j limbs carries =
+    let from = get_or bounds j 0 in
+    let size : ℕ = 4 * (get_or bounds (j + 1) 0 - from) in
+    (i : ℕ) → i < count → value (take size (drop (i * size) limbs)) + radix size * value (get_or carries i []) ≡ summed_to (λ c. P (4 * (R * i + from) + c)) size
+
+-- What the factors of a product of `terms` terms have to be.
+abbrev pub Sized : (terms : ℕ) (a b : List ℕ) → Type 0
+Sized terms a b = (terms + 1 ≡ length a + length b) × (0 < length b) × ((i : ℕ) → Under (product_of a b) i)
+
+-- The limbs below `at`, as far as there are any, and what is carried out of them.
+abbrev pub Upto : (r pending : List ℕ) (P : ℕ → ℕ) (at : ℕ) → Type 0
+Upto r pending P at = value (take (N.min at (length r)) r) + radix (N.min at (length r)) * value pending ≡ summed_to P (N.min at (length r))
+
+-- ---- One more of what a loop puts at the end of a list
+
+pub side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+side x y = omega
+
+least-of : (x y : ℕ) → (N.min x y ≤ x) × (N.min x y ≤ y) × ((N.min x y ≡ x) ⊎ (N.min x y ≡ y))
+least-of x y = (grind, grind, grind)
+
+pub read-any : {A : Type 0} (blocks : List A) (b : ℕ) (d l : A) → get_elem? blocks b ≡ some l → (b < length blocks) × (get_or blocks b d ≡ l)
+read-any blocks b d l is = elim (side b (length blocks)) [
+      inl inside ↦ (inside, some_inj.0 (sym (get_elem?-eq-get_or blocks d inside) ∙ is))
+    | inr outside ↦ absurd (none-ne-some l (sym (get_elem?-eq-none blocks outside) ∙ is))
+    ]
+
+pub entry-low : {A : Type 0} (d : A) (l new : List A) (x : A) (j : ℕ) → new ≡ l ++ (x ∷ []) → j < length l → get_or new j d ≡ get_or l j d
+entry-low d l new x j is h = ap (λ l. get_or l j d) is ∙ get_or-append l (x ∷ []) d j h
+
+pub entry-last : {A : Type 0} (d : A) (l new : List A) (x : A) (j : ℕ) → new ≡ l ++ (x ∷ []) → j ≡ length l → get_or new j d ≡ x
+entry-last d l new x j is h =
+    ap (λ l. get_or l j d) is ∙ get_or-append_right l (x ∷ []) d j (omega h) ∙ ap (λ (t : ℕ). get_or (x ∷ []) t d) {y = 0} (omega h)
+
+pub one-longer : {A : Type 0} (l new : List A) (x : A) → new ≡ l ++ (x ∷ []) → length new ≡ length l + 1
+one-longer l new x is = ap length is ∙ length-append l (x ∷ [])
+
+pub each-next : {A : Type 0} (d : A) (G : ℕ → A → Type 0) (l new : List A) (x : A) → new ≡ l ++ (x ∷ []) → G (length l) x →
+    ((j : ℕ) → j < length l → G j (get_or l j d)) → (j : ℕ) → j < length new → G j (get_or new j d)
+each-next d G l new x is here before j hj = elim (side j (length l)) [
+      inl less ↦ subst (G j) (sym (entry-low d l new x j is less)) (before j less)
+    | inr past ↦
+        let at : j ≡ length l = omega (past, hj, one-longer l new x is) in
+        subst (G j) (sym (entry-last d l new x j is at)) (subst (λ (t : ℕ). G t x) (sym at) here)
+    ]
+
+abbrev pub Cutting : (l : List ℕ) (i last : ℕ) → Type 0
+Cutting l i last =
+    (length l ≡ i + 1) × (get_or l 0 0 ≡ 0) × (get_or l i 0 ≡ last) × ((j : ℕ) → j < i → get_or l j 0 < get_or l (j + 1) 0)
+
+pub cutting-next : (l new : List ℕ) (i i' last next : ℕ) → new ≡ l ++ (next ∷ []) → i' ≡ i + 1 → last < next → Cutting l i last → Cutting new i' next
+cutting-next l new i i' last next is up more (size, first, top, rising) =
+    (omega (one-longer l new next is, size, up), entry-low 0 l new next 0 is (omega size) ∙ first, entry-last 0 l new next i' is (omega (size, up)),
+      λ j hj. elim (side j i) [
+        inl less ↦ omega (entry-low 0 l new next j is (omega (less, size)), entry-low 0 l new next (j + 1) is (omega (less, size)), rising j less)
+      | inr past ↦
+          let at : j ≡ i = omega (past, hj, up) in
+          omega (entry-low 0 l new next j is (omega (at, size)), entry-last 0 l new next (j + 1) is (omega (at, size)), ap (λ (t : ℕ). get_or l t 0) at, top, more)
+      ])
+
+pub thinned-next : {P : Type 0} (len node : P → ℕ) (ps q new : List P) (x v : P) (R w i : ℕ) → new ≡ q ++ (v ∷ []) → length q ≡ i → get_elem? ps i ≡ some x →
+    node v ≡ node x → len v ≡ len x / R * w → ((j : ℕ) (p p' : P) → get_elem? ps j ≡ some p → get_elem? q j ≡ some p' → (node p' ≡ node p) × (len p' ≡ len p / R * w)) →
+    (j : ℕ) (p p' : P) → get_elem? ps j ≡ some p → get_elem? new j ≡ some p' → (node p' ≡ node p) × (len p' ≡ len p / R * w)
+thinned-next len node ps q new x v R w i is size read n-is l-is before j p p' old-is new-is =
+    elim (last-read q v p' j (ap (λ l. get_elem? l j) (sym is) ∙ new-is)) [
+      inl found ↦ before j p p' old-is found.0
+    | inr found ↦
+        let same : x ≡ p = inner-same (sym read ∙ ap (get_elem? ps) (sym (found.0 ∙ size)) ∙ old-is) in
+        (ap node found.1 ∙ n-is ∙ ap node same, ap len found.1 ∙ l-is ∙ ap (λ t. len t / R * w) same)
+    ]
+
+-- ---- Columns of limbs
+
+pub past-place : (W V o q k : ℕ) → 0 < V → q * V ≤ k → q * W ≤ place W V o k
+past-place W V o q k wide past =
+    let up : q ≤ k / V = elim (side (k / V) q) [
+          inr high ↦ high
+        | inl low ↦ let most : (k / V + 1) * V ≤ q * V = mul-le-mul {n₁ = k / V + 1} {n₂ = q} (omega low) (le-refl V) in
+            absurd (omega (most, div-add-mod' k V, mod-lt k wide, past))
+        ] in
+    let most : q * W ≤ k / V * W = mul-le-mul up (le-refl W) in
+    omega most
+  where
+    le-refl : (n : ℕ) → n ≤ n
+    le-refl n = omega
+
+pub row-gathered :
+    (a g slice grown new : List ℕ) (W V o q s e : ℕ) → 0 < V → length g ≡ q * V → s ≡ N.min (length a) (q * W + o) → e ≡ N.min (length a) (q * W + (o + V)) →
+    slice ≡ drop s (take e a) → grown ≡ g ++ slice → new ≡ take (q * V + V) grown ++ replicate (q * V + V - length grown) 0 →
+    ((k : ℕ) → k < q * V → get_or g k 0 ≡ get_or a (place W V o k) 0) →
+    (length new ≡ (q + 1) * V) × ((k : ℕ) → k < (q + 1) * V → get_or new k 0 ≡ get_or a (place W V o k) 0)
+row-gathered a g slice grown new W V o q s e wide size s-is e-is slice-is grown-is new-is before =
+    (length-is, λ k hk. elim (side k (q * V)) [
+        inl less ↦
+          whole k ∙ get_or-append grown zeros 0 k (omega (less, size, grown-long))
+          ∙ ap (λ (l : List ℕ). get_or l k 0) grown-is ∙ get_or-append g slice 0 k (omega (less, size)) ∙ before k less
+      | inr past ↦
+          let c : ℕ = k - q * V in
+          let at : k ≡ q * V + c = omega past in
+          let hc : c < V = omega (past, hk, next) in
+          let there : place W V o k ≡ q * W + (o + c) = ap (place W V o) at ∙ place-row W V o q c hc in
+          elim (side c (e - s)) [
+            inl inside ↦
+              whole k ∙ get_or-append grown zeros 0 k (omega (at, inside, long, size, grown-long))
+              ∙ ap (λ (l : List ℕ). get_or l k 0) grown-is ∙ get_or-append_right g slice 0 k (omega (past, size))
+              ∙ ap (λ (t : ℕ). get_or slice t 0) (omega size)
+              ∙ ap (λ (l : List ℕ). get_or l c 0) slice-is ∙ get_or-drop s (take e a) c 0 ∙ get_or-take e a (s + c) 0 (omega inside)
+              ∙ ap (λ (t : ℕ). get_or a t 0) (omega (there, s-low, e-low, inside, s-is, e-is, S.2, E.2))
+          | inr outside ↦
+              whole k ∙ get_or-append_right grown zeros 0 k (omega (at, outside, long, size, grown-long))
+              ∙ none (k - length grown) ∙ sym (past-end a (place W V o k) (omega (there, outside, s-is, e-is, S.2, E.2, hc)))
+          ]
+      ])
+  where
+    S : (N.min (length a) (q * W + o) ≤ length a) × (N.min (length a) (q * W + o) ≤ q * W + o) × ((N.min (length a) (q * W + o) ≡ length a) ⊎ (N.min (length a) (q * W + o) ≡ q * W + o))
+    S = least-of (length a) (q * W + o)
+    E : (N.min (length a) (q * W + (o + V)) ≤ length a) × (N.min (length a) (q * W + (o + V)) ≤ q * W + (o + V))
+        × ((N.min (length a) (q * W + (o + V)) ≡ length a) ⊎ (N.min (length a) (q * W + (o + V)) ≡ q * W + (o + V)))
+    E = least-of (length a) (q * W + (o + V))
+    s-low : s ≤ length a
+    s-low = omega (S.0, s-is)
+    e-low : e ≤ length a
+    e-low = omega (E.0, e-is)
+    next : (q + 1) * V ≡ q * V + V
+    next = grind
+    long : length slice ≡ e - s
+    long = ap length slice-is ∙ length-drop s (take e a) ∙ ap (λ (t : ℕ). t - s) (length-take_of_le e a e-low)
+    few : e - s ≤ V
+    few = omega (s-is, e-is, S.2, E.0, E.1, S.0, S.1)
+    grown-long : length grown ≡ length g + length slice
+    grown-long = ap length grown-is ∙ length-append g slice
+    zeros : List ℕ
+    zeros = replicate (q * V + V - length grown) 0
+    whole-is : new ≡ grown ++ zeros
+    whole-is = new-is ∙ ap (λ (l : List ℕ). l ++ zeros) (take_of_length-le grown {i = q * V + V} (omega (grown-long, size, long, few)))
+    whole : (k : ℕ) → get_or new k 0 ≡ get_or (grown ++ zeros) k 0
+    whole k = ap (λ (l : List ℕ). get_or l k 0) whole-is
+    length-is : length new ≡ (q + 1) * V
+    length-is = ap length whole-is ∙ length-append grown zeros ∙ ap (λ (t : ℕ). length grown + t) (length-replicate {A = ℕ} (q * V + V - length grown) 0)
+      ∙ omega (grown-long, size, long, few, next)
+    none : (t : ℕ) → get_or zeros t 0 ≡ 0
+    none t = elim (side t (q * V + V - length grown)) [
+          inl less ↦ get_or-replicate 0 0 (q * V + V - length grown) less
+        | inr past ↦ past-end zeros t (omega (past, length-replicate {A = ℕ} (q * V + V - length grown) 0))
+        ]
+
+pub rows-gathered : (a g : List ℕ) (W V o q : ℕ) → 0 < V → length a ≤ q * W → length g ≡ q * V →
+    ((k : ℕ) → k < q * V → get_or g k 0 ≡ get_or a (place W V o k) 0) → (k : ℕ) → get_or g k 0 ≡ get_or a (place W V o k) 0
+rows-gathered a g W V o q wide all size before k = elim (side k (q * V)) [
+      inl less ↦ before k less
+    | inr past ↦ past-end g k (omega (past, size)) ∙ sym (past-end a (place W V o k) (omega (past-place W V o q k wide past, all)))
+    ]
+
+-- ---- Columns of vectors
+
+pub slice-read : (x y : List (List Float)) (s e v : ℕ) → y ≡ drop s (take e x) → s + v < e → vector y v ≡ vector x (s + v)
+slice-read x y s e v is h = ap (λ l. vector l v) is ∙ part-vector x s e v h
+
+pub slice-long : (x y : List (List Float)) (s e : ℕ) → y ≡ drop s (take e x) → e ≤ length x → length y ≡ e - s
+slice-long x y s e is h = ap length is ∙ length-drop s (take e x) ∙ ap (λ (t : ℕ). t - s) (length-take_of_le e x h)
+
+pub row-end : (g w : ℕ) → (g + 1) * w ≡ g * w + w
+row-end g w = grind
+
+pub bears-next : (m : ℕ) (b : ℚ) (x y new part : List (List Float)) (g w from : ℕ) (f : ℕ → ℚ) → length x ≡ from → new ≡ x ++ y →
+    y ≡ drop (g * w) (take ((g + 1) * w) part) → (g + 1) * w ≤ length part → Reach m b part w from g f → Bears m b x f → Bears m b new f
+bears-next m b x y new part g w from f size new-is y-is fits reach before i j hi hj = elim (side i (length x)) [
+      inl less ↦ subst (λ v. Near m b (lane v j) (f (4 * i + j))) (sym (ap (λ l. vector l i) new-is ∙ get_or-append x y [] i less)) (before i j less hj)
+    | inr past ↦
+        let v : ℕ = i - length x in
+        let hv : v < w = omega (hi, past, ap length new-is, length-append x y, slice-long part y (g * w) ((g + 1) * w) y-is fits, row-end g w) in
+        let is : vector new i ≡ vector part (g * w + v) =
+            ap (λ l. vector l i) new-is ∙ get_or-append_right x y [] i past ∙ slice-read part y (g * w) ((g + 1) * w) v y-is (omega (hv, row-end g w)) in
+        subst₂ (λ u (t : ℕ). Near m b (lane u j) (f (4 * t + j))) (sym is) (omega (past, size)) (reach v j hv hj)
+    ]
+
+pub crossed-next : (x y new : List (List Float)) (rows : ℕ → List (List Float)) (i w from to : ℕ) → w ≡ to - from → length x ≡ i * w → new ≡ x ++ y →
+    y ≡ drop from (take to (rows i)) → to ≤ length (rows i) → ((h v : ℕ) → h < i → v < w → vector x (h * w + v) ≡ vector (rows h) (from + v)) →
+    (length new ≡ (i + 1) * w) × ((h v : ℕ) → h < i + 1 → v < w → vector new (h * w + v) ≡ vector (rows h) (from + v))
+crossed-next x y new rows i w from to w-is size new-is y-is fits before =
+    let long : length y ≡ w = slice-long (rows i) y from to y-is fits ∙ sym w-is in
+    (ap length new-is ∙ length-append x y ∙ omega (size, long, row-end i w),
+      λ h v hh hv. elim (side h i) [
+        inl less ↦
+          let low : (h + 1) * w ≤ i * w = mul-le-mul {n₁ = h + 1} {n₂ = i} (omega less) (same-le w) in
+          ap (λ l. vector l (h * w + v)) new-is ∙ get_or-append x y [] (h * w + v) (omega (low, row-end h w, hv, size)) ∙ before h v less hv
+      | inr past ↦
+          let at : i ≡ h = omega (past, hh) in
+          let place : h * w ≡ i * w = ap (λ (t : ℕ). t * w) (sym at) in
+          ap (λ l. vector l (h * w + v)) new-is ∙ get_or-append_right x y [] (h * w + v) (omega (place, size)) ∙ ap (vector y) (omega (place, size))
+          ∙ slice-read (rows i) y from to v y-is (omega (hv, w-is)) ∙ ap (λ (t : ℕ). vector (rows t) (from + v)) at
+      ])
+  where
+    same-le : (n : ℕ) → n ≤ n
+    same-le n = omega
+
+pub bears-part : (m : ℕ) (b : ℚ) (x y : List (List Float)) (s e : ℕ) (f : ℕ → ℚ) → y ≡ drop s (take e x) → e ≤ length x → Bears m b x f → Bears m b y (λ j. f (4 * s + j))
+bears-part m b x y s e f is fits all i j hi hj =
+    let h : s + i < e = omega (hi, slice-long x y s e is fits) in
+    subst₂ (λ u (t : ℕ). Near m b (lane u j) (f t)) (sym (slice-read x y s e i is h)) (omega tt) (all (s + i) j (omega (h, fits)) hj)
+
+-- ---- Rows of limbs
+
+pub row-kept : (l line new : List ℕ) (s size d : ℕ) → s + size ≤ length l → d + size ≤ s → new ≡ (take s (take (s + size) l) ++ line) ++ drop (s + size) l →
+    take size (drop d new) ≡ take size (drop d l)
+row-kept l line new s size d fits low new-is =
+    sym (turned new) ∙ ap (drop d) (short ∙ ap (take (d + size)) front ∙ take-take (d + size) s l ∙ ap (λ (t : ℕ). take t l) (grind low)) ∙ turned l
+  where
+    turned : (x : List ℕ) → drop d (take (d + size) x) ≡ take size (drop d x)
+    turned x = drop-take d (d + size) x ∙ ap (λ (t : ℕ). take t (drop d x)) omega
+
+    F : List ℕ
+    F = take s (take (s + size) l)
+
+    long : length F ≡ s
+    long = length-take_of_le s (take (s + size) l) (omega (length-take_of_le (s + size) l fits))
+
+    front : take s new ≡ take s l
+    front =
+        ap (take s) new-is ∙ take-append_of_le s (F ++ line) (drop (s + size) l) (omega (length-append F line, long)) ∙ take-append_of_le s F line (omega long)
+        ∙ take-take s s (take (s + size) l) ∙ ap (λ (t : ℕ). take t (take (s + size) l)) (grind tt) ∙ take-take s (s + size) l ∙ ap (λ (t : ℕ). take t l) (grind tt)
+
+    short : take (d + size) new ≡ take (d + size) (take s new)
+    short = ap (λ (t : ℕ). take t new) (grind low) ∙ sym (take-take (d + size) s new)
+
+pub row-written : (l line new : List ℕ) (s size : ℕ) → s + size ≤ length l → length line ≡ size → new ≡ (take s (take (s + size) l) ++ line) ++ drop (s + size) l →
+    take size (drop s new) ≡ line
+row-written l line new s size fits size-is new-is =
+    ap (λ (x : List ℕ). take size (drop s x)) new-is
+    ∙ ap (take size) (drop-append_of_le s (F ++ line) R (omega (length-append F line, long)) ∙ ap (λ (x : List ℕ). x ++ R) (ap (λ (t : ℕ). drop t (F ++ line)) (sym long) ∙ drop_left F line))
+    ∙ ap (λ (t : ℕ). take t (line ++ R)) (sym size-is) ∙ take_left line R
+  where
+    F : List ℕ
+    F = take s (take (s + size) l)
+
+    R : List ℕ
+    R = drop (s + size) l
+
+    long : length F ≡ s
+    long = length-take_of_le s (take (s + size) l) (omega (length-take_of_le (s + size) l fits))
+
+pub summing-next : (size : ℕ) (P : ℕ → ℕ) (l line new : List ℕ) (cs cs' : List (List ℕ)) (c : List ℕ) (i : ℕ) → i * size + size ≤ length l → length line ≡ size →
+    new ≡ (take (i * size) (take (i * size + size) l) ++ line) ++ drop (i * size + size) l → cs' ≡ cs ++ (c ∷ []) → length cs ≡ i →
+    value line + radix size * value c ≡ summed_to (λ j. P (i * size + j)) size → Summing size P l cs i → Summing size P new cs' (i + 1)
+summing-next size P l line new cs cs' c i fits size-is new-is cs-is count here before h hh = elim (side h i) [
+      inl less ↦
+        let low : (h + 1) * size ≤ i * size = mul-le-mul {n₁ = h + 1} {n₂ = i} (omega less) (same-le size) in
+        ap₂ (λ (x y : List ℕ). value x + radix size * value y) (row-kept l line new (i * size) size (h * size) fits (omega (low, row-end h size)) new-is)
+          (entry-low [] cs cs' c h cs-is (omega (less, count))) ∙ before h less
+    | inr past ↦
+        let at : i ≡ h = omega (past, hh) in
+        subst (λ (t : ℕ). value (take size (drop (t * size) new)) + radix size * value (get_or cs' t []) ≡ summed_to (λ j. P (t * size + j)) size) at
+          (ap₂ (λ (x y : List ℕ). value x + radix size * value y) (row-written l line new (i * size) size fits size-is new-is) (entry-last [] cs cs' c i cs-is (sym count)) ∙ here)
+    ]
+  where
+    same-le : (n : ℕ) → n ≤ n
+    same-le n = omega
+
+-- ---- A line put into the product
+
+min-low : (x y : ℕ) → x ≤ y → N.min x y ≡ x
+min-low x y h = grind h
+
+min-high : (x y : ℕ) → y ≤ x → N.min x y ≡ y
+min-high x y h = grind h
+
+pub at-limb : (r pending : List ℕ) (P : ℕ → ℕ) (at c : ℕ) → N.min at (length r) ≡ c → value (take c r) + radix c * value pending ≡ summed_to P c → Upto r pending P at
+at-limb r pending P at c is h = subst (λ (c : ℕ). value (take c r) + radix c * value pending ≡ summed_to P c) (sym is) h
+
+pub of-limb : (r pending : List ℕ) (P : ℕ → ℕ) (at c : ℕ) → N.min at (length r) ≡ c → Upto r pending P at → value (take c r) + radix c * value pending ≡ summed_to P c
+of-limb r pending P at c is h = subst (λ (c : ℕ). value (take c r) + radix c * value pending ≡ summed_to P c) is h
+
+pub put-whole :
+    (P : ℕ → ℕ) (r new part line pending left carry after : List ℕ) (start size : ℕ) → size ≡ length line → start + size ≤ length r → length part ≡ size →
+    new ≡ (take start (take (start + size) r) ++ part) ++ drop (start + size) r → value part + radix size * value left ≡ value line + value pending →
+    value after ≡ value left + value carry → Upto r pending P start → value line + radix (length line) * value carry ≡ summed_to (λ i. P (start + i)) (length line) →
+    Upto new after P (start + length line)
+put-whole P r new part line pending left carry after start size size-is fits long new-is here after-is before own =
+    let same = piece-length r part new start size fits long new-is in
+    at-limb new after P (start + length line) (start + size) (min-low _ _ (omega (same, fits, size-is)) ∙ omega size-is)
+      (range-joined P r new part line start size (value pending) (value left) (value carry) (value after) fits long new-is
+        (of-limb r pending P start start (min-low start (length r) (omega fits)) before) here
+        (subst (λ (t : ℕ). value line + radix t * value carry ≡ summed_to (λ i. P (start + i)) t) (sym size-is) own) after-is)
+
+pub summed-none : (P : ℕ → ℕ) (n d : ℕ) → ((i : ℕ) → n ≤ i → P i ≡ 0) → summed_to P (n + d) ≡ summed_to P n
+summed-none P n zero none = ap (summed_to P) {x = n + 0} {y = n} omega
+summed-none P n (suc d) none = ap (summed_to P) {x = n + suc d} {y = suc (n + d)} omega ∙ omega (summed-none P n d none, ap (λ (t : ℕ). radix (n + d) * t) (none (n + d) omega))
+
+-- A line that goes past the last limb.
+pub put-part :
+    (P : ℕ → ℕ) (r new part line pending left carry : List ℕ) (start size : ℕ) → size < length line → start + size ≡ length r → length part ≡ size →
+    new ≡ (take start (take (start + size) r) ++ part) ++ drop (start + size) r → value part + radix size * value left ≡ value (take size line) + value pending →
+    value (drop size line) ≡ 0 → value carry ≡ 0 → ((i : ℕ) → length r ≤ i → P i ≡ 0) → Upto r pending P start →
+    value line + radix (length line) * value carry ≡ summed_to (λ i. P (start + i)) (length line) → Upto new left P (start + length line)
+put-part P r new part line pending left carry start size short fits long new-is here high none past before own =
+    let same = piece-length r part new start size (omega fits) long new-is in
+    let P' : ℕ → ℕ = λ i. P (start + i) in
+    let d : ℕ = length line - size in
+    let count : length line ≡ size + d = omega short in
+    let few : summed_to P' (length line) ≡ summed_to P' size = ap (summed_to P') count ∙ summed-none P' size d (λ i h. past (start + i) (omega (h, fits))) in
+    let mine : value (take size line) + radix size * 0 ≡ summed_to P' size =
+          omega (value-split line size (omega short), ap (λ (t : ℕ). radix size * t) high, ap (λ (t : ℕ). radix (length line) * t) none, own, few) in
+    at-limb new left P (start + length line) (start + size) (min-high _ _ (omega (same, fits, short)) ∙ omega (same, fits))
+      (range-joined P r new part (take size line) start size (value pending) (value left) 0 (value left) (omega fits) long new-is
+        (of-limb r pending P start start (min-low start (length r) (omega fits)) before) here mine omega)
+
+pub value-nothing : (l : List ℕ) → length l ≡ 3 → get_or l 0 0 ≡ 0 → get_or l 1 0 ≡ 0 → get_or l 2 0 ≡ 0 → value l ≡ 0
+value-nothing l three a b c = omega (value-three l three, a, b, c)
+
+pub line-taken : (limbs line : List ℕ) (i size : ℕ) → (i + 1) * size ≤ length limbs → line ≡ drop (i * size) (take ((i + 1) * size) limbs) →
+    (length line ≡ size) × (take size (drop (i * size) limbs) ≡ line)
+line-taken limbs line i size fits is =
+    let end = row-end i size in
+    (ap length is ∙ length-drop (i * size) (take ((i + 1) * size) limbs) ∙ ap (λ (t : ℕ). t - i * size) (length-take_of_le _ limbs fits) ∙ omega end,
+      sym (is ∙ drop-take (i * size) ((i + 1) * size) limbs ∙ ap (λ (t : ℕ). take t (drop (i * size) limbs)) (omega end)))
+
+pub product-past : (a b : List ℕ) (terms i : ℕ) → terms + 1 ≡ length a + length b → terms ≤ i → product_of a b i ≡ 0
+product-past a b terms i sizes past = conv-none a (entry b) (length b) i (omega (sizes, past)) (λ j h. past-end b j h)
+
+pub laid-whole : (P : ℕ → ℕ) (l pending : List ℕ) (terms done : ℕ) → length l ≡ terms + 1 → ((i : ℕ) → terms ≤ i → P i ≡ 0) → length l ≤ done → value pending ≡ 0 →
+    Upto l pending P done → value l ≡ summed_to P terms
+laid-whole P l pending terms done size none past nothing all =
+    let full : value (take (length l) l) + radix (length l) * value pending ≡ summed_to P (length l) = of-limb l pending P done (length l) (min-high done (length l) past) all in
+    omega (full, ap value (take_of_length-le l {i = length l} omega), ap (λ (t : ℕ). radix (length l) * t) nothing, ap (summed_to P) size ∙ summed-none P terms 1 none)
+
+pub laid-but-one : (P : ℕ → ℕ) (l pending : List ℕ) (terms done : ℕ) → length l ≡ terms + 1 → terms ≤ done → done < length l → length pending ≡ 3 →
+    get_or pending 1 0 ≡ 0 → get_or pending 2 0 ≡ 0 → Upto l pending P done → value (set l done (get_or pending 0 0)) ≡ summed_to P terms
+laid-but-one P l pending terms done size low high three one two all =
+    let at : done ≡ terms = omega (size, low, high) in
+    let full : value (take terms l) + radix terms * value pending ≡ summed_to P terms = of-limb l pending P done terms (min-low done (length l) (omega high) ∙ at) all in
+    ap (λ (t : ℕ). value (set l t (get_or pending 0 0))) at ∙ final-limb l pending terms (summed_to P terms) size three one two full
+
+pub fours-of : (b row : ℕ) → row ≡ 2 ^ b → 4 ≤ row → (a : ℕ) × (row ≡ 4 * 2 ^ a)
+fours-of zero row is h = absurd (omega (is, h))
+fours-of (suc zero) row is h = absurd (omega (is, h))
+fours-of (suc (suc a)) row is h = (a, omega is)
