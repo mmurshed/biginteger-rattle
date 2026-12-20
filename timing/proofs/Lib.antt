@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from Prim.Native.Nat use ◌<◌
+from Rattle.bigspec.specs.Laws use radix-pos
+from Rattle.timing.crate.needs use divide-divrem-requires-clause-nonzero-goal
+
+-- Some limb is not zero, so the divisor is at least `radix s / 2^64`, which is above zero.
+pub divide-divrem-requires-clause-nonzero {𝓁} : divide-divrem-requires-clause-nonzero-goal {𝓁}
+divide-divrem-requires-clause-nonzero known =
+    let s = known.significant.result in
+    let above : 0 < s = omega known.if-significant-eq0.is in
+    omega (radix-pos s, known.significant.ensures.top above)

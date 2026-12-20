@@ -1,0 +1,123 @@
+//! Times products and divisions with the kernels' machine code, for `tools/bench.py --rattle`.
+//!
+//!     timing THREADS MILLISECONDS
+//!
+//! It reads and writes the lines of `bench`, with the same operands and checksums, so its results can
+//! stand in for `bench`'s `mul`, `sqr` and `div`. Unlike `bench` it is proved, so its `asm fn`s run
+//! their machine code. It uses only `limbs`, `mul` and `div`, which are proved.
+
+#![dialect(Rust)]
+
+use std::hint::black_box;
+use std::io::stdin;
+use std::time::Instant;
+
+/// SplitMix64, as in `bench`.
+struct Random {
+    state: u64,
+}
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+
+    /// This many random limbs, the top one odd and so not zero.
+    fn number(&mut self, limbs: usize) -> Vec<u64> {
+        let mut list: Vec<u64> = Vec::with_capacity(limbs);
+        let mut i = 0;
+        while i < limbs {
+            list.push(self.next());
+            i += 1;
+        }
+        list[limbs - 1] |= 1;
+        list
+    }
+}
+
+/// FNV's hash of the limbs without the zeros on top, as `bench` hashes a number.
+fn hash_limbs(value: &[u64]) -> u64 {
+    let length = limbs::significant(value);
+    let mut hash = 0xcbf29ce484222325u64;
+    let mut i = 0;
+    while i < length && i < value.len() {
+        hash = (hash ^ value[i]).wrapping_mul(0x100000001b3);
+        i += 1;
+    }
+    hash
+}
+
+/// The nanoseconds that one call takes, as the mean over a run of at least this many milliseconds.
+fn time<T, F: Fn() -> T>(milliseconds: u64, work: F) -> f64 {
+    let least = milliseconds.saturating_mul(1_000_000);
+    let mut count = 1u64;
+    loop {
+        let start = Instant::now();
+        let mut i = 0;
+        while i < count {
+            black_box(work());
+            i += 1;
+        }
+        let took = start.elapsed().as_nanos() as u64;
+        if took >= least {
+            return took as f64 / count as f64;
+        }
+        // Enough calls for a little more than the time asked, and at most a hundred times as many.
+        let wanted = (least as f64 * 1.2 / (took.max(1) as f64) * count as f64) as u64;
+        count = wanted.clamp(count.saturating_add(1), count.saturating_mul(100).max(count.saturating_add(1)));
+    }
+}
+
+/// `div::divrem`, which needs the divisor above zero: `significant` shows that it is, or it panics.
+fn divide(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    if limbs::significant(b) == 0 {
+        panic!("a zero divisor");
+    }
+    div::divrem(a, b)
+}
+
+/// One operation: its time, and the checksum of its result.
+fn run(operation: &str, n: usize, m: usize, ms: u64) -> Option<(f64, u64)> {
+    let mut random = Random { state: 0x6269676d617468 ^ ((n as u64) << 32) ^ m as u64 };
+    match operation {
+        "mul" | "div" => {
+            let a = random.number(n);
+            let b = random.number(m);
+            if operation == "mul" {
+                let r = mul::mul(&a, &b);
+                Some((time(ms, || mul::mul(black_box(&a), black_box(&b))), hash_limbs(&r)))
+            } else {
+                let (q, r) = divide(&a, &b);
+                let took = time(ms, || divide(black_box(&a), black_box(&b)));
+                Some((took, hash_limbs(&q) ^ hash_limbs(&r).rotate_left(1)))
+            }
+        }
+        "sqr" => {
+            let a = random.number(n);
+            let r = mul::sqr(&a);
+            Some((time(ms, || mul::sqr(black_box(&a))), hash_limbs(&r)))
+        }
+        _ => None,
+    }
+}
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().collect();
+    let threads: usize = arguments[1].parse().unwrap();
+    let milliseconds: u64 = arguments[2].parse().unwrap();
+    mul::set_threads(threads);
+    for line in stdin().lines() {
+        let line = line.unwrap();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let n: usize = words[1].parse().unwrap();
+        let m: usize = words[2].parse().unwrap();
+        match run(words[0], n, m, milliseconds) {
+            Some((nanoseconds, hash)) => println!("{} {n} {m} {nanoseconds:.2} {hash:x}", words[0]),
+            None => panic!("unknown operation {}", words[0]),
+        }
+    }
+}
