@@ -1,0 +1,41 @@
+-- A transform as a matrix whose parts are done by many jobs.
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌^◌, ◌%◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Cycles use Plain, sign, spin
+from Rattle.mul.specs.Forms use Form
+from Rattle.mul.specs.Grids use Twos, root_of
+from Rattle.mul.specs.Polys use power
+from Rattle.mul.specs.Residues use Alike, Whole
+from Rattle.mul.specs.States use Held, Stands
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙, ◌*◌
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use ◌≡◌
+
+-- The matrix: `rows` and `columns` are powers of two, and the jobs' parts of them fit.
+abbrev pub Shaped : (n rows columns bits width height : ℕ) → Type 0
+Shaped n rows columns bits width height =
+    (rows ≡ 2 ^ bits) × Twos rows × Twos columns × (rows N.* columns ≡ n) × (N.◌<◌ 0 width) × (N.◌<◌ 0 height)
+    × (columns % width ≡ 0) × (width % 8 ≡ 0) × (rows % height ≡ 0)
+
+-- The powers of a root of order `n`, and of its inverse.
+abbrev pub Both : (p generator n : ℕ) (roots back : List ℕ) → Type 0
+Both p generator n roots back = (g : ℚ) → Whole g → Form p generator g →
+    Stands p roots (power (root_of p g n)) × Alike p (power (root_of p g n) (n N./ 2)) (neg 𝟙)
+    × ((v : ℚ) → Whole v → Alike p (root_of p g n * v) 𝟙 → Stands p back (power v))
+
+abbrev pub Undoes : (p x : ℕ) (v : ℚ) → Type 0
+Undoes p x v = (w : ℚ) × Held p x w × Alike p (v * w) 𝟙
+
+abbrev pub Factors : (p generator n : ℕ) (negative : Bool) (root root_back weight weight_back scale : ℕ) → Type 0
+Factors p generator n negative root root_back weight weight_back scale =
+    (N.◌+◌ ((p N.- 1) N./ n N.* n) 1 ≡ p)
+    × ((g : ℚ) → Whole g → Form p generator g →
+        Held p root (root_of p g n) × Undoes p root_back (root_of p g n) × Alike p (power (root_of p g n) (n N./ 2)) (neg 𝟙)
+        × Held p weight (spin p g n negative) × Undoes p weight_back (spin p g n negative) × Alike p (power (spin p g n negative) n) (sign negative))
+    × ((u : ℚ) × Plain p scale u × Alike p (nat n * u) 𝟙)
+
+pub holds : {b : Bool} {P : Type 0} → cond b P (¬ P) → b ≡ true → P
+holds {b = true} all is = all
+holds {b = false} all is = absurd (grind is)

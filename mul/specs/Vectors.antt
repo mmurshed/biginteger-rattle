@@ -1,0 +1,386 @@
+-- The arithmetic of `lanes`, lane by lane.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Residues use Alike, Lane, Whole, multiplies, reduces, sides, whole-add, whole-sub, whole_stays, within
+from RattleFloats.Proofs.ErrorFree use Good, add_good, sub_good
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use fl, val
+from Rattle.mul.specs.Polys use alike-add, alike-neg, alike-same, alike-trans
+from Rattle.mul.specs.Forms use alike-mul
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64
+from RattleIeee.Float use canonicalize
+from native.List use get_or, length
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use nat_mono, ℚ_algebra
+from reals.Solver.Order use abs-mul, abs_nonneg
+
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub nothing : Float
+nothing = F.canonical_nan
+
+-- Lane `i` of a vector.
+abbrev pub lane : List Float → ℕ → Float
+lane v i = get_or v i nothing
+
+-- What every lane of `Lanes` has for the modulus `m`.
+abbrev pub Setting : (m : ℕ) (minus inverse rounder : List Float) → Type 0
+Setting m minus inverse rounder = (i : ℕ) → i < 4 → Lane m (lane minus i) (lane inverse i) (lane rounder i)
+
+-- `r` is a whole number like `x · y`, and small.
+abbrev pub Multiplied : (m : ℕ) (x y r : Float) → Type 0
+Multiplied m x y r =
+    Good x → Good y → Whole (val x) → Whole (val y) → abs (val x * val y) ≤ nat m * nat (2 ^ 51 N.- 2 ^ 47) →
+    Good r × Whole (val r) × Alike m (val r) (val x * val y) × (abs (val r) ≤ 1 // 2 * nat m + 1 // (2 ^ 52) * abs (val x * val y) + 𝟙)
+
+abbrev pub Reduced : (m : ℕ) (x r : Float) → Type 0
+Reduced m x r =
+    Good x → Whole (val x) → abs (val x) ≤ nat m * nat (2 ^ 51 N.- 2 ^ 46) →
+    Good r × Whole (val r) × Alike m (val r) (val x) × (abs (val r) ≤ 1 // 2 * nat m + 1 // (2 ^ 53) * abs (val x))
+
+-- ---- Lanes of a result
+
+pub lane-map : (f : Float → Float) (l : List Float) (i : ℕ) → i < length l → lane (map f l) i ≡ f (lane l i)
+lane-map f [] i h = absurd (omega h)
+lane-map f (x ∷ l) zero h = refl
+lane-map f (x ∷ l) (suc i) h = lane-map f l i (omega h)
+
+pub lane-zip : (f : Float → Float → Float) (a b : List Float) (i : ℕ) → i < length a → i < length b → lane (zip_with f a b) i ≡ f (lane a i) (lane b i)
+unfolding zip_with
+lane-zip f [] b i h k = absurd (omega h)
+lane-zip f (x ∷ a) [] i h k = absurd (omega k)
+lane-zip f (x ∷ a) (y ∷ b) zero h k = refl
+lane-zip f (x ∷ a) (y ∷ b) (suc i) h k = lane-zip f a b i (omega h) (omega k)
+
+pub lane-zip3 :
+    (f : Float → Float → Float → Float) (a b c : List Float) (i : ℕ) → i < length a → i < length b → i < length c →
+    lane (zip_with (λ (g : Float → Float) z. g z) (zip_with f a b) c) i ≡ f (lane a i) (lane b i) (lane c i)
+unfolding zip_with
+lane-zip3 f [] b c i h k j = absurd (omega h)
+lane-zip3 f (x ∷ a) [] c i h k j = absurd (omega k)
+lane-zip3 f (x ∷ a) (y ∷ b) [] i h k j = absurd (omega j)
+lane-zip3 f (x ∷ a) (y ∷ b) (z ∷ c) zero h k j = refl
+lane-zip3 f (x ∷ a) (y ∷ b) (z ∷ c) (suc i) h k j = lane-zip3 f a b c i (omega h) (omega k) (omega j)
+
+-- ---- A NaN's bits never matter
+
+pub blind-add : (x y : Float) → F.add binary64 x y ≡ F.add binary64 (canonicalize x) (canonicalize y)
+blind-add (F.nan s q p) (F.nan t r u) = refl
+blind-add (F.nan s q p) (F.inf t) = refl
+blind-add (F.nan s q p) (F.fin t m e) = refl
+blind-add (F.inf s) (F.nan t r u) = refl
+blind-add (F.inf s) (F.inf t) = refl
+blind-add (F.inf s) (F.fin t m e) = refl
+blind-add (F.fin s n d) (F.nan t r u) = refl
+blind-add (F.fin s n d) (F.inf t) = refl
+blind-add (F.fin s n d) (F.fin t m e) = refl
+
+pub blind-sub : (x y : Float) → F.sub binary64 x y ≡ F.sub binary64 (canonicalize x) (canonicalize y)
+blind-sub (F.nan s q p) (F.nan t r u) = refl
+blind-sub (F.nan s q p) (F.inf t) = refl
+blind-sub (F.nan s q p) (F.fin t m e) = refl
+blind-sub (F.inf s) (F.nan t r u) = refl
+blind-sub (F.inf s) (F.inf t) = refl
+blind-sub (F.inf s) (F.fin t m e) = refl
+blind-sub (F.fin s n d) (F.nan t r u) = refl
+blind-sub (F.fin s n d) (F.inf t) = refl
+blind-sub (F.fin s n d) (F.fin t m e) = refl
+
+pub blind-mul : (x y : Float) → F.mul binary64 x y ≡ F.mul binary64 (canonicalize x) (canonicalize y)
+blind-mul (F.nan s q p) (F.nan t r u) = refl
+blind-mul (F.nan s q p) (F.inf t) = refl
+blind-mul (F.nan s q p) (F.fin t m e) = refl
+blind-mul (F.inf s) (F.nan t r u) = refl
+blind-mul (F.inf s) (F.inf t) = refl
+blind-mul (F.inf s) (F.fin t m e) = refl
+blind-mul (F.fin s n d) (F.nan t r u) = refl
+blind-mul (F.fin s n d) (F.inf t) = refl
+blind-mul (F.fin s n d) (F.fin t m e) = refl
+
+pub blind-neg : (x : Float) → canonicalize (F.neg x) ≡ canonicalize (F.neg (canonicalize x))
+blind-neg (F.nan s q p) = refl
+blind-neg (F.inf s) = refl
+blind-neg (F.fin s n d) = refl
+
+blind-term : (x z : Float) → F.add binary64 x z ≡ F.add binary64 x (canonicalize z)
+blind-term (F.nan s q p) (F.nan t r u) = refl
+blind-term (F.inf s) (F.nan t r u) = refl
+blind-term (F.fin s n d) (F.nan t r u) = refl
+blind-term x (F.inf t) = refl
+blind-term x (F.fin t m e) = refl
+
+pub blind-fused : (x y z : Float) → F.mul_add binary64 x y z ≡ F.mul_add binary64 (canonicalize x) (canonicalize y) (canonicalize z)
+blind-fused (F.nan s q p) y z = refl
+blind-fused (F.inf s) (F.nan t r u) z = refl
+blind-fused (F.inf s) (F.inf t) z = blind-term (F.mul binary64 (F.inf s) (F.inf t)) z
+blind-fused (F.inf s) (F.fin t m e) z = blind-term (F.mul binary64 (F.inf s) (F.fin t m e)) z
+blind-fused (F.fin s n d) (F.nan t r u) z = refl
+blind-fused (F.fin s n d) (F.inf t) z = blind-term (F.mul binary64 (F.fin s n d) (F.inf t)) z
+blind-fused (F.fin s n d) (F.fin t m e) (F.nan v w u) = refl
+blind-fused (F.fin s n d) (F.fin t m e) (F.inf v) = refl
+blind-fused (F.fin s n d) (F.fin t m e) (F.fin v w u) = refl
+
+-- `x` and `y` are the same but for a NaN's bits.
+abbrev pub Same : Float → Float → Type 0
+Same x y = canonicalize x ≡ canonicalize y
+
+canon-twice : (x : Float) → canonicalize (canonicalize x) ≡ canonicalize x
+canon-twice (F.nan s q p) = refl
+canon-twice (F.inf s) = refl
+canon-twice (F.fin s m e) = refl
+
+-- What a step of the code gives, as it is stated.
+pub given : (x y : Float) → canonicalize x ≡ y → Same x y
+given x y is = sym (canon-twice x) ∙ ap canonicalize is
+
+pub fused-same : (x x' y y' z z' : Float) → Same x x' → Same y y' → Same z z' → F.mul_add binary64 x y z ≡ F.mul_add binary64 x' y' z'
+fused-same x x' y y' z z' p q r =
+    blind-fused x y z ∙ ap (λ t. F.mul_add binary64 t (canonicalize y) (canonicalize z)) p ∙ ap (λ t. F.mul_add binary64 (canonicalize x') t (canonicalize z)) q
+    ∙ ap (λ t. F.mul_add binary64 (canonicalize x') (canonicalize y') t) r ∙ sym (blind-fused x' y' z')
+
+pub add-same : (x x' y y' : Float) → Same x x' → Same y y' → F.add binary64 x y ≡ F.add binary64 x' y'
+add-same x x' y y' p q =
+    blind-add x y ∙ ap (λ t. F.add binary64 t (canonicalize y)) p ∙ ap (λ t. F.add binary64 (canonicalize x') t) q ∙ sym (blind-add x' y')
+
+pub sub-same : (x x' y y' : Float) → Same x x' → Same y y' → F.sub binary64 x y ≡ F.sub binary64 x' y'
+sub-same x x' y y' p q =
+    blind-sub x y ∙ ap (λ t. F.sub binary64 t (canonicalize y)) p ∙ ap (λ t. F.sub binary64 (canonicalize x') t) q ∙ sym (blind-sub x' y')
+
+neg-same : (x x' : Float) → Same x x' → Same (F.neg x) (F.neg x')
+neg-same x x' p = blind-neg x ∙ ap (λ t. canonicalize (F.neg t)) p ∙ sym (blind-neg x')
+
+-- A finite number has no such bits.
+pub settled : (r x : Float) → canonicalize r ≡ x → Good x → r ≡ x
+settled (F.nan s q p) x is good = absurd (subst Good (sym is) good).0
+settled (F.inf s) x is good = absurd (subst Good (sym is) good).0
+settled (F.fin s m e) x is good = is
+
+pub mul-lane :
+    (m : ℕ) (minus inverse rounder x y h n low t q r1 r : Float) → Lane m minus inverse rounder →
+    canonicalize h ≡ F.mul binary64 x y → n ≡ F.neg h → canonicalize low ≡ F.mul_add binary64 x y n →
+    canonicalize t ≡ F.mul_add binary64 h inverse rounder → canonicalize q ≡ F.sub binary64 t rounder →
+    canonicalize r1 ≡ F.mul_add binary64 q minus h → canonicalize r ≡ F.add binary64 r1 low → Multiplied m x y r
+mul-lane m minus inverse rounder x y h n low t q r1 r set is-h is-n is-low is-t is-q is-r1 is-r X Y wx wy small =
+    let H = given h _ is-h in
+    let N = ap canonicalize is-n ∙ neg-same h _ H in
+    let L = given low _ (is-low ∙ fused-same x x y y n _ refl refl N) in
+    let T = given t _ (is-t ∙ fused-same h _ inverse inverse rounder rounder H refl refl) in
+    let Q = given q _ (is-q ∙ sub-same t _ rounder rounder T refl) in
+    let R1 = given r1 _ (is-r1 ∙ fused-same q _ minus minus h _ Q refl H) in
+    let all = multiplies m minus inverse rounder x y set X Y wx wy small in
+    let same = settled r _ (is-r ∙ add-same r1 _ low _ R1 L) all.0 in
+    subst (λ (z : Float). Good z × Whole (val z) × Alike m (val z) (val x * val y) × (abs (val z) ≤ 1 // 2 * nat m + 1 // (2 ^ 52) * abs (val x * val y) + 𝟙)) (sym same) all
+
+pub reduce-lane :
+    (m : ℕ) (minus inverse rounder x t q r : Float) → Lane m minus inverse rounder →
+    canonicalize t ≡ F.mul_add binary64 x inverse rounder → canonicalize q ≡ F.sub binary64 t rounder →
+    canonicalize r ≡ F.mul_add binary64 q minus x → Reduced m x r
+reduce-lane m minus inverse rounder x t q r set is-t is-q is-r X wx small =
+    let T = given t _ is-t in
+    let Q = given q _ (is-q ∙ sub-same t _ rounder rounder T refl) in
+    let all = reduces m minus inverse rounder x set X wx small in
+    let same = settled r _ (is-r ∙ fused-same q _ minus minus x x Q refl refl) all.0 in
+    subst (λ (z : Float). Good z × Whole (val z) × Alike m (val z) (val x) × (abs (val z) ≤ 1 // 2 * nat m + 1 // (2 ^ 53) * abs (val x))) (sym same) all
+
+-- ---- The same from whole vectors
+
+pub each-mapped : (r l : List Float) (i : ℕ) → i < length r → map canonicalize r ≡ l → canonicalize (lane r i) ≡ lane l i
+each-mapped r l i h is = sym (lane-map canonicalize r i h) ∙ ap (λ (t : List Float). lane t i) is
+
+pub each-zipped :
+    (f : Float → Float → Float) (a b r : List Float) (i : ℕ) → length a ≡ 4 → length b ≡ 4 → length r ≡ 4 → i < 4 →
+    map canonicalize r ≡ zip_with f a b → canonicalize (lane r i) ≡ f (lane a i) (lane b i)
+each-zipped f a b r i la lb lr h is = each-mapped r _ i (omega (h, lr)) is ∙ lane-zip f a b i (omega (h, la)) (omega (h, lb))
+
+pub each-fused :
+    (f : Float → Float → Float → Float) (a b c r : List Float) (i : ℕ) → length a ≡ 4 → length b ≡ 4 → length c ≡ 4 → length r ≡ 4 → i < 4 →
+    map canonicalize r ≡ zip_with (λ (g : Float → Float) z. g z) (zip_with f a b) c → canonicalize (lane r i) ≡ f (lane a i) (lane b i) (lane c i)
+each-fused f a b c r i la lb lc lr h is =
+    each-mapped r _ i (omega (h, lr)) is ∙ lane-zip3 f a b c i (omega (h, la)) (omega (h, lb)) (omega (h, lc))
+
+-- ---- Sizes
+
+-- `x` is a whole number like `v`, of size at most `b` in units of the modulus.
+abbrev pub Near : (m : ℕ) (b : ℚ) (x : Float) (v : ℚ) → Type 0
+Near m b x v = Good x × Whole (val x) × Alike m (val x) v × (abs (val x) ≤ b * nat m)
+
+-- What the sizes of the modulus give.
+unfoldable pub Bounded : (m : ℕ) → Type 0
+Bounded m = (nat m ≤ nat (956 N.* 2 ^ 40)) × (nat (2 ^ 49) ≤ nat m)
+
+pub bounded : (m : ℕ) (minus inverse rounder : Float) → Lane m minus inverse rounder → Bounded m
+unfolding Bounded
+bounded m minus inverse rounder set = (nat_mono _ _ set.size, nat_mono _ _ set.least)
+
+pub near-same : (m : ℕ) (b : ℚ) (x : Float) (v w : ℚ) → Alike m v w → Near m b x v → Near m b x w
+near-same m b x v w is (good , whole , like , size) = (good, whole, alike-trans m _ _ _ like is, size)
+
+pub near-more : (m : ℕ) (b c : ℚ) (x : Float) (v : ℚ) → b ≤ c → 𝟘 ≤ nat m → Near m b x v → Near m c x v
+near-more m b c x v le positive (good , whole , like , size) = (good, whole, like, lin (size & le ✕ positive) (reify atom) unfold follows in tt)
+
+pub near-mul :
+    (m : ℕ) (minus inverse rounder x y r : Float) (b c d v w : ℚ) → Lane m minus inverse rounder → 𝟘 ≤ b → 𝟘 ≤ c → b * c ≤ 2005 // 1000 →
+    1 // 2 + 15 // 64 * (b * c) + 1 // 1000 ≤ d → Whole w → Multiplied m x y r → Near m b x v → Near m c y w → Near m d r (v * w)
+unfolding Bounded
+near-mul m minus inverse rounder x y r b c d v w set hb hc most fits hw step (X , wx , lx , sx) (Y , wy , ly , sy) =
+    let (top, least) = bounded m minus inverse rounder set in
+    let M = nat m in
+    let some : 𝟘 ≤ M = lin least (reify atom) unfold follows in tt in
+    let rest : abs (val x) * abs (val y) ≤ (b * M) * (c * M) =
+        lin (sx ✕ abs_nonneg ℚ_algebra (val y) & hb ✕ some ✕ sy) (reify atom) unfold follows in tt in
+    let size : abs (val x * val y) ≤ (b * c) * (nat (956 N.* 2 ^ 40) * M) =
+        lin (abs-mul ℚ_algebra (val x) (val y) & rest & hb ✕ hc ✕ some ✕ top) (reify atom) unfold follows in tt in
+    let small : abs (val x * val y) ≤ M * nat (2 ^ 51 N.- 2 ^ 47) = lin (size & most ✕ some & least) (reify atom) unfold follows in tt in
+    let (R, wr, lr, sr) = step X Y wx wy small in
+    (R, wr, alike-trans m _ _ _ lr (alike-mul m _ _ _ _ wx hw lx ly),
+      lin (sr & size & fits ✕ some & least & hb ✕ hc ✕ some) (reify atom) unfold follows in tt)
+
+pub near-reduce :
+    (m : ℕ) (minus inverse rounder x r : Float) (b d v : ℚ) → Lane m minus inverse rounder → b ≤ nat 8 → 1 // 2 + 1 // 1000 ≤ d →
+    Reduced m x r → Near m b x v → Near m d r v
+unfolding Bounded
+near-reduce m minus inverse rounder x r b d v set most fits step (X , wx , lx , sx) =
+    let (top, least) = bounded m minus inverse rounder set in
+    let M = nat m in
+    let some : 𝟘 ≤ M = lin least (reify atom) unfold follows in tt in
+    let size : abs (val x) ≤ nat 8 * M = lin (sx & most ✕ some) (reify atom) unfold follows in tt in
+    let (R, wr, lr, sr) = step X wx (lin (size & least) (reify atom) unfold follows in tt) in
+    (R, wr, alike-trans m _ _ _ lr lx, lin (sr & size & fits ✕ some & some) (reify atom) unfold follows in tt)
+
+pub near-add :
+    (m : ℕ) (minus inverse rounder x y r : Float) (b c d v w : ℚ) → Lane m minus inverse rounder → b + c ≤ d → d ≤ nat 8 →
+    canonicalize r ≡ F.add binary64 x y → Near m b x v → Near m c y w → Near m d r (v + w)
+unfolding Bounded
+near-add m minus inverse rounder x y r b c d v w set fits most is (X , wx , lx , sx) (Y , wy , ly , sy) =
+    let (top, least) = bounded m minus inverse rounder set in
+    let M = nat m in
+    let some : 𝟘 ≤ M = lin least (reify atom) unfold follows in tt in
+    let (xu, xd) = sides (val x) in
+    let (yu, yd) = sides (val y) in
+    let size : abs (val x + val y) ≤ d * M = within _ _
+        (lin (xu & yu & sx & sy & fits ✕ some) (reify atom) unfold follows in tt) (lin (xd & yd & sx & sy & fits ✕ some) (reify atom) unfold follows in tt) in
+    let small : abs (val x + val y) ≤ nat 8 * nat (956 N.* 2 ^ 40) = lin (size & most ✕ some & top) (reify atom) unfold follows in tt in
+    let whole = whole-add _ _ wx wy in
+    let (R, value) = add_good x y X Y (lin small (reify atom) unfold follows in tt) in
+    let exact = value ∙ whole_stays _ whole (lin small (reify atom) unfold follows in tt) in
+    let same = settled r _ is R in
+    subst (λ (z : Float). Near m d z (v + w)) (sym same)
+      (R, subst Whole (sym exact) whole, subst (λ (t : ℚ). Alike m t (v + w)) (sym exact) (alike-add m _ _ _ _ lx ly), subst (λ (t : ℚ). abs t ≤ d * M) (sym exact) size)
+
+pub near-sub :
+    (m : ℕ) (minus inverse rounder x y r : Float) (b c d v w : ℚ) → Lane m minus inverse rounder → b + c ≤ d → d ≤ nat 8 →
+    canonicalize r ≡ F.sub binary64 x y → Near m b x v → Near m c y w → Near m d r (v - w)
+unfolding Bounded
+near-sub m minus inverse rounder x y r b c d v w set fits most is (X , wx , lx , sx) (Y , wy , ly , sy) =
+    let (top, least) = bounded m minus inverse rounder set in
+    let M = nat m in
+    let some : 𝟘 ≤ M = lin least (reify atom) unfold follows in tt in
+    let (xu, xd) = sides (val x) in
+    let (yu, yd) = sides (val y) in
+    let size : abs (val x - val y) ≤ d * M = within _ _
+        (lin (xu & yd & sx & sy & fits ✕ some) (reify atom) unfold follows in tt) (lin (xd & yu & sx & sy & fits ✕ some) (reify atom) unfold follows in tt) in
+    let small : abs (val x - val y) ≤ nat 8 * nat (956 N.* 2 ^ 40) = lin (size & most ✕ some & top) (reify atom) unfold follows in tt in
+    let whole = whole-sub _ _ wx wy in
+    let (R, value) = sub_good x y X Y (lin small (reify atom) unfold follows in tt) in
+    let exact = value ∙ whole_stays _ whole (lin small (reify atom) unfold follows in tt) in
+    let same = settled r _ is R in
+    let like = alike-trans m _ _ _ (alike-same m _ _ (difference (val x) (val y)))
+        (alike-trans m _ _ _ (alike-add m _ _ _ _ lx (alike-neg m _ _ ly)) (alike-same m _ _ (sym (difference v w)))) in
+    subst (λ (z : Float). Near m d z (v - w)) (sym same)
+      (R, subst Whole (sym exact) whole, subst (λ (t : ℚ). Alike m t (v - w)) (sym exact) like, subst (λ (t : ℚ). abs t ≤ d * M) (sym exact) size)
+  where
+    difference : (a b : ℚ) → a - b ≡ a + neg b
+    difference a b = ring (reify atom) unfold alike in tt
+
+-- ---- A vector, lane by lane
+
+abbrev pub Vector : (m : ℕ) (b : ℚ) (x : List Float) (v : ℕ → ℚ) → Type 0
+Vector m b x v = (i : ℕ) → i < 4 → Near m b (lane x i) (v i)
+
+-- How large a root may be, a value on its way forward and one on its way back.
+abbrev pub root_size : ℚ
+root_size = 501 // 1000
+
+abbrev pub split_size : ℚ
+split_size = 11 // 5
+
+-- ---- Whole vectors
+
+pub vector-mul :
+    (m : ℕ) (minus inverse rounder x y r : List Float) (b c d : ℚ) (v w : ℕ → ℚ) → Setting m minus inverse rounder → 𝟘 ≤ b → 𝟘 ≤ c → b * c ≤ 2005 // 1000 →
+    1 // 2 + 15 // 64 * (b * c) + 1 // 1000 ≤ d → ((i : ℕ) → i < 4 → Whole (w i)) → ((i : ℕ) → i < 4 → Multiplied m (lane x i) (lane y i) (lane r i)) →
+    Vector m b x v → Vector m c y w → Vector m d r (λ i. w i * v i)
+vector-mul m minus inverse rounder x y r b c d v w set hb hc most fits hw step hx hy i h =
+    near-same m d (lane r i) (v i * w i) (w i * v i) (alike-same m _ _ (turned (v i) (w i)))
+      (near-mul m (lane minus i) (lane inverse i) (lane rounder i) (lane x i) (lane y i) (lane r i) b c d (v i) (w i) (set i h) hb hc most fits (hw i h) (step i h) (hx i h) (hy i h))
+  where
+    turned : (a b : ℚ) → a * b ≡ b * a
+    turned a b = ring (reify atom) unfold alike in tt
+
+pub vector-reduce :
+    (m : ℕ) (minus inverse rounder x r : List Float) (b d : ℚ) (v : ℕ → ℚ) → Setting m minus inverse rounder → b ≤ nat 8 → 1 // 2 + 1 // 1000 ≤ d →
+    ((i : ℕ) → i < 4 → Reduced m (lane x i) (lane r i)) → Vector m b x v → Vector m d r v
+vector-reduce m minus inverse rounder x r b d v set most fits step hx i h =
+    near-reduce m (lane minus i) (lane inverse i) (lane rounder i) (lane x i) (lane r i) b d (v i) (set i h) most fits (step i h) (hx i h)
+
+pub vector-add :
+    (m : ℕ) (minus inverse rounder x y r : List Float) (b c d : ℚ) (v w : ℕ → ℚ) → Setting m minus inverse rounder → b + c ≤ d → d ≤ nat 8 →
+    length x ≡ 4 → length y ≡ 4 → length r ≡ 4 → map canonicalize r ≡ zip_with (F.add binary64) x y →
+    Vector m b x v → Vector m c y w → Vector m d r (λ i. v i + w i)
+vector-add m minus inverse rounder x y r b c d v w set fits most lx ly lr is hx hy i h =
+    near-add m (lane minus i) (lane inverse i) (lane rounder i) (lane x i) (lane y i) (lane r i) b c d (v i) (w i) (set i h) fits most
+      (each-zipped _ x y r i lx ly lr h is) (hx i h) (hy i h)
+
+pub vector-sub :
+    (m : ℕ) (minus inverse rounder x y r : List Float) (b c d : ℚ) (v w : ℕ → ℚ) → Setting m minus inverse rounder → b + c ≤ d → d ≤ nat 8 →
+    length x ≡ 4 → length y ≡ 4 → length r ≡ 4 → map canonicalize r ≡ zip_with (F.sub binary64) x y →
+    Vector m b x v → Vector m c y w → Vector m d r (λ i. v i - w i)
+vector-sub m minus inverse rounder x y r b c d v w set fits most lx ly lr is hx hy i h =
+    near-sub m (lane minus i) (lane inverse i) (lane rounder i) (lane x i) (lane y i) (lane r i) b c d (v i) (w i) (set i h) fits most
+      (each-zipped _ x y r i lx ly lr h is) (hx i h) (hy i h)
+
+-- ---- `Lanes::split` and `Lanes::join`
+
+abbrev pub join_size : ℚ
+join_size = 𝟙
+
+mod _
+    (m : ℕ) (minus inverse rounder : List Float) (set : Setting m minus inverse rounder) where
+
+  -- A product with a root.
+  pub by-root :
+      (x y r : List Float) (b d : ℚ) (v w : ℕ → ℚ) → 𝟘 ≤ b → b ≤ nat 4 → 1 // 2 + 15 // 64 * (b * root_size) + 1 // 1000 ≤ d → ((i : ℕ) → i < 4 → Whole (w i)) →
+      ((i : ℕ) → i < 4 → Multiplied m (lane x i) (lane y i) (lane r i)) → Vector m b x v → Vector m root_size y w → Vector m d r (λ i. w i * v i)
+  by-root x y r b d v w hb most fits hw step hx hy =
+      vector-mul m minus inverse rounder x y r b root_size d v w set hb (lin tt (reify atom) unfold follows in tt) (lin most (reify atom) unfold follows in tt) fits hw step hx hy
+
+  pub plus :
+      (x y r : List Float) (b c d : ℚ) (v w : ℕ → ℚ) → b + c ≤ d → d ≤ nat 8 → length x ≡ 4 → length y ≡ 4 → length r ≡ 4 →
+      map canonicalize r ≡ zip_with (F.add binary64) x y → Vector m b x v → Vector m c y w → Vector m d r (λ i. v i + w i)
+  plus x y r b c d v w = vector-add m minus inverse rounder x y r b c d v w set
+
+  pub less :
+      (x y r : List Float) (b c d : ℚ) (v w : ℕ → ℚ) → b + c ≤ d → d ≤ nat 8 → length x ≡ 4 → length y ≡ 4 → length r ≡ 4 →
+      map canonicalize r ≡ zip_with (F.sub binary64) x y → Vector m b x v → Vector m c y w → Vector m d r (λ i. v i - w i)
+  less x y r b c d v w = vector-sub m minus inverse rounder x y r b c d v w set
+
+  pub lessened :
+      (x r : List Float) (b : ℚ) (v : ℕ → ℚ) → b ≤ nat 8 → ((i : ℕ) → i < 4 → Reduced m (lane x i) (lane r i)) → Vector m b x v → Vector m root_size r v
+  lessened x r b v most = vector-reduce m minus inverse rounder x r b root_size v set most (lin tt (reify atom) unfold follows in tt)
+
+  pub lowered :
+      (x r : List Float) (b d : ℚ) (v : ℕ → ℚ) → b ≤ nat 8 → 1 // 2 + 1 // 1000 ≤ d → ((i : ℕ) → i < 4 → Reduced m (lane x i) (lane r i)) →
+      Vector m b x v → Vector m d r v
+  lowered x r b d v = vector-reduce m minus inverse rounder x r b d v set
+
+-- ---- A slice of vectors, whose entry `4i + j` is lane `j` of vector `i`
+
+abbrev pub vector : List (List Float) → ℕ → List Float
+vector x i = get_or x i []
+
+abbrev pub Bears : (m : ℕ) (b : ℚ) (x : List (List Float)) (f : ℕ → ℚ) → Type 0
+Bears m b x f = (i j : ℕ) → i < length x → j < 4 → Near m b (lane (vector x i) j) (f (4 N.* i N.+ j))
+

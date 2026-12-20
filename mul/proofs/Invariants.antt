@@ -1,11 +1,46 @@
 -- The invariants are the hypotheses of the laws in `specs/`.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, ⊤
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌*◌, ◌+◌, ◌≤◌
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.bigspec.specs use radix, value
-from Rattle.mul.crate.given {𝓁} use karatsuba-unbalanced-given, toom3-div_exact_3-given
-from native.List use drop, length, take
+from Rattle.mul.crate.given {𝓁} use karatsuba-unbalanced-given, lanes-impl-Transform-backward-given, lanes-roots-given, lanes-plan-given, parallel-impl-Part-rows_product-given, lanes-combine-given, lanes-residues-given, lanes-transforms_for-given, lanes-impl-Transform-recover-given, lanes-total-given, lanes-impl-Transform-pieces-given, lanes-fold-given, lanes-unfold-given, lanes-impl-Transform-products-given, lanes-impl-Transform-forward-given, lanes-join_leaves-given, lanes-join_level-given, lanes-join_node-given, lanes-join_once-given, lanes-split_once-given, lanes-split_leaves-given, lanes-split_level-given, lanes-split_node-given, ntt-impl-Field-backward-given, ntt-impl-Field-forward-given, ntt-impl-Field-join-given, ntt-impl-Field-new-given, ntt-impl-Field-part-given, ntt-impl-Field-product-given, ntt-impl-Garner-combine-given, ntt-impl-Field-mul_each-given, ntt-impl-Field-square_each-given, ntt-impl-Field-leave_each-given, ntt-impl-Field-folded-given, ntt-impl-Field-columns-given, ntt-impl-Field-transform-given, ntt-impl-Field-transform_back-given, ntt-gather-given, ntt-impl-Field-roots-given, ntt-impl-Field-turn-given, ntt-reversed-given, ntt-scatter-given, ntt-impl-Field-power-given, toom3-div_exact_3-given
+from Rattle.mul.specs.Field use Same
+from Rattle.mul.specs.Forms use Powering
+from Rattle.mul.specs.Residues use Alike, Whole
+from Rattle.mul.specs.Stages use Wholes, level, stage
+from Rattle.mul.specs.States use Held, Partly, Stands
+from Rattle.mul.specs.Grids use Gathering, Grid, Scattering, by_column, root_of
+from Rattle.mul.specs.Cycles use Leaving, Plain, factor, sign
+from Rattle.mul.specs.Folds use coefficients, folds, product_of
+from Rattle.mul.specs.Garner use Filled, prime_at, summed_to
+from Rattle.mul.specs.Grids use Twos
+from Rattle.mul.specs.Rows use ColumnsDone, Job, RowsDone
+from Rattle.mul.specs.Forms use Form
+from Rattle.mul.specs.Matrix use turned
+from Rattle.mul.specs.Polys use power
+from Rattle.mul.specs.Pointwise use other_of
+from Rattle.mul.specs.Tables use Turned, tree
+from Rattle.mul.specs.Joined use Down, Given, Up, Within
+from Rattle.mul.specs.Planning use Doubling, Enough, Planning
+from Rattle.mul.specs.Passage use Spreading, Taking
+from Rattle.mul.specs.Crossings use Carried, Primed, Summed, Under
+from Rattle.mul.specs.Plans use Blank
+from Rattle.mul.specs.Pieces use Backwards, Convolves, Forwards, Pieced, Served, offset
+from Rattle.mul.specs.Halves use Halves, Pair
+from Rattle.mul.specs.Layers use Inverse, Table, Upto, layer, leaves
+from Rattle.mul.specs.Trees use Roots, red
+from Rattle.mul.specs.Slices use Quad, four, join_of, split_of
+from Rattle.mul.specs.Vectors use Vector, Bears, Near, Setting, join_size, root_size, split_size
+from RattleFloats.Ieee use Float
+from native.List use get_elem?, drop, get_or, length, take
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙
+use reals.Rational.Rat as Q
+from std.Bool use false
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use some
 from std.Path use ◌≡◌
 
 abbrev pub karatsuba-unbalanced : karatsuba-unbalanced-given
@@ -21,4 +56,468 @@ toom3-div_exact_3 = record {
       × (length now.r.old ≡ length now.args.r.old)
       × (drop now.i now.r.old ≡ drop now.i now.args.r.old)
       × (3 * value (take now.i now.r.old) ≡ value (take now.i now.args.r.old) + now.borrow * radix now.i);
+}
+
+abbrev pub ntt-impl-Field-new : ntt-impl-Field-new-given
+ntt-impl-Field-new = record {
+  loop-step = λ now. ⊤;
+  loop-bit = λ now. (now.bit ≤ 64) × (now.square < now.args.prime) × Same now.args.prime now.square (2 ^ 64 * 2 ^ now.bit);
+}
+
+abbrev pub ntt-impl-Field-power : ntt-impl-Field-power-given
+ntt-impl-Field-power = record {
+  loop-left = λ now.
+      let p = now.args.self.now.prime in
+      now.args.base < p →
+      (now.result < p) × (now.factor < p)
+      × ((v : ℚ) → Whole v → Form p now.args.base v → Powering p now.result now.factor now.left now.args.exponent v);
+}
+
+abbrev pub ntt-impl-Field-part : ntt-impl-Field-part-given
+ntt-impl-Field-part = record {
+  loop-j = λ now.
+      let p = now.args.self.now.prime in
+      (length now.low.old ≡ length now.args.low.old) × (now.j ≤ length now.args.low.old) × (now.j < length now.args.low.old → now.k ≡ now.j * now.args.stride)
+      × ((f g r : ℕ → ℚ) → Stands p now.args.low.old f → Stands p now.args.high.old g → Stands p now.args.roots.now r →
+          Partly p now.low.old f (λ i. Q.◌+◌ (f i) (g i)) now.j
+          × Partly p now.high.old g (λ i. Q.◌*◌ (Q.◌-◌ (f i) (g i)) (r (i * now.args.stride))) now.j);
+}
+
+abbrev pub ntt-impl-Field-join : ntt-impl-Field-join-given
+ntt-impl-Field-join = record {
+  loop-j = λ now.
+      let p = now.args.self.now.prime in
+      (length now.low.old ≡ length now.args.low.old) × (now.j ≤ length now.args.low.old) × (now.j < length now.args.low.old → now.k ≡ now.j * now.args.stride)
+      × ((f g r : ℕ → ℚ) → Stands p now.args.low.old f → Stands p now.args.high.old g → Stands p now.args.roots.now r →
+          Partly p now.low.old f (λ i. Q.◌+◌ (f i) (Q.◌*◌ (g i) (r (i * now.args.stride)))) now.j
+          × Partly p now.high.old g (λ i. Q.◌-◌ (f i) (Q.◌*◌ (g i) (r (i * now.args.stride)))) now.j);
+}
+
+abbrev pub ntt-impl-Field-forward : ntt-impl-Field-forward-given
+ntt-impl-Field-forward = record {
+  loop-half = λ now.
+      let p = now.args.self.now.prime in
+      let n = length now.args.x.old in
+      (length now.x.old ≡ n)
+      × ((d : ℕ) × (now.stride ≡ 2 ^ d) × (((e : ℕ) × (now.half ≡ 2 ^ e) × (2 ^ e * 2 ^ d * 2 ≡ n)) ⊎ ((now.half ≡ 0) × (2 ^ d ≡ n)))
+        × ((w : ℚ) (f : ℕ → ℚ) → Whole w → Wholes f → Stands p now.args.x.old f → Stands p now.args.roots.now (power w) →
+            Stands p now.x.old (stage d (n / 2) w f)));
+  loop-start = λ now.
+      let p = now.args.self.now.prime in
+      (length now.x.old ≡ length now.args.x.old)
+      × ((c : ℕ) × (now.start ≡ c * (2 * now.half)))
+      × ((w : ℚ) (f : ℕ → ℚ) → Whole w → Wholes f → Stands p now.x-initial.old f → Stands p now.args.roots.now (power w) →
+          Partly p now.x.old f (level now.half (power w now.stride) f) now.start);
+}
+
+abbrev pub ntt-impl-Field-backward : ntt-impl-Field-backward-given
+ntt-impl-Field-backward = record {
+  loop-half = λ now.
+      let p = now.args.self.now.prime in
+      let n = length now.args.x.old in
+      (length now.x.old ≡ n)
+      × ((d : ℕ) × (now.half * 2 ^ d ≡ n) × ((1 ≤ d) → 2 * now.stride ≡ 2 ^ d)
+        × ((k : ℕ) (w v : ℚ) (f : ℕ → ℚ) → n ≡ 2 ^ k → Whole w → Whole v → Wholes f → Alike p (Q.◌*◌ w v) 𝟙 →
+            Stands p now.args.x.old (stage k (n / 2) w f) → Stands p now.args.roots.now (power v) →
+            Stands p now.x.old (λ i. Q.◌*◌ (nat now.half) (stage d (n / 2) w f i))));
+  loop-start = λ now.
+      let p = now.args.self.now.prime in
+      (length now.x.old ≡ length now.args.x.old)
+      × ((c : ℕ) × (now.start ≡ c * (2 * now.half)))
+      × ((w v : ℚ) (f : ℕ → ℚ) → Whole w → Whole v → Wholes f → Alike p (Q.◌*◌ w v) 𝟙 →
+          Stands p now.x-initial.old (λ i. Q.◌*◌ (nat now.half) (level now.half (power w now.stride) f i)) → Stands p now.args.roots.now (power v) →
+          Partly p now.x.old (λ i. Q.◌*◌ (nat now.half) (level now.half (power w now.stride) f i)) (λ i. Q.◌*◌ (nat (2 * now.half)) (f i)) now.start);
+}
+
+abbrev pub ntt-reversed : ntt-reversed-given
+ntt-reversed = record {
+  loop-bit = λ now.
+      (more : ℕ) × (now.bit + more ≡ now.args.bits) × (now.result * 2 ^ more + turned more now.left ≡ turned now.args.bits now.args.value);
+}
+
+abbrev pub ntt-gather : ntt-gather-given
+ntt-gather = record {
+  loop-row = λ now.
+      (length now.together.old ≡ length now.args.together.old)
+      × Gathering now.args.x.now now.together.old now.args.rows now.args.columns now.args.first now.args.count now.row 0;
+  loop-j = λ now.
+      (length now.together.old ≡ length now.args.together.old)
+      × Gathering now.args.x.now now.together.old now.args.rows now.args.columns now.args.first now.args.count now.row now.j;
+}
+
+abbrev pub ntt-scatter : ntt-scatter-given
+ntt-scatter = record {
+  loop-row = λ now.
+      (length now.x.old ≡ length now.args.x.old)
+      × Scattering now.args.x.old now.args.together.now now.x.old now.args.rows now.args.columns now.args.first now.args.count now.row 0;
+  loop-j = λ now.
+      (length now.x.old ≡ length now.args.x.old)
+      × Scattering now.args.x.old now.args.together.now now.x.old now.args.rows now.args.columns now.args.first now.args.count now.row now.j;
+}
+
+abbrev pub ntt-impl-Field-turn : ntt-impl-Field-turn-given
+ntt-impl-Field-turn = record {
+  loop-i = λ now.
+      let p = now.args.self.now.prime in
+      (length now.entries.old ≡ length now.args.entries.old)
+      × ((v : ℚ) (f : ℕ → ℚ) → Held p now.args.ratio v → Stands p now.args.entries.old f →
+          Held p now.factor (power v now.i) × Partly p now.entries.old f (λ i. Q.◌*◌ (f i) (power v i)) now.i);
+}
+
+abbrev pub ntt-impl-Field-roots : ntt-impl-Field-roots-given
+ntt-impl-Field-roots = record {
+  loop-i = λ now.
+      let p = now.args.self.now.prime in
+      (now.i ≤ now.args.n / 2) × (length now.powers ≡ now.i)
+      × ((v : ℚ) → Held p now.root v → Held p now.power (power v now.i) × Stands p now.powers (power v));
+}
+
+abbrev pub ntt-impl-Field-columns : ntt-impl-Field-columns-given
+ntt-impl-Field-columns = record {
+  loop-first = λ now.
+      let field = now.args.self.now in
+      (length now.x.old ≡ length now.args.x.old) × (length now.together ≡ 8 * now.args.rows)
+      × ((U V : ℕ → ℕ → ℚ) → Job field.prime field.generator now.args.back now.args.rows U V →
+          Grid field.prime now.args.x.old now.args.rows now.args.columns U →
+          ColumnsDone field.prime now.x.old now.args.rows now.args.columns U V now.first);
+  loop-j = λ now.
+      let field = now.args.self.now in
+      (length now.together ≡ 8 * now.args.rows)
+      × ((U V : ℕ → ℕ → ℚ) → Job field.prime field.generator now.args.back now.args.rows U V →
+          Grid field.prime now.together-initial now.count now.args.rows (λ j r. U r (now.first + j)) →
+          RowsDone field.prime now.together now.count now.args.rows (λ j r. U r (now.first + j)) (λ j r. V r (now.first + j)) now.j);
+}
+
+-- Each row of the matrix goes from the columns' transform to the whole one.
+abbrev pub ntt-impl-Field-transform : ntt-impl-Field-transform-given
+ntt-impl-Field-transform = record {
+  loop-row = λ now.
+      let field = now.args.self.now in
+      let p = field.prime in
+      let n = length now.args.x.old in
+      (length now.x.old ≡ n)
+      × ((k : ℕ) (g : ℚ) (f : ℕ → ℚ) → n ≡ 2 ^ k → Whole g → Form p field.generator g → Wholes f → Stands p now.args.x.old f →
+          RowsDone p now.x.old now.rows now.columns (by_column p now.row_bits now.rows g (λ r c. f (r * now.columns + c)))
+            (λ r c. stage k (n / 2) (root_of p g n) f (r * now.columns + c)) now.row);
+}
+
+abbrev pub ntt-impl-Field-transform_back : ntt-impl-Field-transform_back-given
+ntt-impl-Field-transform_back = record {
+  loop-row = λ now.
+      let field = now.args.self.now in
+      let p = field.prime in
+      let n = length now.args.x.old in
+      (length now.x.old ≡ n)
+      × ((k : ℕ) (g : ℚ) (f : ℕ → ℚ) → n ≡ 2 ^ k → Whole g → Form p field.generator g → Wholes f →
+          Stands p now.args.x.old (stage k (n / 2) (root_of p g n) f) →
+          RowsDone p now.x.old now.rows now.columns (λ r c. stage k (n / 2) (root_of p g n) f (r * now.columns + c))
+            (λ r c. Q.◌*◌ (nat now.columns) (by_column p now.row_bits now.rows g (λ r' c'. f (r' * now.columns + c')) r c)) now.row);
+}
+
+abbrev pub ntt-impl-Field-mul_each : ntt-impl-Field-mul_each-given
+ntt-impl-Field-mul_each = record {
+  loop-i = λ now.
+      let p = now.args.self.now.prime in
+      (length now.x.old ≡ length now.args.x.old)
+      × ((f g : ℕ → ℚ) → length now.args.x.old ≤ length now.args.y.now → Stands p now.args.x.old f → Stands p now.args.y.now g →
+          Partly p now.x.old f (λ i. Q.◌*◌ (f i) (g i)) now.i);
+}
+
+abbrev pub ntt-impl-Field-square_each : ntt-impl-Field-square_each-given
+ntt-impl-Field-square_each = record {
+  loop-i = λ now.
+      let p = now.args.self.now.prime in
+      (length now.x.old ≡ length now.args.x.old)
+      × ((f : ℕ → ℚ) → Stands p now.args.x.old f → Partly p now.x.old f (λ i. Q.◌*◌ (f i) (f i)) now.i);
+}
+
+abbrev pub ntt-impl-Field-leave_each : ntt-impl-Field-leave_each-given
+ntt-impl-Field-leave_each = record {
+  loop-i = λ now.
+      let p = now.args.self.now.prime in
+      (length now.x.old ≡ length now.args.x.old)
+      × ((f : ℕ → ℚ) (u t : ℚ) → Stands p now.args.x.old f → Plain p now.args.factor u → Held p now.args.ratio t → (now.args.turning ≡ false → t ≡ 𝟙) →
+          Plain p now.factor (Q.◌*◌ u (power t now.i)) × Leaving p now.x.old f (λ i. Q.◌*◌ (f i) (Q.◌*◌ u (power t i))) now.i);
+}
+
+-- The first limbs, folded.
+abbrev pub ntt-impl-Field-folded : ntt-impl-Field-folded-given
+ntt-impl-Field-folded = record {
+  loop-i = λ now.
+      (length now.x ≡ now.args.n) × (now.i ≤ length now.args.a.now)
+      × Stands now.args.self.now.prime now.x (folds (sign now.args.negative) now.args.n now.i (coefficients now.args.a.now));
+}
+
+abbrev pub ntt-impl-Field-product : ntt-impl-Field-product-given
+ntt-impl-Field-product = record {
+  loop-n = λ now. Twos now.n;
+  loop-i = λ now.
+      (length now.x ≡ now.half + now.quarter)
+      × Filled now.args.self.now.prime now.x now.half now.quarter
+          (λ i. nat (product_of now.args.a.now (factor (λ r. r.now) now.args.a.now now.args.b) i)) now.i;
+}
+
+-- The limbs written and the carry stand for the coefficients so far.
+abbrev pub ntt-impl-Garner-combine : ntt-impl-Garner-combine-given
+ntt-impl-Garner-combine = record {
+  loop-i = λ now.
+      let p = prime_at (λ f. f.prime) now.args.self.now.fields 0 in
+      let q = prime_at (λ f. f.prime) now.args.self.now.fields 1 in
+      let s = prime_at (λ f. f.prime) now.args.self.now.fields 2 in
+      (length now.r.old ≡ length now.args.r.old) × (now.i ≤ length now.args.r.old) × (length now.carry ≡ 3)
+      × ((P : ℕ → ℕ) →
+          ((i : ℕ) → i < length now.args.r.old →
+            (P i < p * q * s) × Plain p (get_or now.args.x1.now i 0) (nat (P i)) × Plain q (get_or now.args.x2.now i 0) (nat (P i))
+            × Plain s (get_or now.args.x3.now i 0) (nat (P i))) →
+          value (take now.i now.r.old) + radix now.i * value now.carry ≡ summed_to P now.i);
+}
+
+abbrev pub lanes-split_node : lanes-split_node-given
+lanes-split_node = record {
+  loop-i = λ now.
+      let lanes = now.args.lanes in
+      (now.i ≤ now.quarter)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (u w v : ℚ) → Whole u → Whole w → Whole v →
+          Near m root_size now.args.s u → Near m root_size now.args.t w → Near m root_size now.args.it v →
+          Quad m split_size (split_of u w v) now.args.x.old (four now.x0.old now.x1.old now.x2.old now.x3.old) now.quarter now.i);
+}
+
+abbrev pub lanes-join_node : lanes-join_node-given
+lanes-join_node = record {
+  loop-i = λ now.
+      let lanes = now.args.lanes in
+      (now.i ≤ now.quarter)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (u w v : ℚ) → Whole u → Whole w → Whole v →
+          Near m root_size now.args.s u → Near m root_size now.args.t w → Near m root_size now.args.it v →
+          Quad m join_size (join_of u w v) now.args.x.old (four now.x0.old now.x1.old now.x2.old now.x3.old) now.quarter now.i);
+}
+
+abbrev pub lanes-split_level : lanes-split_level-given
+lanes-split_level = record {
+  loop-at = λ now.
+      let lanes = now.args.lanes in
+      (length now.x.old ≡ length now.args.x.old) × (b : ℕ) × (now.at ≡ b * now.args.size) × (now.node ≡ now.args.first + b)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length now.args.roots.now) r → Table m now.args.roots.now r →
+          (d : ℕ) (f : ℕ → ℚ) → Bears m split_size now.args.x.old (layer r (4 * now.args.size) d now.args.first f) →
+          Upto m split_size now.args.x.old now.x.old (layer r now.args.size (d + 2) (4 * now.args.first) f) now.at);
+}
+
+abbrev pub lanes-join_level : lanes-join_level-given
+lanes-join_level = record {
+  loop-at = λ now.
+      let lanes = now.args.lanes in
+      (length now.x.old ≡ length now.args.x.old) × (b : ℕ) × (now.at ≡ b * now.args.size) × (now.node ≡ now.args.first + b)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length now.args.roots.now) r →
+          Inverse m (4 * length now.args.roots.now) r s → Table m now.args.roots.now s → (d : ℕ) (f : ℕ → ℚ) (c : ℚ) → Wholes f → Whole c →
+          Bears m join_size now.args.x.old (λ k. Q.◌*◌ c (layer r now.args.size (d + 2) (4 * now.args.first) f k)) →
+          Upto m join_size now.args.x.old now.x.old (λ k. Q.◌*◌ (Q.◌*◌ (nat 4) c) (layer r (4 * now.args.size) d now.args.first f k)) now.at);
+}
+
+abbrev pub lanes-split_leaves : lanes-split_leaves-given
+lanes-split_leaves = record {
+  loop-at = λ now.
+      let lanes = now.args.lanes in
+      (length now.x.old ≡ length now.args.x.old) × (b : ℕ) × (now.at ≡ b * 4) × (now.node ≡ now.args.first + b)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length now.args.roots.now) r → Table m now.args.roots.now r →
+          (d : ℕ) (f : ℕ → ℚ) → Bears m split_size now.args.x.old (layer r 16 d now.args.first f) →
+          Upto m split_size now.args.x.old now.x.old (leaves r (d + 4) (16 * now.args.first) f) now.at);
+}
+
+abbrev pub lanes-join_leaves : lanes-join_leaves-given
+lanes-join_leaves = record {
+  loop-at = λ now.
+      let lanes = now.args.lanes in
+      (length now.x.old ≡ length now.args.x.old) × (b : ℕ) × (now.at ≡ b * 4) × (now.node ≡ now.args.first + b)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length now.args.roots.now) r →
+          Inverse m (4 * length now.args.roots.now) r s → Table m now.args.roots.now s → (d : ℕ) (f : ℕ → ℚ) → Wholes f →
+          Bears m join_size now.args.x.old (leaves r (d + 4) (16 * now.args.first) f) →
+          Upto m join_size now.args.x.old now.x.old (λ k. Q.◌*◌ (nat 16) (layer r 16 d now.args.first f k)) now.at);
+}
+
+abbrev pub lanes-split_once : lanes-split_once-given
+lanes-split_once = record {
+  loop-i = λ now.
+      let lanes = now.args.lanes in
+      (now.i ≤ now.half)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (A B : ℕ → ℚ) (u : ℚ) → Whole u → Near m root_size now.args.s u →
+          Halves m split_size now.args.x.old now.half A B →
+          Pair m split_size now.args.x.old now.low.old now.high.old now.half now.i (λ k. Q.◌+◌ (A k) (Q.◌*◌ u (B k))) (λ k. Q.◌-◌ (A k) (Q.◌*◌ u (B k))));
+}
+
+abbrev pub lanes-join_once : lanes-join_once-given
+lanes-join_once = record {
+  loop-i = λ now.
+      let lanes = now.args.lanes in
+      (now.i ≤ now.half)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (A B : ℕ → ℚ) (u : ℚ) → Whole u → Near m root_size now.args.s u →
+          Halves m join_size now.args.x.old now.half A B →
+          Pair m join_size now.args.x.old now.low.old now.high.old now.half now.i (λ k. Q.◌+◌ (A k) (B k)) (λ k. Q.◌*◌ u (Q.◌-◌ (A k) (B k))));
+}
+
+abbrev pub lanes-impl-Transform-forward : lanes-impl-Transform-forward-given
+lanes-impl-Transform-forward = record {
+  loop-i = λ now.
+      let lanes = now.args.self.now.lanes in
+      let roots = now.args.self.now.roots in
+      let L = length now.args.x.old in
+      (y : List (List Float)) × (length y ≡ L) × (length now.x.old ≡ L)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length roots) r → Table m roots r →
+          (a : ℕ) → L ≡ 4 * 2 ^ a → (d : ℕ) (f : ℕ → ℚ) → Bears m split_size now.args.x.old (red r (4 * L) d now.args.node f) →
+          Bears m split_size y (layer r L (d + 2) (4 * now.args.node) f)
+          × Upto m split_size y now.x.old (leaves r (d + (a + 4)) (now.args.node * (4 * L)) f) (now.i * now.quarter));
+  loop-size = λ now.
+      let lanes = now.args.self.now.lanes in
+      let roots = now.args.self.now.roots in
+      let L = length now.args.x.old in
+      (s c : ℕ) × (length now.x.old ≡ L) × (now.size ≡ 4 * 2 ^ (2 * c)) × (L ≡ now.size * 2 ^ (2 * s)) × (now.first ≡ now.args.node * 2 ^ (2 * s))
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length roots) r → Table m roots r →
+          (d : ℕ) (f : ℕ → ℚ) → Bears m split_size now.args.x.old (red r (4 * L) d now.args.node f) →
+          Bears m split_size now.x.old (layer r (4 * now.size) (d + 2 * s) now.first f));
+}
+
+abbrev pub lanes-impl-Transform-backward : lanes-impl-Transform-backward-given
+lanes-impl-Transform-backward = record {
+  loop-i = λ now.
+      let lanes = now.args.self.now.lanes in
+      let roots = now.args.self.now.roots_back in
+      let L = length now.args.x.old in
+      (length now.x.old ≡ L)
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length roots) r → Inverse m (4 * length roots) r s → Table m roots s →
+          (a : ℕ) → L ≡ 4 * 2 ^ a → (d : ℕ) (f : ℕ → ℚ) → Wholes f → Bears m join_size now.args.x.old (leaves r (d + (a + 4)) (now.args.node * (4 * L)) f) →
+          Upto m join_size now.args.x.old now.x.old (λ k. Q.◌*◌ (nat (4 * now.quarter)) (layer r L (d + 2) (4 * now.args.node) f k)) (now.i * now.quarter));
+  loop-size = λ now.
+      let lanes = now.args.self.now.lanes in
+      let roots = now.args.self.now.roots_back in
+      let L = length now.args.x.old in
+      (t c : ℕ) × (length now.x.old ≡ L) × (now.size ≡ 4 * (4 * 2 ^ (2 * c))) × (L ≡ 4 * 2 ^ (2 * c) * 2 ^ (2 * t))
+      × ((m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length roots) r → Inverse m (4 * length roots) r s → Table m roots s →
+          (a : ℕ) → L ≡ 4 * 2 ^ a → (d : ℕ) (f : ℕ → ℚ) → Wholes f → Bears m join_size now.args.x.old (leaves r (d + (a + 4)) (now.args.node * (4 * L)) f) →
+          Bears m join_size now.x.old (λ k. Q.◌*◌ (nat now.size) (layer r now.size (d + 2 * t) (now.args.node * 2 ^ (2 * t)) f k)));
+}
+
+abbrev pub lanes-impl-Transform-products : lanes-impl-Transform-products-given
+lanes-impl-Transform-products = record {
+  loop-i = λ now.
+      let t = now.args.self.now in
+      let x = now.args.x.old in
+      (length now.x.old ≡ length x)
+      × (Setting t.field.prime t.lanes.minus_prime t.lanes.inverse t.lanes.rounder → (c : ℕ) → t.field.prime ≡ c * now.args.n + 1 → 4 ≤ now.args.n →
+          (A B : ℕ → ℚ) → Wholes A → Wholes B → Bears t.field.prime split_size x A →
+          length x ≤ length (other_of (λ l. l.now) x now.args.y) → Bears t.field.prime split_size (other_of (λ l. l.now) x now.args.y) B →
+          Upto t.field.prime join_size x now.x.old (λ k. Q.◌*◌ (neg (nat c)) (Q.◌*◌ (A k) (B k))) now.i);
+  loop-i-in-None = λ now.
+      let t = now.args.self.now in
+      let x = now.args.x.old in
+      (length now.x.old ≡ length x)
+      × (Setting t.field.prime t.lanes.minus_prime t.lanes.inverse t.lanes.rounder → (c : ℕ) → t.field.prime ≡ c * now.args.n + 1 → 4 ≤ now.args.n →
+          (A B : ℕ → ℚ) → Wholes A → Wholes B → Bears t.field.prime split_size x A →
+          length x ≤ length (other_of (λ l. l.now) x now.args.y) → Bears t.field.prime split_size (other_of (λ l. l.now) x now.args.y) B →
+          Upto t.field.prime join_size x now.x.old (λ k. Q.◌*◌ (neg (nat c)) (Q.◌*◌ (A k) (B k))) now.i);
+}
+
+abbrev pub lanes-roots : lanes-roots-given
+lanes-roots = record {
+  loop = λ now. 3 ≤ now.k;
+  loop-k = λ now.
+      let p = now.args.field.now.prime in
+      let K = now.k-initial in
+      (length now.turns ≡ 32) × (2 ≤ now.k) × (now.k ≤ K)
+      × ((w : ℚ) → Whole w → Form p (get_or now.turns-initial K 0) w → get_or now.turns-initial K 0 < p → (j : ℕ) → now.k ≤ j → j ≤ K →
+          (get_or now.turns j 0 < p) × Form p (get_or now.turns j 0) (power w (2 ^ (K - j))));
+  loop-table = λ now.
+      let p = now.args.field.now.prime in
+      let w = now.args.lanes in
+      (s : ℕ) × (length now.table ≡ 2 ^ s) × (length now.table ≤ 2 * now.args.count + 1)
+      × (Setting p w.minus_prime w.inverse w.rounder → (T : ℕ → ℚ) (K : ℕ) → Wholes T → 8 * now.args.count ≤ 2 ^ (K - 1) → 3 ≤ K → K ≤ 31 → Turned p K now.turns T → Table p now.table (tree 32 T));
+  loop-i = λ now.
+      let p = now.args.field.now.prime in
+      let w = now.args.lanes in
+      (s : ℕ) × (now.size ≡ 2 ^ s) × (now.size < now.args.count) × (now.i ≤ now.size) × (length now.table ≡ now.size + now.i)
+      × (Setting p w.minus_prime w.inverse w.rounder → (T : ℕ → ℚ) (K : ℕ) → Wholes T → 8 * now.args.count ≤ 2 ^ (K - 1) → 3 ≤ K → K ≤ 31 → Turned p K now.turns T → Table p now.table (tree 32 T));
+}
+
+abbrev pub lanes-fold : lanes-fold-given
+lanes-fold = record {
+  loop-start = λ now.
+      (q c : ℕ) × (now.start ≡ q * length now.args.x.old) × (c ≤ length now.args.a.now) × (now.start < length now.args.a.now → c ≡ now.start)
+      × (length now.args.a.now ≤ now.start → c ≡ length now.args.a.now) × (sign now.turned ≡ 𝟙 Q.* power (sign now.args.negative) q)
+      × ((m : ℕ) → Setting m now.args.lanes.minus_prime now.args.lanes.inverse now.args.lanes.rounder → (A X : ℕ → ℚ) → Wholes A → Wholes X → Bears m split_size now.args.a.now A → Bears m split_size now.args.x.old X → Bears m split_size now.x.old (λ k. X k Q.+ 𝟙 Q.* folds (sign now.args.negative) (4 * length now.args.x.old) (4 * (c)) A k));
+  loop-i = λ now.
+      (now.i ≤ length now.args.x.old) × (now.i ≤ length now.args.a.now - now.start) × ((m : ℕ) → Setting m now.args.lanes.minus_prime now.args.lanes.inverse now.args.lanes.rounder → (A X : ℕ → ℚ) → Wholes A → Wholes X → Bears m split_size now.args.a.now A → Bears m split_size now.args.x.old X → Bears m split_size now.x.old (λ k. X k Q.+ 𝟙 Q.* folds (sign now.args.negative) (4 * length now.args.x.old) (4 * (now.start + now.i)) A k));
+}
+
+abbrev pub lanes-unfold : lanes-unfold-given
+lanes-unfold = record {
+  loop-start = λ now.
+      (q c : ℕ) × (now.start ≡ q * length now.args.x.old) × (c ≤ length now.args.a.now) × (now.start < length now.args.a.now → c ≡ now.start)
+      × (length now.args.a.now ≤ now.start → c ≡ length now.args.a.now) × (sign now.turned ≡ (neg 𝟙) Q.* power (sign now.args.negative) q)
+      × ((m : ℕ) → Setting m now.args.lanes.minus_prime now.args.lanes.inverse now.args.lanes.rounder → (A X : ℕ → ℚ) → Wholes A → Wholes X → Bears m split_size now.args.a.now A → Bears m split_size now.args.x.old X → Bears m split_size now.x.old (λ k. X k Q.+ (neg 𝟙) Q.* folds (sign now.args.negative) (4 * length now.args.x.old) (4 * (c)) A k));
+  loop-i = λ now.
+      (now.i ≤ length now.args.x.old) × (now.i ≤ length now.args.a.now - now.start) × ((m : ℕ) → Setting m now.args.lanes.minus_prime now.args.lanes.inverse now.args.lanes.rounder → (A X : ℕ → ℚ) → Wholes A → Wholes X → Bears m split_size now.args.a.now A → Bears m split_size now.args.x.old X → Bears m split_size now.x.old (λ k. X k Q.+ (neg 𝟙) Q.* folds (sign now.args.negative) (4 * length now.args.x.old) (4 * (now.start + now.i)) A k));
+}
+
+abbrev pub lanes-total : lanes-total-given
+lanes-total = record {
+  loop-i = λ now. now.sum ≡ offset (λ p. p.length) now.args.pieces.now now.i;
+}
+
+abbrev pub lanes-impl-Transform-pieces : lanes-impl-Transform-pieces-given
+lanes-impl-Transform-pieces = record {
+  loop-i = λ now.
+      let a = now.args in
+      let t = a.self.now in
+      let m = t.field.prime in
+      let ps = a.pieces.now in
+      (now.at ≡ offset (λ p. p.length) ps now.i) × Blank now.x now.at × (length now.x ≡ offset (λ p. p.length) ps (length ps))
+      × (Setting m t.lanes.minus_prime t.lanes.inverse t.lanes.rounder →
+          (r : ℕ → ℚ) → Forwards m t.roots r → Backwards m t.roots_back r → r 0 ≡ 𝟙 →
+          Served (λ p. p.length) (λ p. p.node) ps m (length t.roots) → Served (λ p. p.length) (λ p. p.node) ps m (length t.roots_back) →
+          (lc : ℕ) (A B C : ℕ → ℚ) → Wholes A → Wholes B → Wholes C → Convolves (4 * length a.a.now) (4 * length (other_of (λ l. l.now) a.a.now a.b)) lc A B C →
+          Bears m split_size a.a.now A → Bears m split_size (other_of (λ l. l.now) a.a.now a.b) B →
+          Pieced (λ p. p.length) (λ p. p.node) ps m now.x lc C now.i);
+}
+
+abbrev pub lanes-impl-Transform-recover : lanes-impl-Transform-recover-given
+lanes-impl-Transform-recover = record {
+  loop-i = λ now. (now.at ≡ offset (λ p. p.length) now.args.pieces.now now.i) × (now.i ≤ length now.args.pieces.now) × (0 < length now.args.pieces.now → now.i < length now.args.pieces.now) × ((lc : ℕ) (C : ℕ → ℚ) → Given (λ p. p.length) (λ p. p.node) now.args.pieces.now now.args.self.now.field.prime now.args.self.now.lanes.minus_prime now.args.self.now.lanes.inverse
+            now.args.self.now.lanes.rounder now.args.x.old lc C → Down (λ p. p.length) (λ p. p.node) now.args.pieces.now now.args.self.now.field.prime C now.x.old now.i);
+  loop-j = λ now. (offset (λ p. p.length) now.args.pieces.now now.j ≡ offset (λ p. p.length) now.args.pieces.now (now.i + 1) + now.start) × (now.i < now.j) × ((lc : ℕ) (C : ℕ → ℚ) → Given (λ p. p.length) (λ p. p.node) now.args.pieces.now now.args.self.now.field.prime now.args.self.now.lanes.minus_prime now.args.self.now.lanes.inverse
+            now.args.self.now.lanes.rounder now.args.x.old lc C → Within (λ p. p.length) (λ p. p.node) now.args.pieces.now now.args.self.now.field.prime C now.rest.old now.i now.j);
+  loop-k = λ now. (m : ℕ) → Setting m now.args.self.now.lanes.minus_prime now.args.self.now.lanes.inverse now.args.self.now.lanes.rounder → (v : ℕ → ℚ) (h : ℚ) → Whole h → Bears m split_size now.part-initial.old v → Vector m root_size now.half (λ _. h) →
+      Upto m join_size now.part-initial.old now.part.old (λ k. h Q.* v k) now.k;
+  loop-i-2 = λ now. (now.at ≡ offset (λ p. p.length) now.args.pieces.now now.i) × (now.i ≤ length now.args.pieces.now) × ((lc : ℕ) (C : ℕ → ℚ) → Given (λ p. p.length) (λ p. p.node) now.args.pieces.now now.args.self.now.field.prime now.args.self.now.lanes.minus_prime now.args.self.now.lanes.inverse
+            now.args.self.now.lanes.rounder now.args.x.old lc C → Up (λ p. p.length) now.args.pieces.now now.args.self.now.field.prime C now.x.old now.i);
+  loop-k-2 = λ now. (now.k ≤ length now.high.old) × ((m : ℕ) → Setting m now.args.self.now.lanes.minus_prime now.args.self.now.lanes.inverse now.args.self.now.lanes.rounder → (v w : ℕ → ℚ) → Bears m join_size now.low-initial.old v → Bears m join_size now.high.old w →
+      Upto m join_size now.low-initial.old now.low.old (λ k. v k Q.+ w k) now.k);
+}
+
+abbrev pub lanes-plan : lanes-plan-given
+lanes-plan = record {
+  loop-length = λ now. (a : ℕ) → now.args.least ≡ 4 * 2 ^ a → now.args.least ≤ 2 ^ 24 → now.args.terms ≤ 2 ^ 26 → Planning (λ p. p.length) (λ p. p.node) now.pieces now.args.terms now.args.least now.left;
+  loop-length-2 = λ now. Doubling now.args.least now.left now.length;
+}
+
+abbrev pub lanes-transforms_for : lanes-transforms_for-given
+lanes-transforms_for = record {
+  loop-i = λ now. Enough (λ p. p.length) (λ p. p.node) now.args.pieces.now now.i now.count;
+}
+
+abbrev pub lanes-residues : lanes-residues-given
+lanes-residues = record {
+  loop-i = λ now. (now.i ≤ length now.args.a.now + 3) × ((l : _) → get_elem? now.args.lanes 0 ≡ some l → Spreading l.minus_prime l.inverse l.rounder now.args.a.now now.i now.x0) × ((l : _) → get_elem? now.args.lanes 1 ≡ some l → Spreading l.minus_prime l.inverse l.rounder now.args.a.now now.i now.x1) × ((l : _) → get_elem? now.args.lanes 2 ≡ some l → Spreading l.minus_prime l.inverse l.rounder now.args.a.now now.i now.x2);
+  loop-i-else-add-len = λ now. Taking now.args.a.now now.i now.four now.j × (now.j ≤ 4);
+}
+
+abbrev pub lanes-combine : lanes-combine-given
+lanes-combine = record {
+  loop-r = λ now. (length now.r.old ≡ length now.args.r.old) × (length now.carry ≡ 3) × (Primed (λ t. t.field.prime) (λ t. t.lanes.minus_prime) (λ t. t.lanes.inverse) (λ t. t.lanes.rounder) (λ t. t.lanes.prime) (λ t. t.roots) (λ t. t.roots_back) now.args.transforms.now →
+      (P : ℕ → ℕ) → Under P (length now.args.r.old) → Carried (λ y. y.now) now.args.x P (length now.args.r.old) → Summed now.r.old now.carry P (N.min (4 * now.i) (length now.args.r.old)));
+  loop-j = λ now. (length now.r.old ≡ length now.args.r.old) × (length now.carry ≡ 3) × (now.j ≤ 4) × (4 * now.i + now.j ≤ length now.args.r.old) × (Primed (λ t. t.field.prime) (λ t. t.lanes.minus_prime) (λ t. t.lanes.inverse) (λ t. t.lanes.rounder) (λ t. t.lanes.prime) (λ t. t.roots) (λ t. t.roots_back) now.args.transforms.now →
+      (P : ℕ → ℕ) → Under P (length now.args.r.old) → Carried (λ y. y.now) now.args.x P (length now.args.r.old) → Summed now.r.old now.carry P (4 * now.i + now.j));
+}
+
+abbrev pub parallel-impl-Part-rows_product : parallel-impl-Part-rows_product-given
+parallel-impl-Part-rows_product = record {
+  loop-i = λ now. (length now.block ≡ now.args.self.now.height * now.args.self.now.columns) × (length now.other ≡ now.args.self.now.columns);
+  loop-column = λ now. ⊤;
 }

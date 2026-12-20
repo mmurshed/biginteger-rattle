@@ -1,0 +1,430 @@
+-- What `Transform::forward` and `Transform::backward` do with one node.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul.specs.Halves use Halves
+from Rattle.mul.specs.Layers use in_leaf, layer, layer-node, leaves
+from Rattle.mul.specs.Trees use red
+use Rattle.mul.specs.Trees as Trees
+from Rattle.mul.specs.Vectors use Bears, Near, Vector, lane, near-same, vector
+from RattleFloats.Ieee use Float
+from RattleFloats.Solve.Rat use alike, atom, ring
+from native.Nat use div-add-mod', mul-le-mul
+from Rattle.mul.specs.Polys use alike-same, alike-scale, alike-trans
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat
+from Rattle.mul.specs.Slices use div-place
+from Rattle.mul.specs.Stages use Wholes
+from native.List use drop, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, take
+from reals.Rational.Rat use nat, ℚ, 𝟙
+from reals.Rational.RatLaws use nat-mul
+use reals.Rational.Rat as Q
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Powers of two
+
+pub twice : (a : ℕ) → 2 ^ suc a ≡ 2 * 2 ^ a
+twice a = grind
+
+pub some-power : (a : ℕ) → 0 < 2 ^ a
+some-power zero = omega
+some-power (suc a) = omega (some-power a, twice a)
+
+pub same-power : (a b : ℕ) → 2 ^ a ≡ 2 ^ b → a ≡ b
+same-power zero zero is = refl
+same-power zero (suc b) is = absurd (omega (is, twice b, some-power b))
+same-power (suc a) zero is = absurd (omega (is, twice a, some-power a))
+same-power (suc a) (suc b) is =
+    let less : 2 ^ a ≡ 2 ^ b = omega (is, twice a, twice b) in
+    ap (λ (t : ℕ). suc t) (same-power a b less)
+
+-- The half of an odd level's length.
+pub odd-shape : (a l : ℕ) → a % 2 ≡ 1 → l ≡ 4 * 2 ^ a → (b : ℕ) × (a ≡ suc b) × (l / 2 ≡ 4 * 2 ^ b) × (l ≡ 2 * (l / 2))
+odd-shape zero l odd is = absurd (omega odd)
+odd-shape (suc b) l odd is = (b, refl, omega (is, twice b), omega (is, twice b))
+
+-- The quarter of an even one's, unless it is the shortest.
+pub even-shape : (a l : ℕ) → a % 2 ≡ 0 → 4 < l → l ≡ 4 * 2 ^ a → (b : ℕ) × (a ≡ suc (suc b)) × (l / 4 ≡ 4 * 2 ^ b) × (l ≡ 4 * (l / 4))
+even-shape zero l even more is = absurd (omega (is, more))
+even-shape (suc zero) l even more is = absurd (omega even)
+even-shape (suc (suc b)) l even more is = (b, refl, omega (is, twice b, twice (suc b)), omega (is, twice b, twice (suc b)))
+
+-- ---- Leaves of a part
+
+pub leaves-shift :
+    (r : ℕ → ℚ) (e base base' k s : ℕ) (f : ℕ → ℚ) → s % 16 ≡ 0 → base' ≡ base + s → leaves r e base' f k ≡ leaves r e base f (s + k)
+leaves-shift r e base base' k s f whole is = ap (λ (t : ℕ). red r 1 e t f 0) place
+  where
+    place : base' + in_leaf k ≡ base + in_leaf (s + k)
+    place = omega (whole, is)
+
+-- ---- The two children of a node
+
+pub child-low : (r : ℕ → ℚ) (n d j i : ℕ) (f : ℕ → ℚ) → red r n (suc d) (2 * j) f i ≡ Q.◌+◌ (red r (2 * n) d j f i) (Q.◌*◌ (r j) (red r (2 * n) d j f (i + n)))
+child-low r n d j i f = ap₂ (λ (p q : ℕ). Q.◌+◌ (red r (2 * n) d p f i) (Q.◌*◌ (Trees.turn q (r p)) (red r (2 * n) d p f (i + n)))) half side
+  where
+    half : (2 * j) / 2 ≡ j
+    half = omega
+
+    side : (2 * j) % 2 ≡ 0
+    side = omega
+
+pub child-high : (r : ℕ → ℚ) (n d j i : ℕ) (f : ℕ → ℚ) → red r n (suc d) (2 * j + 1) f i ≡ Q.◌-◌ (red r (2 * n) d j f i) (Q.◌*◌ (r j) (red r (2 * n) d j f (i + n)))
+child-high r n d j i f =
+    ap₂ (λ (p q : ℕ). Q.◌+◌ (red r (2 * n) d p f i) (Q.◌*◌ (Trees.turn q (r p)) (red r (2 * n) d p f (i + n)))) half side ∙ minus _ _ _
+  where
+    half : (2 * j + 1) / 2 ≡ j
+    half = omega
+
+    side : (2 * j + 1) % 2 ≡ 1
+    side = omega
+
+    minus : (x u y : ℚ) → Q.◌+◌ x (Q.◌*◌ (Q.neg u) y) ≡ Q.◌-◌ x (Q.◌*◌ u y)
+    minus x u y = ring (reify atom) unfold alike in tt
+
+-- ---- Halves of a slice
+
+pub bears-halves :
+    (m : ℕ) (b : ℚ) (x : List (List Float)) (h : ℕ) (g : ℕ → ℚ) → length x ≡ 2 * h → Bears m b x g → Halves m b x h g (λ k. g (k + 4 * h))
+bears-halves m b x h g size bears k inside =
+    (λ j hj. bears k j (omega (inside, size)) hj,
+      λ j hj. let place : 4 * (h + k) + j ≡ (4 * k + j) + 4 * h = omega in
+        subst (λ (t : ℕ). Near m b (lane (vector x (h + k)) j) (g t)) place (bears (h + k) j (omega (inside, size)) hj))
+
+pub halves-bears :
+    (m : ℕ) (b : ℚ) (x : List (List Float)) (h : ℕ) (P N g : ℕ → ℚ) → length x ≡ 2 * h →
+    ((k : ℕ) (c : _) → k < 4 * h → Near m b c (P k) → Near m b c (g k)) → ((k : ℕ) (c : _) → k < 4 * h → Near m b c (N k) → Near m b c (g (4 * h + k))) →
+    Halves m b x h P N → Bears m b x g
+halves-bears m b x h P N g size low high halves i j inside hj = elim side [
+      inl less ↦ low (4 * i + j) _ (omega (less, hj)) ((halves i less).0 j hj)
+    | inr more ↦
+        let k = i - h in
+        let is : h + k ≡ i = omega more in
+        let hk : k < h = omega (inside, size, more) in
+        let place : 4 * h + (4 * k + j) ≡ 4 * i + j = omega is in
+        subst (λ (t : ℕ). Near m b (lane (vector x i) j) (g t)) place
+          (high (4 * k + j) _ (omega (hk, hj)) (subst (λ (t : ℕ). Near m b (lane (vector x t) j) (N (4 * k + j))) is ((halves k hk).1 j hj)))
+    ]
+  where
+    side : (i < h) ⊎ (h ≤ i)
+    side = omega
+
+pub halves-part :
+    (m : ℕ) (b : ℚ) (x x0 x1 : List (List Float)) (h : ℕ) (P N : ℕ → ℚ) → length x0 ≡ h → length x1 ≡ h → x0 ≡ take h x → x1 ≡ drop h x →
+    Halves m b x h P N → Bears m b x0 P × Bears m b x1 N
+halves-part m b x x0 x1 h P N l0 l1 is0 is1 halves =
+    (λ i j inside hj. let hi : i < h = omega (inside, l0) in
+        subst (λ (l : List Float). Near m b (lane l j) (P (4 * i + j))) (sym (ap (λ l. vector l i) is0 ∙ get_or-take h x i [] hi)) ((halves i hi).0 j hj),
+      λ i j inside hj. let hi : i < h = omega (inside, l1) in
+        subst (λ (l : List Float). Near m b (lane l j) (N (4 * i + j))) (sym (ap (λ l. vector l i) is1 ∙ get_or-drop h x i [])) ((halves i hi).1 j hj))
+
+pub halves-join :
+    (m : ℕ) (b : ℚ) (x x0 x1 : List (List Float)) (h : ℕ) (P N : ℕ → ℚ) → length x0 ≡ h → length x1 ≡ h → x ≡ x0 ++ x1 →
+    Bears m b x0 P → Bears m b x1 N → Halves m b x h P N
+halves-join m b x x0 x1 h P N l0 l1 back low high k inside =
+    (λ j hj. subst (λ (l : List Float). Near m b (lane l j) (P (4 * k + j))) (sym (ap (λ l. vector l k) back ∙ get_or-append x0 x1 [] k (omega (l0, inside)))) (low k j (omega (l0, inside)) hj),
+      λ j hj. subst (λ (l : List Float). Near m b (lane l j) (N (4 * k + j)))
+        (sym (ap (λ l. vector l (h + k)) back ∙ get_or-append_right x0 x1 [] (h + k) (omega l0) ∙ ap (vector x1) place)) (high k j (omega (l1, inside)) hj))
+  where
+    place : (h + k) - length x0 ≡ k
+    place = omega l0
+
+pub bears-is : (m : ℕ) (b : ℚ) (x : List (List Float)) (f g : ℕ → ℚ) → ((k : ℕ) → k < 4 * length x → f k ≡ g k) → Bears m b x f → Bears m b x g
+bears-is m b x f g is bears i j inside hj = subst (λ (v : ℚ). Near m b (lane (vector x i) j) v) (is (4 * i + j) (omega (inside, hj))) (bears i j inside hj)
+
+-- ---- One node as a layer
+
+pub node-layer : (r : ℕ → ℚ) (n d j k : ℕ) (f : ℕ → ℚ) → k < n → red r n d j f k ≡ layer r n d j f k
+node-layer r n d j k f less =
+    let place : 0 * n + k ≡ k = omega in
+    let node : j + 0 ≡ j = omega in
+    sym (ap (layer r n d j f) (sym place) ∙ layer-node r n d j 0 k f less ∙ ap (λ (t : ℕ). red r n d t f k) node)
+
+-- ---- The branches of `Transform::forward`
+
+-- What the halves have after one level.
+pub odd-down :
+    (m : ℕ) (b : ℚ) (x x0 x1 : List (List Float)) (r : ℕ → ℚ) (L h d j : ℕ) (f : ℕ → ℚ) → L ≡ 2 * h → length x0 ≡ h → length x1 ≡ h → x0 ≡ take h x → x1 ≡ drop h x →
+    Halves m b x h (λ k. Q.◌+◌ (red r (4 * L) d j f k) (Q.◌*◌ (r j) (red r (4 * L) d j f (k + 4 * h)))) (λ k. Q.◌-◌ (red r (4 * L) d j f k) (Q.◌*◌ (r j) (red r (4 * L) d j f (k + 4 * h)))) →
+    Bears m b x0 (red r (4 * length x0) (suc d) (2 * j) f) × Bears m b x1 (red r (4 * length x1) (suc d) (2 * j + 1) f)
+odd-down m b x x0 x1 r L h d j f size l0 l1 is0 is1 halves =
+    (bears-is m b x0 _ _ (λ k _. low k) parts.0, bears-is m b x1 _ _ (λ k _. high k) parts.1)
+  where
+    P : ℕ → ℚ
+    P k = Q.◌+◌ (red r (4 * L) d j f k) (Q.◌*◌ (r j) (red r (4 * L) d j f (k + 4 * h)))
+
+    M : ℕ → ℚ
+    M k = Q.◌-◌ (red r (4 * L) d j f k) (Q.◌*◌ (r j) (red r (4 * L) d j f (k + 4 * h)))
+
+    parts : Bears m b x0 P × Bears m b x1 M
+    parts = halves-part m b x x0 x1 h P M l0 l1 is0 is1 halves
+
+    double : 2 * (4 * h) ≡ 4 * L
+    double = omega size
+
+    low : (k : ℕ) → P k ≡ red r (4 * length x0) (suc d) (2 * j) f k
+    low k = ap (λ (n : ℕ). Q.◌+◌ (red r n d j f k) (Q.◌*◌ (r j) (red r n d j f (k + 4 * h)))) (sym double) ∙ sym (child-low r (4 * h) d j k f)
+        ∙ ap (λ (t : ℕ). red r (4 * t) (suc d) (2 * j) f k) (sym l0)
+
+    high : (k : ℕ) → M k ≡ red r (4 * length x1) (suc d) (2 * j + 1) f k
+    high k = ap (λ (n : ℕ). Q.◌-◌ (red r n d j f k) (Q.◌*◌ (r j) (red r n d j f (k + 4 * h)))) (sym double) ∙ sym (child-high r (4 * h) d j k f)
+        ∙ ap (λ (t : ℕ). red r (4 * t) (suc d) (2 * j + 1) f k) (sym l1)
+
+pub odd-up :
+    (m : ℕ) (b : ℚ) (x x0 x1 : List (List Float)) (r : ℕ → ℚ) (L h d j a a' : ℕ) (f : ℕ → ℚ) → L ≡ 2 * h → length x ≡ L → length x0 ≡ h → length x1 ≡ h → x ≡ x0 ++ x1 →
+    a ≡ suc a' → h ≡ 4 * 2 ^ a' →
+    Bears m b x0 (leaves r (suc d + (a' + 4)) (2 * j * (4 * h)) f) → Bears m b x1 (leaves r (suc d + (a' + 4)) ((2 * j + 1) * (4 * h)) f) →
+    Bears m b x (leaves r (d + (a + 4)) (j * (4 * L)) f)
+odd-up m b x x0 x1 r L h d j a a' f size whole l0 l1 back up shape low high =
+    halves-bears m b x h _ _ (leaves r (d + (a + 4)) (j * (4 * L)) f) (whole ∙ size)
+      (λ k c _ is. subst (Near m b c) (same-low k) is) (λ k c _ is. subst (Near m b c) (same-high k) is)
+      (halves-join m b x x0 x1 h (leaves r (suc d + (a' + 4)) (2 * j * (4 * h)) f) (leaves r (suc d + (a' + 4)) ((2 * j + 1) * (4 * h)) f) l0 l1 back low high)
+  where
+    deep : suc d + (a' + 4) ≡ d + (a + 4)
+    deep = omega up
+
+    base : 2 * j * (4 * h) ≡ j * (4 * L)
+    base = let p : 2 * j * (4 * h) ≡ j * (4 * (2 * h)) = grind in p ∙ ap (λ (t : ℕ). j * (4 * t)) (sym size)
+
+    next : (2 * j + 1) * (4 * h) ≡ j * (4 * L) + 4 * h
+    next = let p : (2 * j + 1) * (4 * h) ≡ 2 * j * (4 * h) + 4 * h = grind in omega (p, base)
+
+    same-low : (k : ℕ) → leaves r (suc d + (a' + 4)) (2 * j * (4 * h)) f k ≡ leaves r (d + (a + 4)) (j * (4 * L)) f k
+    same-low k = ap₂ (λ (e t : ℕ). leaves r e t f k) deep base
+
+    same-high : (k : ℕ) → leaves r (suc d + (a' + 4)) ((2 * j + 1) * (4 * h)) f k ≡ leaves r (d + (a + 4)) (j * (4 * L)) f (4 * h + k)
+    same-high k = ap (λ (e : ℕ). leaves r e ((2 * j + 1) * (4 * h)) f k) deep ∙ leaves-shift r (d + (a + 4)) (j * (4 * L)) _ k (4 * h) f (omega shape) next
+
+-- The places of one quarter among the leaves of a node.
+pub quarter-leaves :
+    (r : ℕ → ℚ) (q d j i a b at k : ℕ) (f : ℕ → ℚ) → q ≡ 4 * 2 ^ b → a ≡ suc (suc b) → at ≡ i * q →
+    leaves r (d + 2 + (b + 4)) ((4 * j + i) * (4 * q)) f k ≡ leaves r (d + (a + 4)) (j * (4 * (4 * q))) f (4 * at + k)
+quarter-leaves r q d j i a b at k f shape up is-at =
+    ap (λ (e : ℕ). leaves r e ((4 * j + i) * (4 * q)) f k) deep ∙ leaves-shift r (d + (a + 4)) (j * (4 * (4 * q))) _ k (4 * at) f whole next
+  where
+    deep : d + 2 + (b + 4) ≡ d + (a + 4)
+    deep = omega up
+
+    whole : (4 * at) % 16 ≡ 0
+    whole = let p : 4 * (i * q) ≡ 16 * (i * 2 ^ b) = ap (λ (t : ℕ). 4 * (i * t)) shape ∙ grind in omega (p, is-at)
+
+    next : (4 * j + i) * (4 * q) ≡ j * (4 * (4 * q)) + 4 * at
+    next = let p : (4 * j + i) * (4 * q) ≡ j * (4 * (4 * q)) + 4 * (i * q) = grind in omega (p, is-at)
+
+-- One step of the loop over the sizes.
+pub size-step : (s c size node first L : ℕ) → 4 < size → size ≡ 4 * 2 ^ (2 * c) → L ≡ size * 2 ^ (2 * s) → first ≡ node * 2 ^ (2 * s) →
+    (c' : ℕ) × (size ≡ 4 * (size / 4)) × (size / 4 ≡ 4 * 2 ^ (2 * c')) × (L ≡ size / 4 * 2 ^ (2 * (s + 1))) × (4 * first ≡ node * 2 ^ (2 * (s + 1)))
+size-step s zero size node first L more is whole place = absurd (omega (more, is))
+size-step s (suc c) size node first L more is whole place = (c, four, omega (is, power c), long, start)
+  where
+    power : (c : ℕ) → 2 ^ (2 * suc c) ≡ 4 * 2 ^ (2 * c)
+    power c = let p : 2 * suc c ≡ suc (suc (2 * c)) = omega in ap (λ (t : ℕ). 2 ^ t) p ∙ omega (twice (suc (2 * c)), twice (2 * c))
+
+    four : size ≡ 4 * (size / 4)
+    four = omega (is, power c)
+
+    up : 2 ^ (2 * (s + 1)) ≡ 4 * 2 ^ (2 * s)
+    up = let p : s + 1 ≡ suc s = omega in ap (λ (t : ℕ). 2 ^ (2 * t)) p ∙ power s
+
+    long : L ≡ size / 4 * 2 ^ (2 * (s + 1))
+    long =
+        let p : 4 * (size / 4) * 2 ^ (2 * s) ≡ size / 4 * (4 * 2 ^ (2 * s)) = grind in
+        whole ∙ ap (λ (t : ℕ). t * 2 ^ (2 * s)) four ∙ p ∙ ap (λ (t : ℕ). size / 4 * t) (sym up)
+
+    start : 4 * first ≡ node * 2 ^ (2 * (s + 1))
+    start =
+        let p : 4 * (node * 2 ^ (2 * s)) ≡ node * (4 * 2 ^ (2 * s)) = grind in
+        ap (λ (t : ℕ). 4 * t) place ∙ p ∙ ap (λ (t : ℕ). node * t) (sym up)
+
+-- And its end.
+pub size-end : (a s c size node first L : ℕ) → size ≤ 4 → size ≡ 4 * 2 ^ (2 * c) → L ≡ size * 2 ^ (2 * s) → first ≡ node * 2 ^ (2 * s) → L ≡ 4 * 2 ^ a →
+    (size ≡ 4) × (a ≡ 2 * s) × (16 * first ≡ node * (4 * L)) × (L ≡ 4 * (L / 4))
+size-end a s c size node first L less is whole place shape = (short, same-power a (2 * s) (omega (shape, long)), all, omega shape)
+  where
+    short : size ≡ 4
+    short = omega (less, is, some-power (2 * c))
+
+    long : L ≡ 4 * 2 ^ (2 * s)
+    long = whole ∙ ap (λ (t : ℕ). t * 2 ^ (2 * s)) short
+
+    all : 16 * first ≡ node * (4 * L)
+    all =
+        let p : 16 * (node * 2 ^ (2 * s)) ≡ node * (4 * (4 * 2 ^ (2 * s))) = grind in
+        ap (λ (t : ℕ). 16 * t) place ∙ p ∙ ap (λ (t : ℕ). node * (4 * t)) (sym long)
+
+-- The power of two in a power of two.
+odd-power : (a c k : ℕ) → 2 ^ a ≡ (2 * k + 1) * 2 ^ c → c ≡ a
+odd-power zero zero k is = refl
+odd-power zero (suc c) k is =
+    let p : (2 * k + 1) * (2 * 2 ^ c) ≡ 2 * ((2 * k + 1) * 2 ^ c) = grind in
+    absurd (omega (is, ap (λ (t : ℕ). (2 * k + 1) * t) (twice c), p))
+odd-power (suc a) zero k is = absurd (omega (is, twice a))
+odd-power (suc a) (suc c) k is =
+    let p : (2 * k + 1) * (2 * 2 ^ c) ≡ 2 * ((2 * k + 1) * 2 ^ c) = grind in
+    let less : 2 ^ a ≡ (2 * k + 1) * 2 ^ c = omega (is, twice a, ap (λ (t : ℕ). (2 * k + 1) * t) (twice c), p) in
+    ap (λ (t : ℕ). suc t) (odd-power a c k less)
+
+pub trailing : (a c : ℕ) → 2 ^ a % 2 ^ c ≡ 0 → 2 ^ a / 2 ^ c % 2 ≡ 1 → c ≡ a
+trailing a c rest odd = odd-power a c (q / 2) (sym (div-add-mod' (2 ^ a) (2 ^ c)) ∙ flat ∙ ap (λ (t : ℕ). t * 2 ^ c) half)
+  where
+    q : ℕ
+    q = 2 ^ a / 2 ^ c
+
+    flat : q * 2 ^ c + 2 ^ a % 2 ^ c ≡ q * 2 ^ c
+    flat = omega rest
+
+    half : q ≡ 2 * (q / 2) + 1
+    half = omega odd
+
+pub at-most : (q : ℕ) → q ≤ q
+at-most q = omega
+
+pub two-of : (h : ℕ) → h + h ≡ 2 * h
+two-of h = omega
+
+pub no-times : (q : ℕ) → 0 ≡ 0 * q
+no-times q = omega
+
+-- ---- The way back
+
+pub odd-apart :
+    (m : ℕ) (b : ℚ) (x x0 x1 : List (List Float)) (r : ℕ → ℚ) (L h d j a a' : ℕ) (f : ℕ → ℚ) → L ≡ 2 * h → length x ≡ L → length x0 ≡ h → length x1 ≡ h → x0 ≡ take h x → x1 ≡ drop h x →
+    a ≡ suc a' → h ≡ 4 * 2 ^ a' → Bears m b x (leaves r (d + (a + 4)) (j * (4 * L)) f) →
+    Bears m b x0 (leaves r (suc d + (a' + 4)) (2 * j * (4 * length x0)) f) × Bears m b x1 (leaves r (suc d + (a' + 4)) ((2 * j + 1) * (4 * length x1)) f)
+odd-apart m b x x0 x1 r L h d j a a' f size whole l0 l1 is0 is1 up shape bears =
+    (bears-is m b x0 g _ (λ k _. same-low k) parts.0, bears-is m b x1 (λ k. g (k + 4 * h)) _ (λ k _. same-high k) parts.1)
+  where
+    g : ℕ → ℚ
+    g = leaves r (d + (a + 4)) (j * (4 * L)) f
+
+    parts : Bears m b x0 g × Bears m b x1 (λ k. g (k + 4 * h))
+    parts = halves-part m b x x0 x1 h g (λ k. g (k + 4 * h)) l0 l1 is0 is1 (bears-halves m b x h g (whole ∙ size) bears)
+
+    deep : d + (a + 4) ≡ suc d + (a' + 4)
+    deep = omega up
+
+    base : j * (4 * L) ≡ 2 * j * (4 * length x0)
+    base =
+        let p : j * (4 * (2 * h)) ≡ 2 * j * (4 * h) = grind in
+        ap (λ (t : ℕ). j * (4 * t)) size ∙ p ∙ ap (λ (t : ℕ). 2 * j * (4 * t)) (sym l0)
+
+    next : (2 * j + 1) * (4 * length x1) ≡ j * (4 * L) + 4 * h
+    next =
+        let p : (2 * j + 1) * (4 * h) ≡ j * (4 * (2 * h)) + 4 * h = grind in
+        ap (λ (t : ℕ). (2 * j + 1) * (4 * t)) l1 ∙ p ∙ ap (λ (t : ℕ). j * (4 * t) + 4 * h) (sym size)
+
+    same-low : (k : ℕ) → g k ≡ leaves r (suc d + (a' + 4)) (2 * j * (4 * length x0)) f k
+    same-low k = ap₂ (λ (e t : ℕ). leaves r e t f k) deep base
+
+    same-high : (k : ℕ) → g (k + 4 * h) ≡ leaves r (suc d + (a' + 4)) ((2 * j + 1) * (4 * length x1)) f k
+    same-high k =
+        let turn : k + 4 * h ≡ 4 * h + k = omega in
+        ap g turn ∙ sym (leaves-shift r (d + (a + 4)) (j * (4 * L)) _ k (4 * h) f (omega shape) next) ∙ ap (λ (e : ℕ). leaves r e ((2 * j + 1) * (4 * length x1)) f k) deep
+
+pub odd-back :
+    (m : ℕ) (b : ℚ) (x : List (List Float)) (r s : ℕ → ℚ) (L h d j : ℕ) (f : ℕ → ℚ) → L ≡ 2 * h → length x ≡ L → Wholes (red r (4 * L) d j f) → Alike m (Q.◌*◌ (s j) (r j)) 𝟙 →
+    Halves m b x h
+      (λ k. Q.◌+◌ (Q.◌*◌ (nat (4 * h)) (red r (4 * h) (suc d) (2 * j) f k)) (Q.◌*◌ (nat (4 * h)) (red r (4 * h) (suc d) (2 * j + 1) f k)))
+      (λ k. Q.◌*◌ (s j) (Q.◌-◌ (Q.◌*◌ (nat (4 * h)) (red r (4 * h) (suc d) (2 * j) f k)) (Q.◌*◌ (nat (4 * h)) (red r (4 * h) (suc d) (2 * j + 1) f k)))) →
+    Bears m b x (λ k. Q.◌*◌ (nat (4 * L)) (red r (4 * L) d j f k))
+odd-back m b x r s L h d j f size whole hg inverse halves =
+    halves-bears m b x h _ _ (λ k. Q.◌*◌ (nat (4 * L)) (g k)) (whole ∙ size)
+      (λ k v _ near. near-same m b v _ _ (low k) near) (λ k v _ near. near-same m b v _ _ (high k) near) halves
+  where
+    g : ℕ → ℚ
+    g = red r (4 * L) d j f
+
+    c : ℚ
+    c = nat (4 * h)
+
+    double : 2 * (4 * h) ≡ 4 * L
+    double = omega size
+
+    times : nat (4 * L) ≡ Q.◌*◌ (nat 2) c
+    times = ap nat (sym double) ∙ nat-mul 2 (4 * h)
+
+    first : (k : ℕ) → red r (4 * h) (suc d) (2 * j) f k ≡ Q.◌+◌ (g k) (Q.◌*◌ (r j) (g (k + 4 * h)))
+    first k = child-low r (4 * h) d j k f ∙ ap (λ (n : ℕ). Q.◌+◌ (red r n d j f k) (Q.◌*◌ (r j) (red r n d j f (k + 4 * h)))) double
+
+    second : (k : ℕ) → red r (4 * h) (suc d) (2 * j + 1) f k ≡ Q.◌-◌ (g k) (Q.◌*◌ (r j) (g (k + 4 * h)))
+    second k = child-high r (4 * h) d j k f ∙ ap (λ (n : ℕ). Q.◌-◌ (red r n d j f k) (Q.◌*◌ (r j) (red r n d j f (k + 4 * h)))) double
+
+    sum : (c x u y : ℚ) → Q.◌+◌ (Q.◌*◌ c (Q.◌+◌ x (Q.◌*◌ u y))) (Q.◌*◌ c (Q.◌-◌ x (Q.◌*◌ u y))) ≡ Q.◌*◌ (Q.◌*◌ (nat 2) c) x
+    sum c x u y = ring (reify atom) unfold alike in tt
+
+    difference : (c x u y s : ℚ) → Q.◌*◌ s (Q.◌-◌ (Q.◌*◌ c (Q.◌+◌ x (Q.◌*◌ u y))) (Q.◌*◌ c (Q.◌-◌ x (Q.◌*◌ u y)))) ≡ Q.◌*◌ (Q.◌*◌ (Q.◌*◌ (nat 2) c) y) (Q.◌*◌ s u)
+    difference c x u y s = ring (reify atom) unfold alike in tt
+
+    one : (x : ℚ) → Q.◌*◌ x 𝟙 ≡ x
+    one x = ring (reify atom) unfold alike in tt
+
+    low : (k : ℕ) → Alike m (Q.◌+◌ (Q.◌*◌ c (red r (4 * h) (suc d) (2 * j) f k)) (Q.◌*◌ c (red r (4 * h) (suc d) (2 * j + 1) f k))) (Q.◌*◌ (nat (4 * L)) (g k))
+    low k = alike-same m _ _ (ap₂ (λ (p q : ℚ). Q.◌+◌ (Q.◌*◌ c p) (Q.◌*◌ c q)) (first k) (second k) ∙ sum c (g k) (r j) (g (k + 4 * h)) ∙ ap (λ (t : ℚ). Q.◌*◌ t (g k)) (sym times))
+
+    high : (k : ℕ) → Alike m (Q.◌*◌ (s j) (Q.◌-◌ (Q.◌*◌ c (red r (4 * h) (suc d) (2 * j) f k)) (Q.◌*◌ c (red r (4 * h) (suc d) (2 * j + 1) f k)))) (Q.◌*◌ (nat (4 * L)) (g (4 * h + k)))
+    high k =
+        let turn : k + 4 * h ≡ 4 * h + k = omega in
+        let hw : Whole (Q.◌*◌ (Q.◌*◌ (nat 2) c) (g (k + 4 * h))) = whole-mul _ _ (whole-mul _ _ (whole-nat 2) (whole-nat (4 * h))) (hg (k + 4 * h)) in
+        alike-trans m _ _ _ (alike-same m _ _ (ap₂ (λ (p q : ℚ). Q.◌*◌ (s j) (Q.◌-◌ (Q.◌*◌ c p) (Q.◌*◌ c q))) (first k) (second k) ∙ difference c (g k) (r j) (g (k + 4 * h)) (s j)))
+          (alike-trans m _ _ _ (alike-scale m _ _ _ hw inverse)
+            (alike-same m _ _ (one _ ∙ ap₂ (λ (t : ℚ) (i : ℕ). Q.◌*◌ t (g i)) (sym times) turn)))
+
+-- One step of the loop over the sizes: `size` is four times what is joined already.
+pub grow-step : (t c size L node : ℕ) → size ≤ L → size ≡ 4 * (4 * 2 ^ (2 * c)) → L ≡ 4 * 2 ^ (2 * c) * 2 ^ (2 * t) →
+    (t' : ℕ) × (t ≡ suc t') × (L ≡ size * 2 ^ (2 * t')) × (L / size ≡ 2 ^ (2 * t')) × (size ≡ 4 * (size / 4)) × (size ≡ 4 * 2 ^ (2 * (c + 1)))
+grow-step zero c size L node less is whole = absurd (omega (less, is, whole, some-power (2 * c)))
+grow-step (suc t) c size L node less is whole = (t, refl, long, div-place L size _ 0 (long ∙ flat) (omega (is, some-power (2 * c))), omega is, up)
+  where
+    power : (c : ℕ) → 2 ^ (2 * suc c) ≡ 4 * 2 ^ (2 * c)
+    power c = let p : 2 * suc c ≡ suc (suc (2 * c)) = omega in ap (λ (t : ℕ). 2 ^ t) p ∙ omega (twice (suc (2 * c)), twice (2 * c))
+
+    long : L ≡ size * 2 ^ (2 * t)
+    long =
+        let p : 4 * 2 ^ (2 * c) * (4 * 2 ^ (2 * t)) ≡ 4 * (4 * 2 ^ (2 * c)) * 2 ^ (2 * t) = grind in
+        whole ∙ ap (λ (u : ℕ). 4 * 2 ^ (2 * c) * u) (power t) ∙ p ∙ ap (λ (u : ℕ). u * 2 ^ (2 * t)) (sym is)
+
+    flat : size * 2 ^ (2 * t) ≡ 2 ^ (2 * t) * size + 0
+    flat = grind
+
+    up : size ≡ 4 * 2 ^ (2 * (c + 1))
+    up = let p : c + 1 ≡ suc c = omega in omega (is, ap (λ (t : ℕ). 2 ^ (2 * t)) p, power c)
+
+pub grow-end : (t c size L : ℕ) → L < size → size ≡ 4 * (4 * 2 ^ (2 * c)) → L ≡ 4 * 2 ^ (2 * c) * 2 ^ (2 * t) → (t ≡ 0) × (L ≡ 4 * 2 ^ (2 * c))
+grow-end zero c size L more is whole = (refl, omega whole)
+grow-end (suc t) c size L more is whole = absurd (omega (more, is, all, large))
+  where
+    v : ℕ
+    v = 4 * 2 ^ (2 * c)
+
+    all : L ≡ v * 2 ^ (2 * suc t)
+    all = whole
+
+    four : 2 ^ (2 * suc t) ≡ 4 * 2 ^ (2 * t)
+    four = let p : 2 * suc t ≡ suc (suc (2 * t)) = omega in ap (λ (t : ℕ). 2 ^ t) p ∙ omega (twice (suc (2 * t)), twice (2 * t))
+
+    large : 4 * v ≤ v * 2 ^ (2 * suc t)
+    large =
+        let p : v * (4 * 2 ^ (2 * t)) ≡ 4 * (v * 2 ^ (2 * t)) = grind in
+        let q : v * 1 ≤ v * 2 ^ (2 * t) = mul-le-mul (at-most v) (some-power (2 * t)) in
+        omega (ap (λ (u : ℕ). v * u) four, p, q)
+
+pub in-double : (j k : ℕ) → j < k → j < 2 * k
+in-double j k less = omega less
+
+pub four-nat : (k : ℕ) → Q.◌*◌ (nat 4) (nat k) ≡ nat (4 * k)
+four-nat k = sym (nat-mul 4 k)
+
+pub times-one : (k : ℕ) → k * 2 ^ (2 * 0) ≡ k
+times-one k = grind
+
+pub leaf-base : (node L p blocks : ℕ) → L ≡ 4 * p → blocks ≡ p → node * (4 * L) ≡ 16 * (node * blocks)
+leaf-base node L p blocks long is =
+    let q : node * (4 * (4 * p)) ≡ 16 * (node * p) = grind in
+    ap (λ (t : ℕ). node * (4 * t)) long ∙ q ∙ ap (λ (t : ℕ). 16 * (node * t)) (sym is)
+
+pub four-nodes : (node t t' n : ℕ) → t ≡ suc t' → n ≡ node * 2 ^ (2 * t') → node * 2 ^ (2 * t) ≡ 4 * n
+four-nodes node t t' n up is =
+    let two : 2 * t ≡ suc (suc (2 * t')) = omega up in
+    let four : 2 ^ (2 * t) ≡ 4 * 2 ^ (2 * t') = ap (λ (u : ℕ). 2 ^ u) two ∙ omega (twice (suc (2 * t')), twice (2 * t')) in
+    let p : node * (4 * 2 ^ (2 * t')) ≡ 4 * (node * 2 ^ (2 * t')) = grind in
+    ap (λ (u : ℕ). node * u) four ∙ p ∙ ap (λ (u : ℕ). 4 * u) (sym is)

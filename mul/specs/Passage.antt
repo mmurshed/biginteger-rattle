@@ -1,0 +1,325 @@
+-- The ways from limbs to doubles and back.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌-◌, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Pointwise use whole-double
+from Rattle.mul.specs.Polys use alike-add, alike-refl, alike-trans
+from Rattle.mul.specs.Residues use Alike, Lane, Whole, sides, whole-add, whole-nat, whole_stays, within
+from Rattle.mul.specs.Slices use below-four
+from Rattle.mul.specs.Vectors use Bears, Bounded, Near, Reduced, Setting, bounded, each-zipped, lane, settled, split_size, vector
+from RattleOwnership.Slice.Masks use select_lanes
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64
+from RattleFloats.Proofs.Bounds use T_of_true, true_of_T
+from RattleFloats.Proofs.Compare use lt_iff
+from RattleFloats.Proofs.ErrorFree use Good, add_good, mul_good
+from RattleFloats.Proofs.Patterns use of_bits_power, to_bits_normal
+from RattleFloats.Proofs.Powers use mul_power_exact
+from RattleFloats.Proofs.Fractions use //_same
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use pow_pos
+from RattleFloats.Value use fl, least_normal, step, val
+from RattleIeee.Float use canonicalize
+from RattleIntegers.Integer use pos
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use get_elem?, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length, length-append, length-set, replicate, set
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌//◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use nat-add, nat-mul, nat_mono, nat_reflects, stable, ℚ_algebra, ≤_trans
+from reals.Solver.Order use ≤-abs
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], map, zip_with, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- A double that is a whole number from 0 on.
+abbrev pub Counts : (x : Float) (k : ℕ) → Type 0
+Counts x k = Good x × (val x ≡ nat k)
+
+-- A double that is the remainder of a number by `m`.
+abbrev pub Remainder : (m : ℕ) (x : Float) (v : ℚ) → Type 0
+Remainder m x v = (k : ℕ) × (N.◌<◌ k (m)) × Counts x k × Alike m (nat k) v
+
+below-nat : (k m : ℕ) → nat k < nat m → N.◌<◌ k m
+below-nat k m h = elim side [ inl less ↦ less | inr more ↦ absurd (h (nat_mono m k more)) ]
+  where
+    side : (N.◌<◌ k m) ⊎ (N.◌≤◌ m k)
+    side = omega
+
+-- A sum that a double holds.
+pub whole-sum : (x y r : Float) → Good x → Good y → Whole (val x) → Whole (val y) → abs (val x + val y) ≤ nat (2 ^ 53 - 1) → canonicalize r ≡ F.add binary64 x y → Good r × (val r ≡ val x + val y)
+whole-sum x y r gx gy wx wy small is =
+    let (R, value) = add_good x y gx gy (lin small (reify atom) unfold follows in tt) in
+    let exact = value ∙ whole_stays _ (whole-add _ _ wx wy) (lin small (reify atom) unfold follows in tt) in
+    let same = settled r _ is R in
+    (subst Good (sym same) R, ap val same ∙ exact)
+
+pub whole-count : (x : ℚ) → Whole x → 𝟘 ≤ x → (k : ℕ) × (x ≡ nat k)
+whole-count x (p, n, is) from =
+    let order : N.◌≤◌ n (p) = nat_reflects n p (lin (is & from) (reify atom) unfold follows in tt) in
+    let sum : nat (p - n) + nat n ≡ nat p = sym (nat-add (p - n) n) ∙ ap nat (back n p order) in
+    (p - n, lin (is & sum) (reify atom) unfold follows in tt)
+  where
+    back : (n p : ℕ) → N.◌≤◌ n (p) → p - n N.+ n ≡ p
+    back n p h = omega h
+
+pub nothing-there : Good (F.of_bits binary64 0) × (val (F.of_bits binary64 0) ≡ 𝟘)
+unfolding F.fits ◌//◌ val
+nothing-there = ((tt, tt), refl)
+
+-- One lane of `Lanes::plain`: the prime is added below zero.
+pub plain-lane :
+    (m : ℕ) (minus inverse rounder x p z r : Float) (b v : ℚ) (choice : Bool) → Lane m minus inverse rounder → b ≤ 501 // 1000 → Near m b x v → Good p → val p ≡ nat m → Good z → val z ≡ 𝟘 →
+    choice ≡ F.lt x z → canonicalize r ≡ F.add binary64 x (cond choice p z) → Remainder m r v
+unfolding Bounded
+plain-lane m minus inverse rounder x p z r b v choice set small (gx, wx, like, size) gp p-is gz z-is test is = go choice refl
+  where
+    top : nat m ≤ nat (956 N.* 2 ^ 40)
+    top = (bounded m minus inverse rounder set).0
+
+    least : nat (2 ^ 49) ≤ nat m
+    least = (bounded m minus inverse rounder set).1
+
+    some-m : 𝟘 ≤ nat m
+    some-m = lin least (reify atom) unfold follows in tt
+
+    near : abs (val x) ≤ 501 // 1000 * nat m
+    near = lin (size & small ✕ some-m) (reify atom) unfold follows in tt
+
+    up : val x ≤ abs (val x)
+    up = (sides (val x)).0
+
+    down : neg (val x) ≤ abs (val x)
+    down = (sides (val x)).1
+
+    finish : (w : ℚ) → Good r → val r ≡ w → Whole w → 𝟘 ≤ w → w < nat m → Alike m w v → Remainder m r v
+    finish w good value whole from below same =
+        let (k, k-is) = whole-count w whole from in
+        (k, below-nat k m (subst (λ (t : ℚ). t < nat m) k-is below), (good, value ∙ k-is), subst (λ (t : ℚ). Alike m t v) k-is same)
+
+    go : (c : Bool) → choice ≡ c → Remainder m r v
+    go true chosen =
+        let less : val x < val z = (lt_iff x z gx.0 gz.0).0 (T_of_true _ (sym test ∙ chosen)) in
+        let add : canonicalize r ≡ F.add binary64 x p = is ∙ ap (λ (c : Bool). F.add binary64 x (cond c p z)) chosen in
+        let wp : Whole (val p) = subst Whole (sym p-is) (whole-nat m) in
+        let (good, value) = whole-sum x p r gx gp wx wp (within _ _ (lin (up & near & p-is & top) (reify atom) unfold follows in tt) (lin (down & near & p-is & least) (reify atom) unfold follows in tt)) add in
+        let total : val r ≡ val x + nat m = value ∙ ap (λ (t : ℚ). val x + t) p-is in
+        finish (val x + nat m) good total (whole-add _ _ wx (whole-nat m)) (lin (down & near & least) (reify atom) unfold follows in tt) (lin (less & z-is) (reify atom) unfold follows in tt)
+          (alike-trans m _ _ _ (1, 0, lin tt (reify atom) unfold follows in tt) like)
+    go false chosen =
+        let more : 𝟘 ≤ val x = from-none (val x) (λ (h : val x < 𝟘). false≢true (sym (sym test ∙ chosen) ∙ true_of_T _ ((lt_iff x z gx.0 gz.0).1 (subst (λ (t : ℚ). val x < t) (sym z-is) h)))) in
+        let add : canonicalize r ≡ F.add binary64 x z = is ∙ ap (λ (c : Bool). F.add binary64 x (cond c p z)) chosen in
+        let (good, value) = whole-sum x z r gx gz wx (subst Whole (sym z-is) (whole-nat 0)) (within _ _ (lin (up & near & z-is & top) (reify atom) unfold follows in tt) (lin (down & near & z-is & top) (reify atom) unfold follows in tt)) add in
+        finish (val x) good (value ∙ (lin z-is (reify atom) unfold follows in tt)) wx more (lin (up & near & least) (reify atom) unfold follows in tt) like
+      where
+        from-none : (q : ℚ) → ¬ (q < 𝟘) → 𝟘 ≤ q
+        from-none q h = stable _ _ h
+
+-- ---- The bits of a whole number below 2^52
+
+pub wide : Good (F.of_bits binary64 4841369599423283200) × (val (F.of_bits binary64 4841369599423283200) ≡ nat (2 ^ 52))
+wide =
+    let (good, value) = of_bits_power 1075 omega omega in
+    (good, value ∙ //_same (2 ^ 1075) (2 ^ 1023) (2 ^ 52) 1 (pow_pos 1023) omega omega)
+
+pub low-bits :
+    (x w r : Float) (k : ℕ) → N.◌<◌ k (2 ^ 52) → Counts x k → Good w → val w ≡ nat (2 ^ 52) → canonicalize r ≡ F.add binary64 x w → bit_and (F.to_bits binary64 r) (2 ^ 52 - 1) ≡ k
+low-bits x w r k small (gx, x-is) gw w-is is =
+    let whole-x : Whole (val x) = subst Whole (sym x-is) (whole-nat k) in
+    let whole-w : Whole (val w) = subst Whole (sym w-is) (whole-nat (2 ^ 52)) in
+    let sum : val x + val w ≡ nat (2 ^ 52 N.+ k) = ap₂ (λ (a b : ℚ). a + b) x-is w-is ∙ turn (nat k) (nat (2 ^ 52)) ∙ sym (nat-add (2 ^ 52) k) in
+    let top : nat (2 ^ 52 N.+ k) ≤ nat (2 ^ 53 - 1) = nat_mono _ _ (omega small) in
+    let from : 𝟘 ≤ nat (2 ^ 52 N.+ k) = nat_mono 0 _ omega in
+    let (good, value) = whole-sum x w r gx gw whole-x whole-w
+          (within _ _ (lin (sum & top) (reify atom) unfold follows in tt) (lin (sum & from & nat_mono 0 (2 ^ 53 - 1) omega) (reify atom) unfold follows in tt)) is in
+    let bits : F.to_bits binary64 r ≡ 1074 N.* 2 ^ 52 N.+ (2 ^ 52 N.+ k) =
+          to_bits_normal r 1074 (2 ^ 52 N.+ k) good.1 (value ∙ sum ∙ times-one (nat (2 ^ 52 N.+ k))) omega (omega small) omega in
+    ap (λ (t : ℕ). bit_and t (2 ^ 52 - 1)) bits ∙ bit_and-two-pow-sub-one 52 _ ∙ omega small
+  where
+    turn : (a b : ℚ) → a + b ≡ b + a
+    turn a b = ring (reify atom) unfold alike in tt
+
+    times-one : (q : ℚ) → q ≡ q * step binary64 1074
+    times-one q = lin tt (reify atom) unfold follows in tt
+
+-- 32 bits as a double.
+pub counted : (k : ℕ) → N.◌<◌ k (2 ^ 32) → Counts (F.of_int binary64 (pos k)) k
+counted k small = whole-double k (omega small)
+
+-- A lane of the choice between two vectors.
+pub lane-chosen :
+    (x z p r : List Float) (mask : List Bool) (i : ℕ) → N.◌<◌ i 4 → length x ≡ 4 → length z ≡ 4 → length p ≡ 4 → mask ≡ zip_with F.lt x z → r ≡ select_lanes mask p z →
+    lane r i ≡ cond (F.lt (lane x i) (lane z i)) (lane p i) (lane z i)
+unfolding select_lanes zip_with
+lane-chosen x z p r mask i h lx lz lp m-is is =
+    ap (λ (l : List Float). lane l i) (is ∙ ap (λ (m : List Bool). select_lanes m p z) m-is) ∙ go x z p i (omega (h, lx)) (omega (h, lz)) (omega (h, lp))
+  where
+    go : (x z p : List Float) (i : ℕ) → N.◌<◌ i (length x) → N.◌<◌ i (length z) → N.◌<◌ i (length p) →
+        lane (select_lanes (zip_with F.lt x z) p z) i ≡ cond (F.lt (lane x i) (lane z i)) (lane p i) (lane z i)
+    go [] z p i hx hz hp = absurd (omega hx)
+    go (a ∷ x) [] p i hx hz hp = absurd (omega hz)
+    go (a ∷ x) (b ∷ z) [] i hx hz hp = absurd (omega hp)
+    go (a ∷ x) (b ∷ z) (c ∷ p) zero hx hz hp = refl
+    go (a ∷ x) (b ∷ z) (c ∷ p) (suc i) hx hz hp = go x z p i (omega hx) (omega hz) (omega hp)
+
+pub same-lane : (x : Float) (r : List Float) (i : ℕ) → N.◌<◌ i 4 → r ≡ replicate 4 x → lane r i ≡ x
+unfolding replicate
+same-lane x r i h is = ap (λ (l : List Float). lane l i) is ∙ below-four (λ i. lane (x ∷ x ∷ x ∷ x ∷ []) i ≡ x) refl refl refl refl i h
+
+pub lanes-of : (P : ℕ → Float → Type 0) (a b c d : Float) → P 0 a → P 1 b → P 2 c → P 3 d → (i : ℕ) → N.◌<◌ i 4 → P i (lane (a ∷ b ∷ c ∷ d ∷ []) i)
+lanes-of P a b c d pa pb pc pd = below-four (λ i. P i (lane (a ∷ b ∷ c ∷ d ∷ []) i)) pa pb pc pd
+
+-- ---- A limb as a residue
+
+pub up : Good (F.of_bits binary64 4751297606875873280) × (val (F.of_bits binary64 4751297606875873280) ≡ nat (2 ^ 32))
+up =
+    let (good, value) = of_bits_power 1055 omega omega in
+    (good, value ∙ //_same (2 ^ 1055) (2 ^ 1023) (2 ^ 32) 1 (pow_pos 1023) omega omega)
+
+-- The product of 32 bits with 2^32 needs no rounding.
+pub raised : (x w r : Float) (k : ℕ) → N.◌<◌ k (2 ^ 32) → Counts x k → Good w → val w ≡ nat (2 ^ 32) → canonicalize r ≡ F.mul binary64 x w → Counts r (k N.* 2 ^ 32)
+raised x w r k small (gx, x-is) gw w-is is = elim side [
+      inl none ↦
+        let zero-sum : val x * val w ≡ 𝟘 = lin (x-is & ap nat none & multiple (val w) (x-is ∙ ap nat none)) (reify atom) unfold follows in tt in
+        let (good, value) = mul_good x w gx gw (within _ _ (lin zero-sum (reify atom) unfold follows in tt) (lin zero-sum (reify atom) unfold follows in tt)) in
+        done good (value ∙ ap (fl binary64) zero-sum ∙ whole_stays 𝟘 (whole-nat 0) (within-small) ∙ sym zero-sum)
+    | inr more ↦
+        let least : nat 1 ≤ nat k = nat_mono 1 k more in
+        let (good, value) = mul_power_exact x w 0 32 gx gw (w-is ∙ //_same (2 ^ 32) 1 (2 ^ 32) (2 ^ 0) omega omega omega)
+              (≤_trans _ _ _ normal (lin (product & least & ≤-abs ℚ_algebra (val x * val w)) (reify atom) unfold follows in tt))
+              (within _ _ (lin (product & most) (reify atom) unfold follows in tt) (lin (product & from) (reify atom) unfold follows in tt)) in
+        done good value
+    ]
+  where
+    side : (k ≡ 0) ⊎ (N.◌≤◌ 1 k)
+    side = omega
+
+    product : val x * val w ≡ nat k * nat (2 ^ 32)
+    product = ap₂ (λ (a b : ℚ). a * b) x-is w-is
+
+    most : nat k ≤ nat (2 ^ 32)
+    most = nat_mono _ _ (omega small)
+
+    from : 𝟘 ≤ nat k
+    from = nat_mono 0 k omega
+
+    within-small : abs 𝟘 < nat (2 ^ 53)
+    within-small = lin (within 𝟘 𝟘 (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt)) (reify atom) unfold follows in tt
+
+    normal : least_normal binary64 ≤ 𝟙
+    normal = lin tt (reify atom) unfold follows in tt
+
+    done : Good (F.mul binary64 x w) → val (F.mul binary64 x w) ≡ val x * val w → Counts r (k N.* 2 ^ 32)
+    done good value =
+        let same = settled r _ is good in
+        (subst Good (sym same) good, ap val same ∙ value ∙ product ∙ sym (nat-mul k (2 ^ 32)))
+
+-- A limb in two halves, the upper one reduced.
+pub limb-lane :
+    (m : ℕ) (minus inverse rounder h w high near low r : Float) (a : ℕ) → Lane m minus inverse rounder → N.◌<◌ a (2 ^ 64) → Counts h (a N./ 2 ^ 32 N.% 2 ^ 32) → Good w → val w ≡ nat (2 ^ 32) →
+    canonicalize high ≡ F.mul binary64 h w → Reduced m high near → Counts low (a N./ 2 ^ 0 N.% 2 ^ 32) → canonicalize r ≡ F.add binary64 near low → Near m split_size r (nat a)
+unfolding Bounded
+limb-lane m minus inverse rounder h w high near low r a set fits ch gw w-is high-is step (gl, l-is) is =
+    let upper = a N./ 2 ^ 32 N.% 2 ^ 32 in
+    let lower = a N./ 2 ^ 0 N.% 2 ^ 32 in
+    let cut : a ≡ upper N.* 2 ^ 32 N.+ lower = omega fits in
+    let ub : N.◌<◌ upper (2 ^ 32) = omega in
+    let lb : N.◌<◌ lower (2 ^ 32) = omega in
+    let (gH, H-is) = raised h w high upper ub ch gw w-is high-is in
+    let (top, least) = bounded m minus inverse rounder set in
+    let tall : nat (upper N.* 2 ^ 32) ≤ nat (2 ^ 64) = nat_mono _ _ (omega ub) in
+    let from : 𝟘 ≤ nat (upper N.* 2 ^ 32) = nat_mono 0 _ omega in
+    let size : abs (val high) ≤ nat (2 ^ 64) = within _ _ (lin (H-is & tall) (reify atom) unfold follows in tt) (lin (H-is & from) (reify atom) unfold follows in tt) in
+    let (gN, wN, like, sN) = step gH (subst Whole (sym H-is) (whole-nat _)) (lin (size & least) (reify atom) unfold follows in tt) in
+    let (n-up, n-down) = sides (val near) in
+    let l-top : nat lower ≤ nat (2 ^ 32) = nat_mono _ _ (omega lb) in
+    let l-from : 𝟘 ≤ nat lower = nat_mono 0 _ omega in
+    let wl : Whole (val low) = subst Whole (sym l-is) (whole-nat lower) in
+    let total : abs (val near + val low) ≤ split_size * nat m = within _ _ (lin (n-up & sN & size & l-is & l-top & least) (reify atom) unfold follows in tt) (lin (n-down & sN & size & l-is & l-from & least) (reify atom) unfold follows in tt) in
+    let (good, value) = whole-sum near low r gN gl wN wl (lin (total & top) (reify atom) unfold follows in tt) is in
+    (good, subst Whole (sym value) (whole-add _ _ wN wl),
+      subst₂ (λ (s t : ℚ). Alike m s t) (sym value) (ap₂ (λ (s t : ℚ). s + t) H-is l-is ∙ sym (nat-add (upper N.* 2 ^ 32) lower) ∙ ap nat (sym cut)) (alike-add m _ _ _ _ like (alike-refl m (val low))),
+      subst (λ (t : ℚ). abs t ≤ split_size * nat m) (sym value) total)
+
+-- ---- The residues of some limbs, vector after vector
+
+-- The vectors so far have the limbs of `a`.
+abbrev pub Spread : (m : ℕ) (a : List ℕ) (x : List (List Float)) → Type 0
+Spread m a x = Bears m split_size x (λ j. nat (get_or a j 0))
+
+pub spread-next : (m : ℕ) (a : List ℕ) (x : List (List Float)) (v : List Float) → ((j : ℕ) → N.◌<◌ j 4 → Near m split_size (lane v j) (nat (get_or a (4 N.* length x N.+ j) 0))) → Spread m a x → Spread m a (x ++ (v ∷ []))
+spread-next m a x v new before i j hi hj = elim side [
+      inl same ↦ subst₂ (λ (l : List Float) (c : ℕ). Near m split_size (lane l j) (nat (get_or a (4 N.* c N.+ j) 0)))
+          (sym (ap (vector (x ++ (v ∷ []))) same ∙ get_or-append_right x (v ∷ []) [] (length x) omega ∙ ap (vector (v ∷ [])) (let none : length x - length x ≡ 0 = omega in none))) (sym same) (new j hj)
+    | inr less ↦ subst (λ (l : List Float). Near m split_size (lane l j) (nat (get_or a (4 N.* i N.+ j) 0))) (sym (get_or-append x (v ∷ []) [] i less)) (before i j less hj)
+    ]
+  where
+    side : (i ≡ length x) ⊎ (N.◌<◌ i (length x))
+    side = omega (hi, length-append x (v ∷ []))
+
+-- The limbs from `i` on that one vector takes, with zeros after the last one.
+abbrev pub Taken : (a : List ℕ) (i : ℕ) (four : List ℕ) → Type 0
+Taken a i four = (j : ℕ) → N.◌<◌ j 4 → get_or four j 0 ≡ get_or a (i N.+ j) 0
+
+abbrev pub Taking : (a : List ℕ) (i : ℕ) (four : List ℕ) (at : ℕ) → Type 0
+Taking a i four at = (length four ≡ 4) × ((j : ℕ) → N.◌<◌ j 4 → (N.◌<◌ j at → get_or four j 0 ≡ get_or a (i N.+ j) 0) × (N.◌≤◌ at j → get_or four j 0 ≡ 0))
+
+pub taking-start : (a : List ℕ) (i : ℕ) → Taking a i (replicate 4 0) 0
+unfolding replicate
+taking-start a i = (refl, λ j h. (λ none. absurd (omega none), λ _. below-four (λ j. get_or (0 ∷ 0 ∷ 0 ∷ 0 ∷ []) j 0 ≡ 0) refl refl refl refl j h))
+
+pub taking-next : (a : List ℕ) (i : ℕ) (four : List ℕ) (at x : ℕ) → N.◌<◌ at 4 → get_or a (i N.+ at) 0 ≡ x → Taking a i four at → Taking a i (set four at x) (at N.+ 1)
+taking-next a i four at x room is (size, all) = (length-set four at x ∙ size, λ j h. (done j h, λ from. get_or-set-ne four at j x 0 (λ e. absurd (omega (e, from))) ∙ (all j h).1 (omega from)))
+  where
+    done : (j : ℕ) → N.◌<◌ j 4 → N.◌<◌ j (at N.+ 1) → get_or (set four at x) j 0 ≡ get_or a (i N.+ j) 0
+    done j h less = elim side [
+          inl same ↦ subst (λ (j : ℕ). get_or (set four at x) j 0 ≡ get_or a (i N.+ j) 0) (sym same) (get_or-set_same four at x 0 (omega (size, room)) ∙ sym is)
+        | inr before ↦ get_or-set-ne four at j x 0 (λ e. absurd (omega (e, before))) ∙ (all j h).0 before
+        ]
+      where
+        side : (j ≡ at) ⊎ (N.◌<◌ j at)
+        side = omega less
+
+pub taking-end : (a : List ℕ) (i at : ℕ) (four : List ℕ) → N.◌≤◌ (length a) (i N.+ at) → Taking a i four at → Taken a i four
+taking-end a i at four over (_, all) j h = elim side [
+      inl less ↦ (all j h).0 less
+    | inr more ↦ (all j h).1 more ∙ sym (past a (i N.+ j) (omega (over, more)))
+    ]
+  where
+    side : (N.◌<◌ j at) ⊎ (N.◌≤◌ at j)
+    side = omega
+
+    past : (l : List ℕ) (k : ℕ) → N.◌≤◌ (length l) k → get_or l k 0 ≡ 0
+    past [] k h = refl
+    past (x ∷ l) zero h = absurd (omega h)
+    past (x ∷ l) (suc k) h = past l k (omega h)
+
+-- Vectors for the moduli of some lanes, in order.
+abbrev pub Residual : {A V : Type 0} (minus inverse rounder : A → List Float) (items : V → List (List Float)) (ls : List A) (a : List ℕ) (xs : List V) → Type 0
+Residual {A = A} {V = V} minus inverse rounder items ls a xs =
+    (k : ℕ) (l : A) (x : V) → get_elem? ls k ≡ some l → get_elem? xs k ≡ some x →
+    (length (items x) ≡ (length a N.+ 3) N./ 4) × ((m : ℕ) → Setting m (minus l) (inverse l) (rounder l) → Spread m a (items x))
+
+-- The state for the lanes `l` after `i` limbs.
+abbrev pub Spreading : (minus inverse rounder : List Float) (a : List ℕ) (i : ℕ) (x : List (List Float)) → Type 0
+Spreading minus inverse rounder a i x = (i ≡ 4 N.* length x) × ((m : ℕ) → Setting m minus inverse rounder → Spread m a x)
+
+pub spreading-end : (minus inverse rounder : List Float) (a : List ℕ) (i : ℕ) (x : List (List Float)) → N.◌≤◌ (length a) i → N.◌≤◌ i (length a N.+ 3) → Spreading minus inverse rounder a i x →
+    (length x ≡ (length a N.+ 3) N./ 4) × ((m : ℕ) → Setting m minus inverse rounder → Spread m a x)
+spreading-end minus inverse rounder a i x over most (is, all) = (omega (over, most, is), all)
+
+-- One vector more, from the halves of four limbs.
+pub spreading-next :
+    (minus inverse rounder : List Float) (a four : List ℕ) (i : ℕ) (x : List (List Float)) (h w high near low v : List Float) → ((j : ℕ) → N.◌≤◌ (get_or a j 0) (2 ^ 64 - 1)) → Taken a i four →
+    length h ≡ 4 → length w ≡ 4 → length high ≡ 4 → length near ≡ 4 → length low ≡ 4 → length v ≡ 4 →
+    ((j : ℕ) → N.◌<◌ j 4 → Counts (lane h j) (get_or four j 0 N./ 2 ^ 32 N.% 2 ^ 32)) → w ≡ replicate 4 (F.of_bits binary64 4751297606875873280) → map canonicalize high ≡ zip_with (F.mul binary64) h w →
+    ((m : ℕ) → Setting m minus inverse rounder → (j : ℕ) → N.◌<◌ j 4 → Reduced m (lane high j) (lane near j)) →
+    ((j : ℕ) → N.◌<◌ j 4 → Counts (lane low j) (get_or four j 0 N./ 2 ^ 0 N.% 2 ^ 32)) → map canonicalize v ≡ zip_with (F.add binary64) near low →
+    Spreading minus inverse rounder a i x → Spreading minus inverse rounder a (i N.+ 4) (x ++ (v ∷ []))
+spreading-next minus inverse rounder a four i x h w high near low v fits taken lh lw lH ln ll lv uppers w-is high-is step lowers v-is (at, all) =
+    (omega (at, length-append x (v ∷ [])), λ m good. spread-next m a x v (λ j hj.
+      let (gw, vw) = up in
+      let place : get_or four j 0 ≡ get_or a (4 N.* length x N.+ j) 0 = taken j hj ∙ ap (λ (t : ℕ). get_or a (t N.+ j) 0) at in
+      subst (λ (c : ℕ). Near m split_size (lane v j) (nat c)) place
+        (limb-lane m (lane minus j) (lane inverse j) (lane rounder j) (lane h j) _ (lane high j) (lane near j) (lane low j) (lane v j) (get_or four j 0) (good j hj) (omega (fits (i N.+ j), taken j hj)) (uppers j hj) gw vw
+          (each-zipped _ h w high j lh lw lH hj high-is ∙ ap (F.mul binary64 (lane h j)) (same-lane _ w j hj w-is)) (step m good j hj) (lowers j hj) (each-zipped _ near low v j ln ll lv hj v-is))) (all m good))

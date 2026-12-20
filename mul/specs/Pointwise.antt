@@ -1,0 +1,101 @@
+-- The products of two transforms, value by value.
+
+from Prim.Native.Nat use ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Layers use Upto
+from Rattle.mul.specs.Leaves use vector-is
+from Rattle.mul.specs.Nodes use at-most
+from Rattle.mul.specs.Polys use alike-same
+from Rattle.mul.specs.Residues use Whole, whole-nat, whole-neg, within
+from Rattle.mul.specs.Vectors use Multiplied, Near, Setting, Vector, join_size, lane, root_size, split_size, vector, vector-mul
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64, of_int
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg
+from RattleFloats.Proofs.Whole use of_int_exact
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from RattleIntegers.Integer use pos
+from native.Nat use mul-le-mul
+from native.List use get_or-set-ne, get_or-set_same, length, set
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, ◌*◌, ◌+◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use nat-mul, nat_mono
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The second operand, which is the first without another.
+abbrev pub other_of : {A : Type 0} → (A → List (List Float)) → List (List Float) → Option A → List (List Float)
+other_of get x none = x
+other_of get x (some y) = get y
+
+pub whole-double : (c : ℕ) → N.◌≤◌ c (2 ^ 53) → Good (of_int binary64 (pos c)) × (val (of_int binary64 (pos c)) ≡ nat c)
+whole-double c h = of_int_exact (pos c) h
+
+-- What multiplies by `1 - m` divided by `n`.
+pub near-scale : (m c n : ℕ) → m ≡ c N.* n N.+ 1 → N.◌≤◌ 4 n → N.◌≤◌ c (2 ^ 53) → Near m root_size (F.neg (of_int binary64 (pos c))) (neg (nat c))
+near-scale m c n is least small =
+    (minus.0, subst Whole (sym v) (whole-neg _ (whole-nat c)), alike-same m _ _ v, subst (λ (x : ℚ). abs x ≤ root_size * nat m) (sym v) size)
+  where
+    exact : Good (of_int binary64 (pos c)) × (val (of_int binary64 (pos c)) ≡ nat c)
+    exact = whole-double c small
+
+    minus : Good (F.neg (of_int binary64 (pos c))) × (val (F.neg (of_int binary64 (pos c))) ≡ neg (val (of_int binary64 (pos c))))
+    minus = Good-neg _ exact.0
+
+    v : val (F.neg (of_int binary64 (pos c))) ≡ neg (nat c)
+    v = minus.1 ∙ ap neg exact.1
+
+    four : N.◌≤◌ (4 N.* c) m
+    four = let p : N.◌≤◌ (c N.* 4) (c N.* n) = mul-le-mul (at-most c) least in omega (p, is)
+
+    part : nat 4 * nat c ≤ nat m
+    part = subst (λ (x : ℚ). x ≤ nat m) (nat-mul 4 c) (nat_mono _ _ four)
+
+    zero-in : 𝟘 ≤ nat c
+    zero-in = nat_mono 0 c omega
+
+    size : abs (neg (nat c)) ≤ root_size * nat m
+    size = within _ _ (lin (part & zero-in) (reify atom) unfold follows in tt) (lin (part & zero-in) (reify atom) unfold follows in tt)
+
+-- One vector of the products.
+pub product-step :
+    (m : ℕ) (minus inverse rounder x s y p r : List Float) (c : ℚ) (A B : ℕ → ℚ) → Setting m minus inverse rounder → Whole c → ((i : ℕ) → Whole (B i)) →
+    ((i : ℕ) → N.◌<◌ i 4 → Multiplied m (lane x i) (lane s i) (lane p i)) → ((i : ℕ) → N.◌<◌ i 4 → Multiplied m (lane p i) (lane y i) (lane r i)) →
+    Vector m split_size x A → Vector m root_size s (λ _. c) → Vector m split_size y B → Vector m join_size r (λ i. c * (A i * B i))
+product-step m minus inverse rounder x s y p r c A B good hc hb one two hx hs hy =
+    vector-is m join_size r (λ i. B i * (c * A i)) (λ i. c * (A i * B i)) (λ i _. turn (A i) (B i))
+      (vector-mul m minus inverse rounder p y r (77 // 100) split_size join_size (λ i. c * A i) B good (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt)
+        (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) (λ i _. hb i) two
+        (vector-mul m minus inverse rounder x s p split_size root_size (77 // 100) A (λ _. c) good (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt)
+          (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) (λ _ _. hc) one hx hs) hy)
+  where
+    turn : (a b : ℚ) → b * (c * a) ≡ c * (a * b)
+    turn a b = ring (reify atom) unfold alike in tt
+
+-- One vector written.
+pub upto-set :
+    (m : ℕ) (b : ℚ) (old x : List (List Float)) (r : List Float) (g : ℕ → ℚ) (i : ℕ) → length x ≡ length old → N.◌<◌ i (length old) →
+    Vector m b r (λ j. g (4 N.* i N.+ j)) → Upto m b old x g i → Upto m b old (set x i r) g (i N.+ 1)
+upto-set m b old x r g i size inside new before k hk = (done, kept)
+  where
+    there : i ≢ k → vector (set x i r) k ≡ vector x k
+    there other = get_or-set-ne x i k r [] other
+
+    Done : ℕ → Type 0
+    Done k = (j : ℕ) → N.◌<◌ j 4 → Near m b (lane (vector (set x i r) k) j) (g (4 N.* k N.+ j))
+
+    done : N.◌<◌ k (i N.+ 1) → Done k
+    done h = elim side [
+          inl is ↦ subst Done (sym is) (subst (λ (l : List Float). Vector m b l (λ j. g (4 N.* i N.+ j))) (sym (get_or-set_same x i r [] (omega (size, inside)))) new)
+        | inr less ↦ subst (λ (l : List Float). Vector m b l (λ j. g (4 N.* k N.+ j))) (sym (there (λ e. absurd (omega (e, less))))) ((before k hk).0 less)
+        ]
+      where
+        side : (k ≡ i) ⊎ (N.◌<◌ k i)
+        side = omega h
+
+    kept : N.◌≤◌ (i N.+ 1) k → vector (set x i r) k ≡ vector old k
+    kept h = there (λ e. absurd (omega (e, h))) ∙ (before k hk).1 (omega h)
+
+pub small-count : (m c n : ℕ) → m ≡ c N.* n N.+ 1 → N.◌≤◌ 4 n → N.◌≤◌ m (956 N.* 2 ^ 40) → (N.◌≤◌ c (2 ^ 53)) × (N.◌<◌ 1 n)
+small-count m c n is least top = (let p : N.◌≤◌ (c N.* 1) (c N.* n) = mul-le-mul (at-most c) (omega least) in omega (p, is, top), omega least)

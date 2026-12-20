@@ -1,0 +1,140 @@
+-- The numbers that stand in an array while a transform goes over it, as functions of the index.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.mul.specs.Field use Same
+from Rattle.mul.specs.Forms use Form, Odd, form-add, form-mul, form-sub
+from Rattle.mul.specs.Polys use alike-same, alike-scale, alike-sym, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-add, whole-mul, whole-nat, whole-sub
+from RattleFloats.Solve.Rat use alike, atom, ring
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length, length-append,
+    length-set, set
+from native.Nat use mul-le-mul
+from reals.Rational.Rat use nat, ℚ, 𝟙
+use reals.Rational.Rat as Q
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none-ne-some, some, some_inj
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- `x` is below the prime and stands for the whole number `v`.
+abbrev pub Held : (p x : ℕ) (v : ℚ) → Type 0
+Held p x v = (x < p) × Whole v × Form p x v
+
+abbrev pub Holds : (p : ℕ) (l : List ℕ) (i : ℕ) (v : ℚ) → Type 0
+Holds p l i v = Held p (get_or l i 0) v
+
+-- The entries of `l` stand for `f 0`, `f 1` and so on.
+abbrev pub Stands : (p : ℕ) (l : List ℕ) (f : ℕ → ℚ) → Type 0
+Stands p l f = (i : ℕ) → i < length l → Holds p l i (f i)
+
+side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+side x y = omega
+
+-- What a read of the code says.
+pub read : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ some x → (i < length l) × (get_or l i 0 ≡ x)
+read l i x is = elim (side i (length l)) [
+      inl inside ↦ (inside, some_inj.0 (sym (get_elem?-eq-get_or l 0 inside) ∙ is))
+    | inr outside ↦ absurd (none-ne-some x (sym (get_elem?-eq-none l outside) ∙ is))
+    ]
+
+pub read-held : (p : ℕ) (l : List ℕ) (i x : ℕ) (v : ℚ) → get_elem? l i ≡ some x → Holds p l i v → Held p x v
+read-held p l i x v is holds = subst (λ (y : ℕ). Held p y v) (read l i x is).1 holds
+
+-- ---- Arithmetic on what is held
+
+pub held-add : (p r a b : ℕ) (u v : ℚ) → (r < p) × Same p r (a + b) → Held p a u → Held p b v → Held p r (Q.◌+◌ u v)
+held-add p r a b u v (less , same) (_ , hu , fu) (_ , hv , fv) = (less, whole-add u v hu hv, form-add p r a b u v same fu fv)
+
+pub held-sub : (p r a b : ℕ) (u v : ℚ) → (r < p) × Same p (r + b) a → Held p a u → Held p b v → Held p r (Q.◌-◌ u v)
+held-sub p r a b u v (less , same) (_ , hu , fu) (_ , hv , fv) = (less, whole-sub u v hu hv, form-sub p r a b u v same fu fv)
+
+pub held-mul : (p n r a b : ℕ) (u v : ℚ) → Odd p n → (r < p) × Same p (r * 2 ^ 64) (a * b) → Held p a u → Held p b v → Held p r (Q.◌*◌ u v)
+held-mul p n r a b u v odd (less , same) (_ , hu , fu) (_ , hv , fv) = (less, whole-mul u v hu hv, form-mul p n r a b u v odd hu hv same fu fv)
+
+-- ---- Writes
+
+pub holds-set : (p : ℕ) (l : List ℕ) (i x : ℕ) (v : ℚ) → i < length l → Held p x v → Holds p (set l i x) i v
+holds-set p l i x v inside held = subst (λ (y : ℕ). Held p y v) (sym (get_or-set_same l i x 0 inside)) held
+
+pub holds-kept : (p : ℕ) (l : List ℕ) (i j x : ℕ) (v : ℚ) → i ≢ j → Holds p l j v → Holds p (set l i x) j v
+holds-kept p l i j x v other held = subst (λ (y : ℕ). Held p y v) (sym (get_or-set-ne l i j x 0 other)) held
+
+-- The entries below `j` are done and stand for `new`, and the rest still for `old`.
+abbrev pub Partly : (p : ℕ) (l : List ℕ) (old new : ℕ → ℚ) (j : ℕ) → Type 0
+Partly p l old new j = (i : ℕ) → i < length l → (i < j → Holds p l i (new i)) × (j ≤ i → Holds p l i (old i))
+
+pub partly-start : (p : ℕ) (l : List ℕ) (old new : ℕ → ℚ) → Stands p l old → Partly p l old new 0
+partly-start p l old new all i inside = (λ below. absurd omega, λ above. all i inside)
+
+pub partly-end : (p : ℕ) (l : List ℕ) (old new : ℕ → ℚ) (j : ℕ) → length l ≤ j → Partly p l old new j → Stands p l new
+partly-end p l old new j all part i inside = (part i inside).0 omega
+
+pub partly-set :
+    (p : ℕ) (l : List ℕ) (old new : ℕ → ℚ) (j x : ℕ) → j < length l → Held p x (new j) → Partly p l old new j → Partly p (set l j x) old new (j + 1)
+partly-set p l old new j x inside held part i inside' =
+    let within : i < length l = subst (λ (n : ℕ). i < n) (length-set l j x) inside' in
+    let same : (i ≡ j) ⊎ (i ≢ j) = omega in
+    elim same [
+      inl is ↦
+        (λ below. subst (λ (k : ℕ). Holds p (set l j x) k (new k)) (sym is) (holds-set p l j x (new j) inside held), λ above. absurd omega)
+    | inr other ↦
+        let other' : j ≢ i = λ e. other (sym e) in
+        (λ below. holds-kept p l j i x (new i) other' ((part i within).0 omega),
+          λ above. holds-kept p l j i x (old i) other' ((part i within).1 omega))
+    ]
+
+pub partly-next :
+    (p : ℕ) (l : List ℕ) (old new : ℕ → ℚ) (j j' x : ℕ) → j' ≡ j + 1 → j < length l → Held p x (new j) → Partly p l old new j →
+    Partly p (set l j x) old new j'
+partly-next p l old new j j' x is inside held part =
+    subst (λ (m : ℕ). Partly p (set l j x) old new m) (sym is) (partly-set p l old new j x inside held part)
+
+-- The index into the roots stays inside them, so it doesn't wrap.
+pub within-roots : (j h s n : ℕ) → j < h → h * s ≤ n → j * s ≤ n
+within-roots j h s n less fits =
+    let most : j * s ≤ h * s = mul-le-mul omega omega in
+    omega
+
+-- ---- Powers along an array
+
+pub held-first : (p x : ℕ) (v : ℚ) → Held p x v → Held p x (power v 1)
+held-first p x v held = subst (Held p x) (ring (reify atom) unfold alike in tt) held
+
+pub held-next : (p n r a b : ℕ) (v : ℚ) (i : ℕ) → Odd p n → (r < p) × Same p (r * 2 ^ 64) (a * b) → Held p a (power v i) → Held p b v → Held p r (power v (i + 1))
+held-next p n r a b v i odd product one two =
+    let next : suc i ≡ i + 1 = omega in
+    subst (λ (t : ℕ). Held p r (power v t)) next (subst (Held p r) (ring (reify atom) unfold alike in tt) (held-mul p n r a b _ v odd product one two))
+
+pub partly-once : (p : ℕ) (l : List ℕ) (f : ℕ → ℚ) (v : ℚ) → Stands p l f → Partly p l f (λ i. Q.◌*◌ (f i) (power v i)) 1
+partly-once p l f v all i inside = (λ below.
+    let first : 0 ≡ i = omega in
+    subst (λ (t : ℕ). Holds p l t (Q.◌*◌ (f t) (power v t))) first
+      (subst (Held p (get_or l 0 0)) (ring (reify atom) unfold alike in tt) (all 0 omega)), λ above. all i inside)
+
+pub stands-more : (p : ℕ) (l : List ℕ) (x : ℕ) (f : ℕ → ℚ) → Held p x (f (length l)) → Stands p l f → Stands p (l ++ [ x ]) f
+stands-more p l x f held all i inside =
+    let size : length (l ++ [ x ]) ≡ length l + 1 = length-append l [ x ] in
+    let either : (i < length l) ⊎ (i ≡ length l) = omega (inside, size) in
+    elim either [
+      inl before ↦ subst (λ (y : ℕ). Held p y (f i)) (sym (get_or-append l [ x ] 0 i before)) (all i before)
+    | inr here ↦
+        let none : i - length l ≡ 0 = omega in
+        let entry : get_or (l ++ [ x ]) i 0 ≡ x =
+            get_or-append_right l [ x ] 0 i (omega here) ∙ ap (λ (t : ℕ). get_or [ x ] t 0) none in
+        subst (λ (y : ℕ). Held p y (f i)) (sym entry) (subst (λ (t : ℕ). Held p x (f t)) (sym here) held)
+    ]
+
+-- A number has one inverse.
+pub one-inverse : (p : ℕ) (w u v : ℚ) → Whole u → Whole v → Alike p (Q.◌*◌ w u) 𝟙 → Alike p (Q.◌*◌ w v) 𝟙 → Alike p u v
+one-inverse p w u v hu hv one two =
+    alike-trans p _ (Q.◌*◌ u 𝟙) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans p _ (Q.◌*◌ u (Q.◌*◌ w v)) _ (alike-scale p u _ _ hu (alike-sym p _ _ two))
+        (alike-trans p _ (Q.◌*◌ v (Q.◌*◌ w u)) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+          (alike-trans p _ (Q.◌*◌ v 𝟙) _ (alike-scale p v _ _ hv one) (alike-same p _ _ (ring (reify atom) unfold alike in tt)))))
+
+pub held-same : (p x : ℕ) (u v : ℚ) → Alike p u v → Whole v → Held p x u → Held p x v
+held-same p x u v same hv (less , hu , form) =
+    (less, hv, alike-trans p _ _ _ form
+      (alike-trans p _ (Q.◌*◌ (nat (2 ^ 64)) u) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans p _ _ _ (alike-scale p (nat (2 ^ 64)) _ _ (whole-nat (2 ^ 64)) same) (alike-same p _ _ (ring (reify atom) unfold alike in tt)))))

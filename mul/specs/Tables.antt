@@ -1,0 +1,329 @@
+-- The table of roots of `lanes`. `T k` is a root of unity of order `2^k`, each the square of the next.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Forms use Form, alike-mul, power-add, power-mul
+from Rattle.mul.specs.Slices use div-place
+from native.Nat use pow-add
+from Rattle.mul.specs.Nodes use some-power, twice
+from Rattle.mul.specs.Polys use alike-same, alike-scale, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat, whole-neg, within
+from Rattle.mul.specs.Stages use Wholes
+from Rattle.mul.specs.Trees use Roots, point, turn
+from Rattle.mul.specs.Pointwise use whole-double
+from Rattle.mul.specs.Vectors use Near, lane, root_size, vector
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg
+from RattleFloats.Value use val
+use RattleFloats.Ieee as F
+from RattleIntegers.Integer use pos
+use reals.Rational.Rat as Q
+from reals.Rational.RatLaws use nat-add, nat-mul, nat_mono
+from std.Logic use inl, inr, ◌⊎◌
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙, ◌*◌
+from Rattle.mul.specs.Cycles use power-one
+from Rattle.mul.specs.Folds use alike-power
+from Rattle.mul.specs.Grids use root_of
+from Rattle.mul.specs.Layers use Table
+from RattleFloats.Ieee use Float, binary64, of_int
+from native.List use get_or, get_or-append, get_or-append_right, length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+abbrev pub pick : ℕ → ℚ → ℚ
+pick zero x = 𝟙
+pick (suc k) x = x
+
+-- The product of `T (e + 2)` for each bit `e` that `j` has.
+abbrev pub tree : (fuel : ℕ) (T : ℕ → ℚ) → ℕ → ℚ
+tree zero T j = 𝟙
+tree (suc n) T j = pick (j % 2) (T 2) * tree n (λ k. T (suc k)) (j / 2)
+
+one-times : (x : ℚ) → 𝟙 * x ≡ x
+one-times x = ring (reify atom) unfold alike in tt
+
+whole-pick : (k : ℕ) (x : ℚ) → Whole x → Whole (pick k x)
+whole-pick zero x h = whole-nat 1
+whole-pick (suc k) x h = h
+
+pub whole-tree : (n : ℕ) (T : ℕ → ℚ) (j : ℕ) → Wholes T → Whole (tree n T j)
+whole-tree zero T j h = whole-nat 1
+whole-tree (suc n) T j h = whole-mul _ _ (whole-pick (j % 2) (T 2) (h 2)) (whole-tree n (λ k. T (suc k)) (j / 2) (λ k. h (suc k)))
+
+pub tree-zero : (n : ℕ) (T : ℕ → ℚ) → tree n T 0 ≡ 𝟙
+tree-zero zero T = refl
+tree-zero (suc n) T = one-times _ ∙ tree-zero n (λ k. T (suc k))
+
+-- The highest bit of a place.
+pub tree-top : (n e i : ℕ) (T : ℕ → ℚ) → e < n → i < 2 ^ e → tree n T (2 ^ e N.+ i) ≡ T (e N.+ 2) * tree n T i
+tree-top zero e i T less small = absurd (omega less)
+tree-top (suc n) zero i T less small =
+    let none : i ≡ 0 = omega small in
+    subst (λ (i : ℕ). tree (suc n) T (1 N.+ i) ≡ T 2 * tree (suc n) T i) (sym none)
+      (ap (λ (x : ℚ). T 2 * x) (tree-zero n (λ k. T (suc k)) ∙ sym (tree-zero (suc n) T)))
+tree-top (suc n) (suc e) i T less small =
+    ap₂ (λ (a b : ℕ). pick a (T 2) * tree n (λ k. T (suc k)) b) low high
+    ∙ ap (λ (x : ℚ). pick (i % 2) (T 2) * x) (tree-top n e (i / 2) (λ k. T (suc k)) (omega less) (omega (small, twice e)))
+    ∙ turned _ _ _ ∙ ap (λ (k : ℕ). T k * (pick (i % 2) (T 2) * tree n (λ k. T (suc k)) (i / 2))) index
+  where
+    index : suc (e N.+ 2) ≡ suc e N.+ 2
+    index = omega
+
+    low : (2 ^ suc e N.+ i) % 2 ≡ i % 2
+    low = omega (twice e)
+
+    high : (2 ^ suc e N.+ i) / 2 ≡ 2 ^ e N.+ i / 2
+    high = omega (twice e)
+
+    turned : (a b c : ℚ) → a * (b * c) ≡ b * (a * c)
+    turned a b c = ring (reify atom) unfold alike in tt
+
+-- More fuel than bits changes nothing.
+pub tree-fuel : (n i : ℕ) (T : ℕ → ℚ) → i < 2 ^ n → tree n T i ≡ tree (suc n) T i
+tree-fuel zero i T small =
+    let none : i ≡ 0 = omega small in
+    subst (λ (i : ℕ). tree 0 T i ≡ tree 1 T i) (sym none) (sym (tree-zero 1 T))
+tree-fuel (suc n) i T small = ap (λ (x : ℚ). pick (i % 2) (T 2) * x) (tree-fuel n (i / 2) (λ k. T (suc k)) (omega (small, twice n)))
+
+-- Each root up to the `b + 2`nd is the square of the next.
+abbrev pub Squares : (m b : ℕ) (T : ℕ → ℚ) → Type 0
+Squares m b T = (k : ℕ) → 1 ≤ k → k ≤ b → Alike m (T (suc k) * T (suc k)) (T k)
+
+pick-square : (m k : ℕ) (x y : ℚ) → (0 < k → Alike m (x * x) y) → Alike m (pick k x * pick k x) (pick k y)
+pick-square m zero x y h = alike-same m _ _ (one-times 𝟙)
+pick-square m (suc k) x y h = h omega
+
+shuffle : (a b c d : ℚ) → (a * b) * (c * d) ≡ (a * c) * (b * d)
+shuffle a b c d = ring (reify atom) unfold alike in tt
+
+pub tree-square : (m n b i : ℕ) (T : ℕ → ℚ) → Wholes T → ((k : ℕ) → 2 ≤ k → k ≤ suc b → Alike m (T (suc k) * T (suc k)) (T k)) → i < 2 ^ b →
+    Alike m (tree n (λ k. T (suc k)) i * tree n (λ k. T (suc k)) i) (tree n T i)
+tree-square m zero b i T hT squares small = alike-same m _ _ (one-times 𝟙)
+tree-square m (suc n) zero i T hT squares small =
+    let none : i ≡ 0 = omega small in
+    subst (λ (i : ℕ). Alike m (tree (suc n) (λ k. T (suc k)) i * tree (suc n) (λ k. T (suc k)) i) (tree (suc n) T i)) (sym none)
+      (alike-same m _ _ (ap₂ (λ (x y : ℚ). x * y) (tree-zero (suc n) (λ k. T (suc k))) (tree-zero (suc n) (λ k. T (suc k))) ∙ one-times 𝟙 ∙ sym (tree-zero (suc n) T)))
+tree-square m (suc n) (suc b) i T hT squares small =
+    alike-trans m _ _ _ (alike-same m _ _ (shuffle _ _ _ _))
+      (alike-mul m _ _ _ _ (whole-mul _ _ (whole-pick (i % 2) (T 3) (hT 3)) (whole-pick (i % 2) (T 3) (hT 3))) (whole-tree n (λ k. T (suc k)) (i / 2) (λ k. hT (suc k)))
+        (pick-square m (i % 2) (T 3) (T 2) (λ _. squares 2 omega omega))
+        (tree-square m n b (i / 2) (λ k. T (suc k)) (λ k. hT (suc k)) (λ k one most. squares (suc k) (omega one) (omega most)) (omega (small, twice b))))
+
+pub grown : (b n : ℕ) → b ≤ n → 2 ^ b ≤ 2 ^ n
+grown zero n le = omega (some-power n)
+grown (suc b) zero le = absurd (omega le)
+grown (suc b) (suc n) le = omega (twice b, twice n, grown b n (omega le))
+
+turned-by : (m k : ℕ) (u x : ℚ) → (0 < k → Alike m (u * u) (neg 𝟙)) → Whole x → Alike m ((pick k u * pick k u) * x) (turn k x)
+turned-by m zero u x one hx = alike-same m _ _ (ring (reify atom) unfold alike in tt)
+turned-by m (suc k) u x one hx =
+    alike-trans m _ _ _ (alike-same m _ _ (swap _ _)) (alike-trans m _ _ _ (alike-scale m x _ _ hx (one omega)) (alike-same m _ _ (minus-one x)))
+  where
+    swap : (a b : ℚ) → a * b ≡ b * a
+    swap a b = ring (reify atom) unfold alike in tt
+
+    minus-one : (x : ℚ) → x * neg 𝟙 ≡ neg x
+    minus-one x = ring (reify atom) unfold alike in tt
+
+-- So the table is one of roots, as `Trees` takes them.
+pub tree-roots : (m n b : ℕ) (T : ℕ → ℚ) → Wholes T → b ≤ n → Squares m b T → Alike m (T 1) (neg 𝟙) → Roots m (2 ^ b) (tree (suc n) T)
+tree-roots m n zero T hT fits squares minus j less =
+    (whole-tree (suc n) T j hT, subst (λ (j : ℕ). Alike m (tree (suc n) T j * tree (suc n) T j) (point (tree (suc n) T) j)) (sym none)
+      (alike-same m _ _ (ap₂ (λ (x y : ℚ). x * y) (tree-zero (suc n) T) (tree-zero (suc n) T) ∙ one-times 𝟙 ∙ sym (tree-zero (suc n) T))))
+  where
+    none : j ≡ 0
+    none = omega less
+tree-roots m n (suc b) T hT fits squares minus j less =
+    (whole-tree (suc n) T j hT,
+      alike-trans m _ _ _ (alike-same m _ _ (shuffle _ _ _ _))
+        (alike-trans m _ _ _ (alike-scale m _ _ _ (whole-mul _ _ (whole-pick (j % 2) (T 2) (hT 2)) (whole-pick (j % 2) (T 2) (hT 2)))
+            (tree-square m n b (j / 2) T hT (λ k one most. squares k (omega one) most) half))
+          (alike-trans m _ _ _ (turned-by m (j % 2) (T 2) _ (λ _. alike-trans m _ _ _ (squares 1 omega omega) minus) (whole-tree n T (j / 2) hT))
+            (alike-same m _ _ (ap (turn (j % 2)) (tree-fuel n (j / 2) T (omega (half, grown b n (omega fits)))))))))
+  where
+    half : j / 2 < 2 ^ b
+    half = omega (less, twice b)
+
+-- And so are the inverses.
+pub tree-inverse :
+    (m n b j : ℕ) (T U : ℕ → ℚ) → Wholes T → Wholes U → ((k : ℕ) → 2 ≤ k → k ≤ suc b → Alike m (U k * T k) 𝟙) → j < 2 ^ b → Alike m (tree n U j * tree n T j) 𝟙
+tree-inverse m zero b j T U hT hU inverse less = alike-same m _ _ (one-times 𝟙)
+tree-inverse m (suc n) zero j T U hT hU inverse less =
+    let none : j ≡ 0 = omega less in
+    subst (λ (j : ℕ). Alike m (tree (suc n) U j * tree (suc n) T j) 𝟙) (sym none)
+      (alike-same m _ _ (ap₂ (λ (x y : ℚ). x * y) (tree-zero (suc n) U) (tree-zero (suc n) T) ∙ one-times 𝟙))
+tree-inverse m (suc n) (suc b) j T U hT hU inverse less =
+    alike-trans m _ _ _ (alike-same m _ _ (shuffle _ _ _ _))
+      (alike-trans m _ _ _
+        (alike-mul m _ _ _ _ (whole-mul _ _ (whole-pick (j % 2) (U 2) (hU 2)) (whole-pick (j % 2) (T 2) (hT 2))) (whole-nat 1)
+          (both (j % 2)) (tree-inverse m n b (j / 2) (λ k. T (suc k)) (λ k. U (suc k)) (λ k. hT (suc k)) (λ k. hU (suc k)) (λ k one most. inverse (suc k) (omega one) (omega most)) (omega (less, twice b))))
+        (alike-same m _ _ (one-times 𝟙)))
+  where
+    both : (k : ℕ) → Alike m (pick k (U 2) * pick k (T 2)) 𝟙
+    both zero = alike-same m _ _ (one-times 𝟙)
+    both (suc k) = inverse 2 omega omega
+
+-- ---- The powers of one root of order `2^top`
+
+-- `g` to the `(m - 1) / 2^k`.
+pub order-step : (m K k : ℕ) → (m N.- 1) / 2 ^ K N.* 2 ^ K N.+ 1 ≡ m → k ≤ K → (m N.- 1) / 2 ^ k ≡ (m N.- 1) / 2 ^ K N.* 2 ^ (K N.- k)
+order-step m K k whole le =
+    div-place (m N.- 1) (2 ^ k) ((m N.- 1) / 2 ^ K N.* 2 ^ (K N.- k)) 0 (omega (whole, flat)) (some-power k)
+  where
+    split : 2 ^ K ≡ 2 ^ (K N.- k) N.* 2 ^ k
+    split = let p : K ≡ (K N.- k) N.+ k = omega le in ap (λ (t : ℕ). 2 ^ t) p ∙ pow-add 2 (K N.- k) k
+
+    flat : (m N.- 1) / 2 ^ K N.* 2 ^ K ≡ (m N.- 1) / 2 ^ K N.* 2 ^ (K N.- k) N.* 2 ^ k
+    flat = let p : (m N.- 1) / 2 ^ K N.* (2 ^ (K N.- k) N.* 2 ^ k) ≡ (m N.- 1) / 2 ^ K N.* 2 ^ (K N.- k) N.* 2 ^ k = grind in ap (λ (t : ℕ). (m N.- 1) / 2 ^ K N.* t) split ∙ p
+
+-- Two equal factors halve the order.
+pub order-square : (w : ℚ) (K k : ℕ) → suc k ≤ K → power w (2 ^ (K N.- suc k)) * power w (2 ^ (K N.- suc k)) ≡ power w (2 ^ (K N.- k))
+order-square w K k le =
+    sym (power-add w (2 ^ (K N.- suc k)) (2 ^ (K N.- suc k))) ∙ ap (power w) double
+  where
+    double : 2 ^ (K N.- suc k) N.+ 2 ^ (K N.- suc k) ≡ 2 ^ (K N.- k)
+    double = let p : K N.- k ≡ suc (K N.- suc k) = omega le in omega (twice (K N.- suc k), ap (λ (t : ℕ). 2 ^ t) p)
+
+-- What `roots` gives: entries that are `tree` of some `T`, which are the roots from the generator, or undo them.
+abbrev pub Rooted : (m : ℕ) (g : ℚ) (inverted : Bool) (table : List (List Float)) → Type 0
+Rooted m g inverted table =
+    (b : ℕ) × (T : ℕ → ℚ) × (4 N.* length table ≤ 2 ^ b) × (b ≤ 30) × Wholes T × Table m table (tree 32 T)
+    × Squares m b (λ k. root_of m g (2 ^ k)) × Alike m (root_of m g (2 ^ 1)) (neg 𝟙)
+    × (inverted ≡ false → (k : ℕ) → k ≤ suc b → T k ≡ root_of m g (2 ^ k))
+    × (inverted ≡ true → (k : ℕ) → k ≤ suc b → Alike m (T k * root_of m g (2 ^ k)) 𝟙)
+
+-- The residues `turns` are those of `T`, from place 2 to `K`.
+abbrev pub Turned : (m K : ℕ) (turns : List ℕ) (T : ℕ → ℚ) → Type 0
+Turned m K turns T = (k : ℕ) → 2 ≤ k → k ≤ K → (get_or turns k 0 < m) × Form m (get_or turns k 0) (T k)
+
+-- ---- Doubles near zero for residues
+
+pub near-low : (m a : ℕ) (v : ℚ) → m ≤ 956 N.* 2 ^ 40 → a ≤ m / 2 → Alike m (nat a) v → Near m root_size (of_int binary64 (pos a)) v
+near-low m a v top small like =
+    (exact.0, subst Whole (sym exact.1) (whole-nat a), alike-trans m _ _ _ (alike-same m _ _ exact.1) like, subst (λ (x : ℚ). Q.◌≤◌ (Q.abs x) (root_size * nat m)) (sym exact.1) size)
+  where
+    exact : Good (of_int binary64 (pos a)) × (val (of_int binary64 (pos a)) ≡ nat a)
+    exact = whole-double a (omega (top, small))
+
+    double : Q.◌≤◌ (nat 2 * nat a) (nat m)
+    double = subst (λ (x : ℚ). Q.◌≤◌ x (nat m)) (nat-mul 2 a) (nat_mono _ _ (omega small))
+
+    positive : Q.◌≤◌ Q.𝟘 (nat a)
+    positive = nat_mono 0 a omega
+
+    size : Q.◌≤◌ (Q.abs (nat a)) (root_size * nat m)
+    size = within _ _ (lin (double & positive) (reify atom) unfold follows in tt) (lin (double & positive) (reify atom) unfold follows in tt)
+
+pub near-high : (m a : ℕ) (v : ℚ) → m ≤ 956 N.* 2 ^ 40 → m / 2 < a → a < m → Alike m (nat a) v → Near m root_size (F.neg (of_int binary64 (pos (m N.- a)))) v
+near-high m a v top large less like =
+    (minus.0, subst Whole (sym is) (whole-neg _ (whole-nat (m N.- a))), alike-trans m _ _ _ (0, 1, lin (is & sum) (reify atom) unfold follows in tt) like,
+      subst (λ (x : ℚ). Q.◌≤◌ (Q.abs x) (root_size * nat m)) (sym is) size)
+  where
+    exact : Good (of_int binary64 (pos (m N.- a))) × (val (of_int binary64 (pos (m N.- a))) ≡ nat (m N.- a))
+    exact = whole-double (m N.- a) (omega top)
+
+    minus : Good (F.neg (of_int binary64 (pos (m N.- a)))) × (val (F.neg (of_int binary64 (pos (m N.- a)))) ≡ neg (val (of_int binary64 (pos (m N.- a)))))
+    minus = Good-neg _ exact.0
+
+    is : val (F.neg (of_int binary64 (pos (m N.- a)))) ≡ neg (nat (m N.- a))
+    is = minus.1 ∙ ap neg exact.1
+
+    sum : nat m ≡ Q.◌+◌ (nat (m N.- a)) (nat a)
+    sum = let p : m ≡ (m N.- a) N.+ a = omega less in ap nat p ∙ nat-add (m N.- a) a
+
+    double : Q.◌≤◌ (nat 2 * nat (m N.- a)) (nat m)
+    double = subst (λ (x : ℚ). Q.◌≤◌ x (nat m)) (nat-mul 2 (m N.- a)) (nat_mono _ _ (omega large))
+
+    positive : Q.◌≤◌ Q.𝟘 (nat (m N.- a))
+    positive = nat_mono 0 (m N.- a) omega
+
+    size : Q.◌≤◌ (Q.abs (neg (nat (m N.- a)))) (root_size * nat m)
+    size = within _ _ (lin (double & positive) (reify atom) unfold follows in tt) (lin (double & positive) (reify atom) unfold follows in tt)
+
+-- ---- The table as it grows
+
+pub table-push :
+    (m : ℕ) (t u : List (List Float)) (v : List Float) (r : ℕ → ℚ) → u ≡ t ++ (v ∷ []) → Table m t r → ((j : ℕ) → j < 4 → Near m root_size (lane v j) (r (4 N.* length t N.+ j))) → Table m u r
+table-push m t u v r is all new j less = elim side [
+      inl low ↦ subst (λ (l : List Float). Near m root_size (lane l (j % 4)) (r j)) (sym (ap (λ l. vector l (j / 4)) is ∙ get_or-append t (v ∷ []) [] (j / 4) low)) (all j (omega low))
+    | inr high ↦
+        let here : j / 4 ≡ length t = omega (high, less, ap length is, length-append t (v ∷ [])) in
+        let none : j / 4 N.- length t ≡ 0 = omega here in
+        let place : 4 N.* length t N.+ j % 4 ≡ j = omega here in
+        subst₂ (λ (l : List Float) (i : ℕ). Near m root_size (lane l (j % 4)) (r i))
+          (sym (ap (λ l. vector l (j / 4)) is ∙ get_or-append_right t (v ∷ []) [] (j / 4) high ∙ ap (vector (v ∷ [])) none)) place (new (j % 4) omega)
+    ]
+  where
+    side : (j / 4 < length t) ⊎ (length t ≤ j / 4)
+    side = omega
+
+-- Its first four entries.
+pub first-entries : (T : ℕ → ℚ) → (tree 32 T 0 ≡ 𝟙) × (tree 32 T 1 ≡ T 2) × (tree 32 T 2 ≡ T 3) × (tree 32 T 3 ≡ T 3 * T 2)
+first-entries T = (none, one, tree-top 32 1 0 T omega omega ∙ ap (λ (x : ℚ). T 3 * x) none ∙ times-one (T 3), tree-top 32 1 1 T omega omega ∙ ap (λ (x : ℚ). T 3 * x) one)
+  where
+    times-one : (x : ℚ) → x * 𝟙 ≡ x
+    times-one x = ring (reify atom) unfold alike in tt
+
+    none : tree 32 T 0 ≡ 𝟙
+    none = tree-zero 32 T
+
+    one : tree 32 T 1 ≡ T 2
+    one = tree-top 32 0 0 T omega omega ∙ ap (λ (x : ℚ). T 2 * x) none ∙ times-one (T 2)
+
+-- One vector more of a table that is being doubled.
+pub grown-entry : (s size i j : ℕ) (T : ℕ → ℚ) → size ≡ 2 ^ s → s ≤ 28 → i < size → j < 4 → T (s N.+ 4) * tree 32 T (4 N.* i N.+ j) ≡ tree 32 T (4 N.* (size N.+ i) N.+ j)
+grown-entry s size i j T is less hi hj =
+    let up : 2 ^ (s N.+ 2) ≡ 4 N.* size = let p : s N.+ 2 ≡ suc (suc s) = omega in ap (λ (t : ℕ). 2 ^ t) p ∙ omega (twice (suc s), twice s, is) in
+    let index : s N.+ 2 N.+ 2 ≡ s N.+ 4 = omega in
+    let place : 2 ^ (s N.+ 2) N.+ (4 N.* i N.+ j) ≡ 4 N.* (size N.+ i) N.+ j = omega up in
+    ap (λ (k : ℕ). T k * tree 32 T (4 N.* i N.+ j)) (sym index) ∙ sym (tree-top 32 (s N.+ 2) (4 N.* i N.+ j) T (omega less) (omega (up, hi, hj))) ∙ ap (tree 32 T) place
+
+pub first-power : (w : ℚ) → w ≡ power w (2 ^ 0)
+first-power w = ring (reify atom) unfold alike in tt
+
+pub near-one : (m : ℕ) → m ≤ 956 N.* 2 ^ 40 → 2 ^ 49 ≤ m → Near m root_size (of_int binary64 (pos 1)) 𝟙
+near-one m top least = near-low m 1 𝟙 top (omega least) (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+
+pub swapped : (m : ℕ) (a b : ℚ) → Alike m (a * b) 𝟙 → Alike m (b * a) 𝟙
+swapped m a b like = alike-trans m _ _ _ (alike-same m _ _ (ring (reify atom) unfold alike in tt)) like
+
+-- How far up the roots of a growing table lie.
+pub bits-fit : (s K count size : ℕ) → size ≡ 2 ^ s → size < count → 8 N.* count ≤ 2 ^ (K N.- 1) → 3 ≤ K → s N.+ 4 ≤ K
+bits-fit s K count size is small enough three = elim side [ inl fits ↦ fits | inr not ↦ absurd (omega (grown (K N.- 1) (s N.+ 3) (omega not), eight, is, small, enough)) ]
+  where
+    side : (s N.+ 4 ≤ K) ⊎ (K < s N.+ 4)
+    side = omega
+
+    eight : 2 ^ (s N.+ 3) ≡ 8 N.* 2 ^ s
+    eight = let p : s N.+ 3 ≡ suc (suc (suc s)) = omega in ap (λ (t : ℕ). 2 ^ t) p ∙ omega (twice (suc (suc s)), twice (suc s), twice s)
+
+pub table-fits : (s K count size : ℕ) → size ≡ 2 ^ s → size ≤ 2 N.* count N.+ 1 → 8 N.* count ≤ 2 ^ (K N.- 1) → 3 ≤ K → 4 N.* size ≤ 2 ^ (K N.- 1)
+table-fits zero K count size is small enough three = omega (is, grown 2 (K N.- 1) (omega three))
+table-fits (suc s) K count size is small enough three = omega (is, twice s, small, enough)
+
+-- The roots from the generator.
+pub root-is : (m : ℕ) (g : ℚ) (K k : ℕ) → (m N.- 1) / 2 ^ K N.* 2 ^ K N.+ 1 ≡ m → k ≤ K → root_of m g (2 ^ k) ≡ power (power g ((m N.- 1) / 2 ^ K)) (2 ^ (K N.- k))
+root-is m g K k whole le = ap (power g) (order-step m K k whole le) ∙ power-mul g ((m N.- 1) / 2 ^ K) (2 ^ (K N.- k))
+
+pub root-squares : (m : ℕ) (g : ℚ) (K b : ℕ) → (m N.- 1) / 2 ^ K N.* 2 ^ K N.+ 1 ≡ m → suc b ≡ K → Squares m b (λ k. root_of m g (2 ^ k))
+root-squares m g K b whole up k one most =
+    let next : suc k ≤ K = omega (most, up) in
+    alike-same m _ _ (ap₂ (λ (x y : ℚ). x * y) (root-is m g K (suc k) whole next) (root-is m g K (suc k) whole next)
+      ∙ order-square (power g ((m N.- 1) / 2 ^ K)) K k next ∙ sym (root-is m g K k whole (omega next)))
+
+pub root-minus : (m : ℕ) (g : ℚ) (K : ℕ) → (m N.- 1) / 2 ^ K N.* 2 ^ K N.+ 1 ≡ m → 1 ≤ K → Alike m (power (power g ((m N.- 1) / 2 ^ K)) (2 ^ K / 2)) (neg 𝟙) →
+    Alike m (root_of m g (2 ^ 1)) (neg 𝟙)
+root-minus m g K whole one minus = alike-trans m _ _ _ (alike-same m _ _ (root-is m g K 1 whole one ∙ ap (power (power g ((m N.- 1) / 2 ^ K))) half)) minus
+  where
+    half : 2 ^ (K N.- 1) ≡ 2 ^ K / 2
+    half = let p : K ≡ suc (K N.- 1) = omega one in omega (ap (λ (t : ℕ). 2 ^ t) p, twice (K N.- 1))
+
+pub undone-power : (m : ℕ) (w v : ℚ) (n : ℕ) (r : ℚ) → Whole w → Whole v → Alike m (w * v) 𝟙 → r ≡ power v n → Alike m (power w n * r) 𝟙
+undone-power m w v n r hw hv undone is =
+    alike-trans m _ _ _ (alike-same m _ _ (ap (λ (x : ℚ). power w n * x) is ∙ both n))
+      (alike-trans m _ _ _ (alike-power m n (w * v) 𝟙 (whole-mul _ _ hw hv) (whole-nat 1) undone) (alike-same m _ _ (power-one n)))
+  where
+    both : (n : ℕ) → power w n * power v n ≡ power (w * v) n
+    both zero = one-times 𝟙
+    both (suc n) = shuffle w (power w n) v (power v n) ∙ ap (λ (x : ℚ). (w * v) * x) (both n)

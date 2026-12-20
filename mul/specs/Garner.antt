@@ -1,0 +1,465 @@
+-- The three residues of a coefficient give the coefficient (Garner), and the coefficients, each at its limb,
+-- add up to the product.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.bigspec.specs use radix, value
+from Rattle.mul.specs.Cycles use Plain, plain-same, plain-turn
+from Rattle.mul.specs.Field use Same
+from Rattle.mul.specs.Folds use conv, entry, fold-block, folds, one_at, past-end, product_of
+from Rattle.bigspec.specs.Laws use value-take-set
+from Rattle.mul.specs.Forms use Form, Odd, of-same, some-value
+from Rattle.mul.specs.Polys use alike-add, alike-neg, alike-same, alike-scale, alike-sym, alike-trans, power
+from Rattle.mul.specs.Stages use Wholes
+from Rattle.mul.specs.Residues use Alike, Whole, whole-add, whole-mul, whole-nat, whole-sub
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-drop, length-set, set, take, take_of_length-le
+from std.Bool use Bool, cond, false, true
+from native.Nat use div-add-mod', le_antisymm, mod-eq_of_lt, mul-add-mod_self_right, mul-le-mul
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Rational.RatLaws use nat-add, nat-mul, nat_reflects
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, some_inj
+use std.Option as Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Residues as remainders
+
+pub nat_injective : (m n : ℕ) → nat m ≡ nat n → m ≡ n
+nat_injective m n same =
+    le_antisymm (nat_reflects m n (lin same (reify atom) unfold follows in tt)) (nat_reflects n m (lin same (reify atom) unfold follows in tt))
+
+pub plain-mod : (p x y : ℕ) → Plain p x (nat y) → x ≡ y % p
+plain-mod p x y (less, whole, (a, b, is)) =
+    let sums : x N.+ b N.* p ≡ y N.+ a N.* p = nat_injective _ _
+          (nat-add x (b N.* p) ∙ lin (is & nat-mul b p & multiple (neg 𝟙) (nat-add y (a N.* p)) & multiple (neg 𝟙) (nat-mul a p)) (reify atom) unfold follows in tt) in
+    let left : x N.+ b N.* p ≡ b N.* p N.+ x = omega in
+    let right : y N.+ a N.* p ≡ a N.* p N.+ y = omega in
+    sym (mod-eq_of_lt less) ∙ sym (mul-add-mod_self_right b p x) ∙ ap (λ (t : ℕ). t % p) (sym left ∙ sums ∙ right) ∙ mul-add-mod_self_right a p y
+
+pub plain-add :
+    (p r a b : ℕ) (u v : ℚ) → (r < p) × Same p r (a N.+ b) → Plain p a u → Plain p b v → Plain p r (u + v)
+plain-add p r a b u v (less, same) (a-less, hu, x) (b-less, hv, y) =
+    (less, whole-add _ _ hu hv,
+      alike-trans p _ _ _ (of-same p _ _ same) (alike-trans p _ _ _ (alike-same p _ _ (nat-add a b)) (alike-add p _ _ _ _ x y)))
+
+pub plain-sub :
+    (p r a b : ℕ) (u v : ℚ) → (r < p) × Same p (r N.+ b) a → Plain p a u → Plain p b v → Plain p r (u - v)
+plain-sub p r a b u v (less, same) (a-less, hu, x) (b-less, hv, y) =
+    (less, whole-sub _ _ hu hv,
+      alike-trans p _ ((nat r + nat b) + neg (nat b)) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans p _ (nat a + neg (nat b)) _
+          (alike-add p _ _ _ _ (alike-trans p _ _ _ (alike-same p _ _ (sym (nat-add r b))) (of-same p _ _ same)) (alike-neg p _ _ (alike-sym p _ _ (alike-same p _ _ refl))))
+          (alike-trans p _ _ _ (alike-add p _ _ _ _ x (alike-neg p _ _ y)) (alike-same p _ _ (ring (reify atom) unfold alike in tt)))))
+
+-- The prime is odd, so half of a residue is one number.
+pub plain-half : (p n r a : ℕ) (v : ℚ) → Odd p n → (r < p) × Same p (2 N.* r) a → Plain p a (nat 2 * v) → Whole v → Plain p r v
+plain-half p n r a v (c, odd) (less, same) (a-less, hu, x) hv =
+    let h = c N.* 2 ^ 63 in
+    let twice : p N.* n N.+ 1 ≡ h N.* 2 = omega odd in
+    let one : Alike p (nat h * nat 2) 𝟙 =
+        (n, 0, lin (ap nat twice & nat-add (p N.* n) 1 & nat-mul p n & nat-mul h 2) (reify atom) unfold follows in tt) in
+    let double = alike-trans p _ _ _ (alike-same p _ _ (sym (nat-mul 2 r))) (alike-trans p _ _ _ (of-same p _ _ same) x) in
+    (less, hv,
+      alike-trans p _ (nat r * 𝟙) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans p _ _ _ (alike-scale p (nat r) _ _ (whole-nat r) (alike-sym p _ _ one))
+          (alike-trans p _ (nat h * (nat 2 * nat r)) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+            (alike-trans p _ _ _ (alike-scale p (nat h) _ _ (whole-nat h) double)
+              (alike-trans p _ (v * (nat h * nat 2)) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+                (alike-trans p _ _ _ (alike-scale p v _ _ hv one) (alike-same p _ _ (ring (reify atom) unfold alike in tt))))))))
+
+-- ---- Garner's steps
+
+-- `x` is the inverse of `p` modulo `q`, in the form.
+abbrev pub Inverts : (q x p : ℕ) → Type 0
+Inverts q x p = (x < q) × ((u : ℚ) → Whole u → Form q x u → Alike q (nat p * u) 𝟙)
+
+-- What `Garner` holds.
+pub record Crossing (p q r a b c lo hi : ℕ) : Type 0 where
+  pub first-order : p ≤ q
+  pub second-order : q ≤ r
+  pub first : Inverts q a p
+  pub second : Inverts r b p
+  pub third : Inverts r c q
+  pub both : lo N.+ hi N.* 2 ^ 64 ≡ p N.* q
+
+-- Where `P = v + p · k`, the product of `P - v` and the inverse is `k`.
+pub divided :
+    (q n s r x p v k P : ℕ) (u : ℚ) → Odd q n → Inverts q x p → Whole u → Form q x u → P ≡ v N.+ p N.* k → Plain q s (nat P - nat v) →
+    (r < q) × Same q (r N.* 2 ^ 64) (s N.* x) → Plain q r (nat k)
+divided q n s r x p v k P u odd (less, inverse) hu form whole diff product =
+    plain-same q r _ (nat k)
+      (alike-trans q _ (nat k * (nat p * u)) _
+        (alike-same q _ _ (lin (multiple u (ap nat whole)  & multiple u (nat-add v (p N.* k)) & multiple u (nat-mul p k)) (reify atom) unfold follows in tt))
+        (alike-trans q _ _ _ (alike-scale q (nat k) _ _ (whole-nat k) (inverse u hu form)) (alike-same q _ _ (ring (reify atom) unfold alike in tt))))
+      (whole-nat k) (plain-turn q n r s x (nat P - nat v) u odd product diff (less, hu, form))
+
+-- The digits of `P` to the bases `p` and `q`, and what is above them.
+pub digits : (p q r P v1 v2 v3 : ℕ) → 0 < p → 0 < q → P < p N.* q N.* r → v1 ≡ P % p → v2 ≡ P / p % q → v3 ≡ P / p / q % r →
+    (P ≡ v1 N.+ p N.* (P / p)) × (P / p ≡ v2 N.+ q N.* (P / p / q)) × (v3 ≡ P / p / q)
+digits p q r P v1 v2 v3 some some' small one two three =
+    let first : P ≡ v1 N.+ p N.* (P / p) = omega (div-add-mod' P p, one) in
+    let second : P / p ≡ v2 N.+ q N.* (P / p / q) = omega (div-add-mod' (P / p) q, two) in
+    let k = P / p / q in
+    let under : k < r = elim (side k r) [
+          inl is ↦ is
+        | inr over ↦
+            let a : q N.* r ≤ q N.* k = mul-le-mul omega over in
+            let b : p N.* (q N.* r) ≤ p N.* (P / p) = mul-le-mul omega (omega (a, second)) in
+            absurd (omega (b, first, small))
+        ] in
+    (first, second, three ∙ mod-eq_of_lt under)
+  where
+    side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    side x y = omega
+
+-- The limbs that the code adds up are those of the coefficient and the carry.
+pub summed :
+    (p q lo hi v1 v2 v3 k1 P t0 t1 u0 middle u1 u2 c0 c1 c2 s0 s1 s2 k0 k1' k2 : ℕ) →
+    lo N.+ hi N.* 2 ^ 64 ≡ p N.* q → P ≡ v1 N.+ p N.* k1 → k1 ≡ v2 N.+ q N.* v3 →
+    t0 N.+ t1 N.* 2 ^ 64 ≡ p N.* v2 N.+ v1 → u0 N.+ middle N.* 2 ^ 64 ≡ lo N.* v3 N.+ t0 → u1 N.+ u2 N.* 2 ^ 64 ≡ hi N.* v3 N.+ t1 N.+ middle →
+    s0 N.+ k0 N.* 2 ^ 64 ≡ c0 N.+ u0 → s1 N.+ k1' N.* 2 ^ 64 ≡ c1 N.+ u1 N.+ k0 → s2 N.+ k2 N.* 2 ^ 64 ≡ c2 N.+ u2 N.+ k1' →
+    s0 N.+ 2 ^ 64 N.* (s1 N.+ 2 ^ 64 N.* (s2 N.+ 2 ^ 64 N.* k2)) ≡ (c0 N.+ 2 ^ 64 N.* (c1 N.+ 2 ^ 64 N.* c2)) N.+ P
+summed p q lo hi v1 v2 v3 k1 P t0 t1 u0 middle u1 u2 c0 c1 c2 s0 s1 s2 k0 k1' k2 both whole parts a b c d e f =
+    let x : p N.* k1 ≡ p N.* v2 N.+ p N.* q N.* v3 = omega (ap (λ (t : ℕ). p N.* t) parts) in
+    let y : p N.* q N.* v3 ≡ lo N.* v3 N.+ 2 ^ 64 N.* (hi N.* v3) = omega (ap (λ (t : ℕ). t N.* v3) both) in
+    omega (x, y, whole, a, b, c, d, e, f)
+
+-- ---- The sum of the coefficients
+
+abbrev pub summed_to : (ℕ → ℕ) → ℕ → ℕ
+summed_to P zero = 0
+summed_to P (suc n) = summed_to P n N.+ radix n N.* P n
+
+total-shift : (P : ℕ → ℕ) (n : ℕ) → summed_to P (suc n) ≡ P 0 N.+ 2 ^ 64 N.* summed_to (λ i. P (suc i)) n
+total-shift P zero = omega
+total-shift P (suc n) = omega (total-shift P n)
+
+total-sum : (c : ℕ) (f g h : ℕ → ℕ) (n : ℕ) → ((i : ℕ) → f i ≡ c N.* g i N.+ h i) → summed_to f n ≡ c N.* summed_to g n N.+ summed_to h n
+total-sum c f g h zero is = omega
+total-sum c f g h (suc n) is = omega (total-sum c f g h n is, ap (λ (t : ℕ). radix n N.* t) (is n))
+
+total-none : (f : ℕ → ℕ) (n : ℕ) → ((i : ℕ) → f i ≡ 0) → summed_to f n ≡ 0
+total-none f zero is = omega
+total-none f (suc n) is = omega (total-none f n is, ap (λ (t : ℕ). radix n N.* t) (is n))
+
+total-value : (b : List ℕ) (n : ℕ) → length b ≤ n → summed_to (entry b) n ≡ value b
+total-value [] n room = total-none (entry []) n (λ i. past-end [] i omega)
+total-value (x ∷ b) zero room = absurd omega
+total-value (x ∷ b) (suc n) room = omega (total-shift (entry (x ∷ b)) n, total-value b n (omega room))
+
+pub conv-none : (a : List ℕ) (b : ℕ → ℕ) (lb i : ℕ) → length a N.+ lb ≤ i N.+ 1 → ((j : ℕ) → lb ≤ j → b j ≡ 0) → conv a b i ≡ 0
+conv-none [] b lb i room none = refl
+conv-none (x ∷ a) b lb zero room none = omega (ap (λ (t : ℕ). x N.* t) (none 0 (omega room)))
+conv-none (x ∷ a) b lb (suc i) room none =
+    omega (ap (λ (t : ℕ). x N.* t) (none (suc i) (omega room)), conv-none a b lb i (omega room) none)
+
+total-conv : (a b : List ℕ) (n : ℕ) → length a N.+ length b ≤ n → summed_to (conv a (entry b)) n ≡ value a N.* value b
+total-conv [] b n room = total-none _ n (λ i. refl) ∙ omega
+total-conv (x ∷ a) b zero room = omega (total-value (x ∷ a) 0 (omega room))
+total-conv (x ∷ a) b (suc n) room =
+    let rest = total-conv a b n (omega room) in
+    let first = total-shift (conv (x ∷ a) (entry b)) n in
+    let each = total-sum x (λ i. x N.* entry b (suc i) N.+ conv a (entry b) i) (λ i. entry b (suc i)) (conv a (entry b)) n (λ i. refl) in
+    let whole = ap (λ (t : ℕ). x N.* t) (sym (total-shift (entry b) n) ∙ total-value b (suc n) (omega room)) in
+    omega (first, each, rest, whole)
+
+pub total-product : (a b : List ℕ) (n : ℕ) → length a N.+ length b ≡ n N.+ 1 → summed_to (product_of a b) n ≡ value a N.* value b
+total-product a b n size =
+    let whole = total-conv a b (suc n) (omega size) in
+    let last = conv-none a (entry b) (length b) n (omega size) (past-end b) in
+    omega (whole, ap (λ (t : ℕ). radix n N.* t) last)
+
+-- No coefficient is above a product of two limbs for each limb of the first number.
+pub conv-bound :
+    (a : List ℕ) (b : ℕ → ℕ) (i M : ℕ) → ((j : ℕ) → get_or a j 0 ≤ M) → ((j : ℕ) → b j ≤ M) → conv a b i ≤ length a N.* (M N.* M)
+conv-bound [] b i M ha hb = omega
+conv-bound (x ∷ a) b zero M ha hb =
+    let one : x N.* b 0 ≤ M N.* M = mul-le-mul (ha 0) (hb 0) in
+    omega one
+conv-bound (x ∷ a) b (suc i) M ha hb =
+    let one : x N.* b (suc i) ≤ M N.* M = mul-le-mul (ha 0) (hb (suc i)) in
+    omega (one, conv-bound a b i M (λ j. ha (suc j)) hb)
+
+-- ---- The folded coefficients of a product of `terms` terms
+
+folds-more : (s : ℚ) (n m : ℕ) (f : ℕ → ℚ) (j d : ℕ) → ((i : ℕ) → m ≤ i → f i ≡ 𝟘) → folds s n (m N.+ d) f j ≡ folds s n m f j
+folds-more s n m f j zero none =
+    let same : m N.+ 0 ≡ m = omega in
+    ap (λ (t : ℕ). folds s n t f j) same
+folds-more s n m f j (suc d) none =
+    let same : m N.+ suc d ≡ suc (m N.+ d) = omega in
+    ap (λ (t : ℕ). folds s n t f j) same
+    ∙ lin (folds-more s n m f j d none & multiple (one_at ((m N.+ d) % n) j * power s ((m N.+ d) / n)) (none (m N.+ d) omega)) (reify atom) unfold follows in tt
+
+-- Any two counts past the last term give the same.
+pub folds-past : (s : ℚ) (n terms x y : ℕ) (f : ℕ → ℚ) (j : ℕ) → terms ≤ x → terms ≤ y → ((i : ℕ) → terms ≤ i → f i ≡ 𝟘) → folds s n x f j ≡ folds s n y f j
+folds-past s n terms x y f j le le' none =
+    let at : (z : ℕ) → terms ≤ z → folds s n z f j ≡ folds s n terms f j = λ z over.
+          let is : z ≡ terms N.+ (z N.- terms) = omega in
+          ap (λ (t : ℕ). folds s n t f j) is ∙ folds-more s n terms f j (z N.- terms) none in
+    at x le ∙ sym (at y le')
+
+first-round : (s : ℚ) (n j : ℕ) (f : ℕ → ℚ) → 0 < n → j < n → folds s n n f j ≡ f j
+first-round s n j f some inside =
+    let same : n ≡ 0 N.* n N.+ n = omega in
+    let none : 0 N.* n ≡ 0 = omega in
+    let place : 0 N.* n N.+ j ≡ j = omega in
+    ap (λ (t : ℕ). folds s n t f j) same
+    ∙ lin ((fold-block s n 0 n j f some omega inside).0 inside & ap (λ (t : ℕ). folds s n t f j) none & ap f place) (reify atom) unfold follows in tt
+
+-- With room for every term there is no folding.
+pub unfolded : (s : ℚ) (n terms l j : ℕ) (f : ℕ → ℚ) → 0 < n → j < n → terms ≤ n → terms ≤ l → ((i : ℕ) → terms ≤ i → f i ≡ 𝟘) → folds s n l f j ≡ f j
+unfolded s n terms l j f some inside le le' none = folds-past s n terms l n f j le' le none ∙ first-round s n j f some inside
+
+-- Modulo `x^n + 1`, with at most half as many terms above `n` as below.
+pub folded-minus :
+    (n q terms l j : ℕ) (f : ℕ → ℚ) → n ≡ 2 N.* q → 0 < q → j < n → terms ≤ n N.+ q → terms ≤ l → ((i : ℕ) → terms ≤ i → f i ≡ 𝟘) →
+    (j < q → folds (neg 𝟙) n l f j ≡ f j - f (n N.+ j)) × (q ≤ j → folds (neg 𝟙) n l f j ≡ f j)
+folded-minus n q terms l j f even some inside le le' none =
+    let one : 1 N.* n ≡ n = omega in
+    let count : n N.+ q ≡ 1 N.* n N.+ q = omega in
+    let place : 1 N.* n N.+ j ≡ n N.+ j = omega in
+    let start = folds-past (neg 𝟙) n terms l (n N.+ q) f j le' le none ∙ ap (λ (t : ℕ). folds (neg 𝟙) n t f j) count in
+    let (hit, miss) = fold-block (neg 𝟙) n 1 q j f (omega (even, some)) (omega even) inside in
+    let base = ap (λ (t : ℕ). folds (neg 𝟙) n t f j) one ∙ first-round (neg 𝟙) n j f (omega inside) inside in
+    (λ below. start ∙ lin (hit below & base & multiple (neg 𝟙) (ap f place)) (reify atom) unfold follows in tt,
+      λ above. start ∙ miss above ∙ base)
+
+-- Modulo `x^q - 1`, with at most three times as many terms.
+pub folded-thrice :
+    (n q terms l j : ℕ) (f : ℕ → ℚ) → n ≡ 2 N.* q → j < q → terms ≤ n N.+ q → terms ≤ l → ((i : ℕ) → terms ≤ i → f i ≡ 𝟘) →
+    folds 𝟙 q l f j ≡ f j + f (q N.+ j) + f (n N.+ j)
+folded-thrice n q terms l j f even inside le le' none =
+    let count : n N.+ q ≡ 2 N.* q N.+ q = omega even in
+    let count' : 2 N.* q ≡ 1 N.* q N.+ q = omega in
+    let count'' : 1 N.* q ≡ q = omega in
+    let place : 2 N.* q N.+ j ≡ n N.+ j = omega even in
+    let place' : 1 N.* q N.+ j ≡ q N.+ j = omega in
+    let start = folds-past 𝟙 q terms l (n N.+ q) f j le' le none ∙ ap (λ (t : ℕ). folds 𝟙 q t f j) count in
+    let third = (fold-block 𝟙 q 2 q j f (omega inside) omega inside).0 inside in
+    let second = ap (λ (t : ℕ). folds 𝟙 q t f j) count' ∙ (fold-block 𝟙 q 1 q j f (omega inside) omega inside).0 inside in
+    let first = ap (λ (t : ℕ). folds 𝟙 q t f j) count'' ∙ first-round 𝟙 q j f (omega inside) inside in
+    start ∙ lin (third & second & first & ap f place & ap f place') (reify atom) unfold follows in tt
+
+-- ---- The three pieces of the truncated product, filled side by side
+
+abbrev pub Filled : (p : ℕ) (l : List ℕ) (n q : ℕ) (f : ℕ → ℚ) (i : ℕ) → Type 0
+Filled p l n q f i =
+    (j : ℕ) → j < i → Plain p (get_or l j 0) (f j) × Plain p (get_or l (q N.+ j) 0) (f (q N.+ j)) × Plain p (get_or l (n N.+ j) 0) (f (n N.+ j))
+
+kept : (p : ℕ) (l : List ℕ) (a b x : ℕ) (v : ℚ) → a ≢ b → Plain p (get_or l b 0) v → Plain p (get_or (set l a x) b 0) v
+kept p l a b x v other plain = subst (λ (t : ℕ). Plain p t v) (sym (get_or-set-ne l a b x 0 other)) plain
+
+put : (p : ℕ) (l : List ℕ) (a x : ℕ) (v : ℚ) → a < length l → Plain p x v → Plain p (get_or (set l a x) a 0) v
+put p l a x v inside plain = subst (λ (t : ℕ). Plain p t v) (sym (get_or-set_same l a x 0 inside)) plain
+
+pub filled-next :
+    (p n q i high low middle : ℕ) (l : List ℕ) (f : ℕ → ℚ) → n ≡ 2 N.* q → length l ≡ n N.+ q → i < q →
+    Plain p low (f i) → Plain p middle (f (q N.+ i)) → Plain p high (f (n N.+ i)) → Filled p l n q f i →
+    Filled p (set (set (set l (n N.+ i) high) i low) (q N.+ i) middle) n q f (i N.+ 1)
+filled-next p n q i high low middle l f even size inside a b c all j below = elim which [
+      inl before ↦
+        let (x, y, z) = all j before in
+        (kept p l2 (q N.+ i) j middle _ (omega (inside, before)) (kept p l1 i j low _ (omega before) (kept p l (n N.+ i) j high _ (omega (inside, before, even)) x)),
+          kept p l2 (q N.+ i) (q N.+ j) middle _ (omega before) (kept p l1 i (q N.+ j) low _ (omega (inside, before)) (kept p l (n N.+ i) (q N.+ j) high _ (omega (inside, before, even)) y)),
+          kept p l2 (q N.+ i) (n N.+ j) middle _ (omega (inside, before, even))
+            (kept p l1 i (n N.+ j) low _ (omega (inside, before, even)) (kept p l (n N.+ i) (n N.+ j) high _ (omega before) z)))
+    | inr is ↦
+        subst (λ (t : ℕ). Plain p (get_or l3 t 0) (f t) × Plain p (get_or l3 (q N.+ t) 0) (f (q N.+ t)) × Plain p (get_or l3 (n N.+ t) 0) (f (n N.+ t))) is
+          (kept p l2 (q N.+ i) i middle _ (omega inside) (put p l1 i low _ (omega (size1, size, inside)) a),
+            put p l2 (q N.+ i) middle _ (omega (size2, size1, size, inside, even)) b,
+            kept p l2 (q N.+ i) (n N.+ i) middle _ (omega (inside, even))
+              (kept p l1 i (n N.+ i) low _ (omega (inside, even)) (put p l (n N.+ i) high _ (omega (size, inside)) c)))
+    ]
+  where
+    l1 : List ℕ
+    l1 = set l (n N.+ i) high
+    l2 : List ℕ
+    l2 = set l1 i low
+    l3 : List ℕ
+    l3 = set l2 (q N.+ i) middle
+    size1 : length l1 ≡ length l
+    size1 = length-set l (n N.+ i) high
+    size2 : length l2 ≡ length l1
+    size2 = length-set l1 i low
+    which : (j < i) ⊎ (i ≡ j)
+    which = omega below
+
+pub filled-end : (p n q i : ℕ) (l : List ℕ) (f : ℕ → ℚ) → n ≡ 2 N.* q → q ≤ i → Filled p l n q f i → (j : ℕ) → j < n N.+ q → Plain p (get_or l j 0) (f j)
+filled-end p n q i l f even over all j inside = elim which [
+      inl one ↦ (all j (omega (one, over))).0
+    | inr rest ↦ elim rest [
+          inl (t, is, less) ↦ subst (λ (x : ℕ). Plain p (get_or l x 0) (f x)) is (all t (omega (less, over))).1
+        | inr (t, is, less) ↦ subst (λ (x : ℕ). Plain p (get_or l x 0) (f x)) is (all t (omega (less, over))).2
+        ]
+    ]
+  where
+    side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    side x y = omega
+    which : (j < q) ⊎ (((t : ℕ) × (q N.+ t ≡ j) × (t < q)) ⊎ ((t : ℕ) × (n N.+ t ≡ j) × (t < q)))
+    which = elim (side j q) [
+          inl one ↦ inl one
+        | inr more ↦ elim (side j n) [
+              inl two ↦ inr (inl (j N.- q, omega more, omega (more, two, even)))
+            | inr three ↦ inr (inr (j N.- n, omega three, omega (three, inside)))
+            ]
+        ]
+
+-- The entries that the truncated product is put together from.
+pub pieces :
+    (p ninv n q terms l i : ℕ) (f : ℕ → ℚ) (d0 d1 w t1 t2 high low : ℕ) → Odd p ninv → Wholes f → n ≡ 2 N.* q → i < q → terms ≤ n N.+ q → terms ≤ l →
+    ((j : ℕ) → terms ≤ j → f j ≡ 𝟘) →
+    Plain p d0 (folds (neg 𝟙) n l f i) → Plain p d1 (folds (neg 𝟙) n l f (q N.+ i)) → Plain p w (folds 𝟙 q l f i) →
+    (d0 < p → w < p → (t1 < p) × Same p (t1 N.+ d0) w) → (t1 < p → d1 < p → (t2 < p) × Same p (t2 N.+ d1) t1) → (t2 < p → (high < p) × Same p (2 N.* high) t2) →
+    (d0 < p → high < p → (low < p) × Same p low (d0 N.+ high)) →
+    Plain p low (f i) × Plain p d1 (f (q N.+ i)) × Plain p high (f (n N.+ i))
+pieces p ninv n q terms l i f d0 d1 w t1 t2 high low odd hf even inside le le' none P0 P1 P2 sub sub' half add =
+    let is0 = (folded-minus n q terms l i f even (omega inside) (omega (inside, even)) le le' none).0 inside in
+    let is1 = (folded-minus n q terms l (q N.+ i) f even (omega inside) (omega (inside, even)) le le' none).1 omega in
+    let is2 = folded-thrice n q terms l i f even inside le le' none in
+    let a = plain-sub p t1 w d0 _ _ (sub P0.0 P2.0) P2 P0 in
+    let b = plain-sub p t2 t1 d1 _ _ (sub' a.0 P1.0) a P1 in
+    let c = plain-half p ninv high t2 (f (n N.+ i)) odd (half b.0)
+        (plain-same p t2 _ _ (alike-same p _ _ (lin (is2 & multiple (neg 𝟙) is0 & multiple (neg 𝟙) is1) (reify atom) unfold follows in tt))
+          (whole-mul _ _ (whole-nat 2) (hf (n N.+ i))) b) (hf (n N.+ i)) in
+    (plain-same p low _ _ (alike-same p _ _ (lin is0 (reify atom) unfold follows in tt)) (hf i) (plain-add p low d0 high _ _ (add P0.0 c.0) P0 c),
+      plain-same p d1 _ _ (alike-same p _ _ is1) (hf (q N.+ i)) P1, c)
+
+-- ---- What a list of records holds at a place
+
+abbrev pub prime_at : {A : Type 0} → (A → ℕ) → List A → ℕ → ℕ
+prime_at get [] i = 0
+prime_at get (x ∷ l) zero = get x
+prime_at get (x ∷ l) (suc i) = prime_at get l i
+
+pub prime-is : {A : Type 0} (get : A → ℕ) (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Option.some x → prime_at get l i ≡ get x
+prime-is get [] i x is = absurd (Option.none-ne-some x is)
+prime-is get (y ∷ l) zero x is = ap get (some_inj.0 is)
+prime-is get (y ∷ l) (suc i) x is = prime-is get l i x is
+
+pub product-none : (a b : List ℕ) (terms i : ℕ) → terms N.+ 1 ≡ length a N.+ length b → terms ≤ i → nat (product_of a b i) ≡ 𝟘
+product-none a b terms i size from = ap nat (conv-none a (entry b) (length b) i (omega (size, from)) (past-end b))
+
+pub halved : (n h : ℕ) → (k : ℕ) × (n ≡ 2 N.* 2 ^ k) → h ≡ n / 2 → 2 ≤ h → (n ≡ 2 N.* h) × ((k : ℕ) × (h ≡ 2 N.* 2 ^ k))
+halved n h (zero, is) half more =
+    let one : 2 ^ 0 ≡ 1 = omega in
+    absurd (omega (is, half, more, one))
+halved n h (suc k, is) half more =
+    let up : 2 ^ suc k ≡ 2 N.* 2 ^ k = omega in
+    (omega (is, half), (k, omega (is, half, up)))
+
+-- ---- One coefficient
+
+digit : (P p v : ℕ) → v ≡ P % p → P ≡ v N.+ p N.* (P / p)
+digit P p v is = omega (div-add-mod' P p, is)
+
+itself : (p q x : ℕ) → x < p → p ≤ q → Plain q x (nat x)
+itself p q x less le = (omega (less, le), whole-nat x, alike-same q _ _ refl)
+
+pub coefficient :
+    (p q s a b c lo hi nq ns P x1 x2 x3 d2 v2 d3 m3 e3 v3 : ℕ) → Crossing p q s a b c lo hi → Odd q nq → Odd s ns →
+    P < p N.* q N.* s → Plain p x1 (nat P) → Plain q x2 (nat P) → Plain s x3 (nat P) →
+    (x2 < q → x1 < q → (d2 < q) × Same q (d2 N.+ x1) x2) → (a < q → (v2 < q) × Same q (v2 N.* 2 ^ 64) (d2 N.* a)) →
+    (x3 < s → x1 < s → (d3 < s) × Same s (d3 N.+ x1) x3) → (b < s → (m3 < s) × Same s (m3 N.* 2 ^ 64) (d3 N.* b)) →
+    (m3 < s → v2 < s → (e3 < s) × Same s (e3 N.+ v2) m3) → (c < s → (v3 < s) × Same s (v3 N.* 2 ^ 64) (e3 N.* c)) →
+    (P ≡ x1 N.+ p N.* (P / p)) × (P / p ≡ v2 N.+ q N.* v3)
+coefficient p q s a b c lo hi nq ns P x1 x2 x3 d2 v2 d3 m3 e3 v3 ready oq os small X1 X2 X3 sub2 mul2 sub3 mul3 sub4 mul4 =
+    let one = plain-mod p x1 P X1 in
+    let first = digit P p x1 one in
+    let k1 = P / p in
+    let Y2 = itself p q x1 X1.0 ready.first-order in
+    let (ua, hua, fa) = some-value q nq a oq in
+    let D2 = plain-sub q d2 x2 x1 _ _ (sub2 X2.0 Y2.0) X2 Y2 in
+    let V2 = divided q nq d2 v2 a p x1 k1 P ua oq ready.first hua fa first D2 (mul2 ready.first.0) in
+    let two = plain-mod q v2 k1 V2 in
+    let second = digit k1 q v2 two in
+    let k2 = k1 / q in
+    let Y3 = itself q s x1 Y2.0 ready.second-order in
+    let (ub, hub, fb) = some-value s ns b os in
+    let D3 = plain-sub s d3 x3 x1 _ _ (sub3 X3.0 Y3.0) X3 Y3 in
+    let M3 = divided s ns d3 m3 b p x1 k1 P ub os ready.second hub fb first D3 (mul3 ready.second.0) in
+    let Z3 = itself q s v2 V2.0 ready.second-order in
+    let E3 = plain-sub s e3 m3 v2 _ _ (sub4 M3.0 Z3.0) M3 Z3 in
+    let (uc, huc, fc) = some-value s ns c os in
+    let V3 = divided s ns e3 v3 c q v2 k2 k1 uc os ready.third huc fc second E3 (mul4 ready.third.0) in
+    let three = plain-mod s v3 k2 V3 in
+    let last = (digits p q s P x1 v2 v3 (omega X1.0) (omega X2.0) small one two three).2 in
+    (first, omega (second, ap (λ (t : ℕ). q N.* t) last))
+
+pub value-three : (l : List ℕ) → length l ≡ 3 → value l ≡ get_or l 0 0 N.+ 2 ^ 64 N.* (get_or l 1 0 N.+ 2 ^ 64 N.* get_or l 2 0)
+value-three [] is = absurd (omega is)
+value-three (x ∷ []) is = absurd (omega is)
+value-three (x ∷ y ∷ []) is = absurd (omega is)
+value-three (x ∷ y ∷ z ∷ []) is = omega
+value-three (x ∷ y ∷ z ∷ t ∷ l) is = absurd (omega is)
+
+-- The bits that the additions carry, as the code has them.
+pub summed-bits :
+    (p q lo hi v1 v2 v3 k1 P t0 t1 u0 middle u1 u2 c0 c1 c2 s0 s1 s2 : ℕ) (b0 b1 b2 : Bool) →
+    lo N.+ hi N.* 2 ^ 64 ≡ p N.* q → P ≡ v1 N.+ p N.* k1 → k1 ≡ v2 N.+ q N.* v3 →
+    t0 N.+ t1 N.* 2 ^ 64 ≡ p N.* v2 N.+ v1 → u0 N.+ middle N.* 2 ^ 64 ≡ lo N.* v3 N.+ t0 → u1 N.+ u2 N.* 2 ^ 64 ≡ hi N.* v3 N.+ t1 N.+ middle →
+    s0 N.+ cond b0 (2 ^ 64) 0 ≡ c0 N.+ u0 N.+ 0 → s1 N.+ cond b1 (2 ^ 64) 0 ≡ c1 N.+ u1 N.+ cond b0 1 0 →
+    s2 N.+ cond b2 (2 ^ 64) 0 ≡ c2 N.+ u2 N.+ cond b1 1 0 →
+    s0 N.+ 2 ^ 64 N.* (s1 N.+ 2 ^ 64 N.* (s2 N.+ 2 ^ 64 N.* cond b2 1 0)) ≡ (c0 N.+ 2 ^ 64 N.* (c1 N.+ 2 ^ 64 N.* c2)) N.+ P
+summed-bits p q lo hi v1 v2 v3 k1 P t0 t1 u0 middle u1 u2 c0 c1 c2 s0 s1 s2 b0 b1 b2 both whole parts a b c d e f =
+    summed p q lo hi v1 v2 v3 k1 P t0 t1 u0 middle u1 u2 c0 c1 c2 s0 s1 s2 (cond b0 1 0) (cond b1 1 0) (cond b2 1 0) both whole parts a b c
+      (omega (d, bit b0)) (omega (e, bit b1)) (omega (f, bit b2))
+  where
+    bit : (x : Bool) → cond x (2 ^ 64) 0 ≡ cond x 1 0 N.* 2 ^ 64
+    bit false = refl
+    bit true = refl
+
+pub sum-step : (V R c s rest P total : ℕ) → V N.+ R N.* c ≡ total → s N.+ 2 ^ 64 N.* rest ≡ c N.+ P → V N.+ R N.* s N.+ (2 ^ 64 N.* R) N.* rest ≡ total N.+ R N.* P
+sum-step V R c s rest P total before digit' =
+    let scaled : R N.* s N.+ (2 ^ 64 N.* R) N.* rest ≡ R N.* c N.+ R N.* P = omega (ap (λ (t : ℕ). R N.* t) digit') in
+    omega (before, scaled)
+
+-- ---- The whole product
+
+pub entry-bound : (l : List ℕ) → ((i x : ℕ) → get_elem? l i ≡ Option.some x → x < 2 ^ 64) → (j : ℕ) → get_or l j 0 ≤ 2 ^ 64 N.- 1
+entry-bound l fits j = elim side [
+      inl inside ↦ omega (fits j (get_or l j 0) (get_elem?-eq-get_or l 0 inside))
+    | inr over ↦ omega (past-end l j over)
+    ]
+  where
+    side : (j < length l) ⊎ (length l ≤ j)
+    side = omega
+
+-- With no more than 2^50 terms a coefficient is below the product of the three primes.
+pub small-enough :
+    (a b : List ℕ) (terms i : ℕ) → terms ≤ 2 ^ 50 → terms N.+ 1 ≡ length a N.+ length b → ((j : ℕ) → get_or a j 0 ≤ 2 ^ 64 N.- 1) →
+    ((j : ℕ) → get_or b j 0 ≤ 2 ^ 64 N.- 1) → product_of a b i < 180143985094819841 N.* 1945555039024054273 N.* 4179340454199820289
+small-enough a b terms i few size ha hb =
+    let each = conv-bound a (entry b) i (2 ^ 64 N.- 1) ha hb in
+    let count : length a ≤ 2 ^ 50 N.+ 1 = omega (few, size) in
+    let most : length a N.* ((2 ^ 64 N.- 1) N.* (2 ^ 64 N.- 1)) ≤ (2 ^ 50 N.+ 1) N.* ((2 ^ 64 N.- 1) N.* (2 ^ 64 N.- 1)) = mul-le-mul {m₂ = (2 ^ 64 N.- 1) N.* (2 ^ 64 N.- 1)} count omega in
+    omega (each, most)
+
+take-append : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+take-append [] b = refl
+take-append (x ∷ a) b = ap (λ (t : List ℕ). x ∷ t) (take-append a b)
+
+-- The limbs that the coefficients fill, and the last limb from the carry.
+pub last-limb :
+    (l lent new : List ℕ) (carry : List ℕ) (terms : ℕ) → length l ≡ terms N.+ 1 → length new ≡ terms → lent ≡ new ++ drop terms l → length carry ≡ 3 →
+    get_or carry 1 0 ≡ 0 → get_or carry 2 0 ≡ 0 → value (set lent terms (get_or carry 0 0)) ≡ value new N.+ radix terms N.* value carry
+last-limb l lent new carry terms size size-new back three none none' =
+    let high = value-three carry three in
+    let only : value carry ≡ get_or carry 0 0 = omega (high, none, none') in
+    let rest : length (drop terms l) ≡ 1 = length-drop terms l ∙ omega size in
+    let whole : length lent ≡ terms N.+ 1 = ap length back ∙ length-append new (drop terms l) ∙ omega (size-new, rest) in
+    let there : terms < length lent = omega whole in
+    let x = get_or carry 0 0 in
+    let all : value (take (suc terms) (set lent terms x)) ≡ value (set lent terms x) =
+        ap value (take_of_length-le (set lent terms x) {i = suc terms} (omega (length-set lent terms x, whole))) in
+    let low : take terms lent ≡ new = ap (take terms) back ∙ ap (λ (t : ℕ). take t (new ++ drop terms l)) (sym size-new) ∙ take-append new (drop terms l) in
+    sym all ∙ value-take-set lent terms x there ∙ ap (λ (m : List ℕ). value m N.+ radix terms N.* x) low
+    ∙ ap (λ (t : ℕ). value new N.+ radix terms N.* t) (sym only)
+
+pub crossing-at :
+    {p p' q q' s s' a b c lo hi : ℕ} → p ≡ p' → q ≡ q' → s ≡ s' → Crossing p q s a b c lo hi → Crossing p' q' s' a b c lo hi
+crossing-at {p} {p'} {q} {q'} {s} {s'} {a} {b} {c} {lo} {hi} x y z ready =
+    subst (λ (t : ℕ). Crossing p' q' t a b c lo hi) z (subst (λ (t : ℕ). Crossing p' t s a b c lo hi) y (subst (λ (t : ℕ). Crossing t q s a b c lo hi) x ready))

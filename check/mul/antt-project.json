@@ -8,6 +8,7 @@
     "native": "../../.toolchain/rattle/antt/lib/native",
     "RattleFloats": "../../.toolchain/rattle/rattle/logic/floats",
     "RattleIeee": "../../.toolchain/rattle/rattle/logic/semantics/ieee",
+    "RattleOwnership": "../../.toolchain/rattle/rattle/logic/ownership",
     "RattleSep": "../../.toolchain/rattle/rattle/logic/sep",
     "RattleTriples": "../../.toolchain/rattle/rattle/logic/triples",
     "reals": "../../.toolchain/rattle/antt/lib/reals"

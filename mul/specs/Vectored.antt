@@ -1,0 +1,194 @@
+-- The product of `lanes`: from the limbs of the factors to the limbs of the product.
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌≤◌, ◌<◌, ◌^◌, ◌-◌, ◌/◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Folds use coefficients, conv, conv-poly, entry, past-end, poly-more, product_of
+from Rattle.mul.specs.Garner use conv-bound, conv-none
+from Rattle.mul.specs.Pieces use Convolves, offset
+from Rattle.mul.specs.Planning use Armed, Plan, Stocked, prime-shape, prime_of
+from Rattle.mul.specs.Residues use whole-nat
+from Rattle.mul.specs.Stages use Wholes, poly
+from Rattle.mul.specs.Vectors use Bears, Setting, join_size, split_size
+from Rattle.mul.specs.Passage use Residual, Spread
+from std.Bool use Bool, false, true
+from RattleFloats.Ieee use Float
+from native.List use get_elem?, get_or, length
+from native.Nat use mul-le-mul
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, 𝟘
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The other factor's residues, which are the same ones for a square.
+abbrev pub Second : {V W : Type 0} (b : Option W) (xs ys : List V) (k : ℕ) (y : V) → Type 0
+Second none xs ys k y = get_elem? xs k ≡ some y
+Second (some b) xs ys k y = get_elem? ys k ≡ some y
+
+-- What one run of the closure of `product` gives, with the transform `t` and the residues `x` and `y`.
+abbrev pub RanFor :
+    {T V P : Type 0} (prime : T → ℕ) (minus inverse rounder plain : T → List Float) (roots back : T → List (List Float)) (items : V → List (List Float))
+    (len node : P → ℕ) (ps : List P) (result : List (List Float)) (t : T) (x y : V) → Type 0
+RanFor {P = P} prime minus inverse rounder plain roots back items len node ps result t x y =
+      Armed (prime t) (minus t) (inverse t) (rounder t) (plain t) (roots t) (back t) →
+      ((i : ℕ) (p : P) → get_elem? ps i ≡ some p → (len p * (node p + 1) / 2 ≤ length (roots t)) × (len p * (node p + 1) / 2 ≤ length (back t))) →
+      (terms least c : ℕ) → Plan len node ps terms least → prime t ≡ c * 2 ^ 26 + 1 →
+      (A B C : ℕ → ℚ) → Wholes A → Wholes B → Wholes C → Convolves (4 * length (items x)) (4 * length (items y)) terms A B C → ((j : ℕ) → terms ≤ j → C j ≡ 𝟘) →
+      Bears (prime t) split_size (items x) A → Bears (prime t) split_size (items y) B → Bears (prime t) join_size result C
+
+-- What the closure gives for prime `k`.
+abbrev pub Ran :
+    {T V W P : Type 0} (prime : T → ℕ) (minus inverse rounder plain : T → List Float) (roots back : T → List (List Float)) (items : V → List (List Float))
+    (len node : P → ℕ) (ts : List T) (xs ys : List V) (b : Option W) (ps : List P) (k : ℕ) (result : List (List Float)) → Type 0
+Ran {T = T} {V = V} {P = P} prime minus inverse rounder plain roots back items len node ts xs ys b ps k result =
+    (length result ≡ offset len ps (length ps)) ×
+    ((t : T) (x y : V) → get_elem? ts k ≡ some t → get_elem? xs k ≡ some x → Second b xs ys k y →
+      RanFor prime minus inverse rounder plain roots back items len node ps result t x y)
+
+pub same-some : {A : Type 0} {o : Option A} {x y : A} → o ≡ some x → o ≡ some y → x ≡ y
+same-some {A = A} {x = x} a b = ap (λ (o : Option A). elim o [ some v ↦ v | none ↦ x ]) (sym a ∙ b)
+
+same-second : {V W : Type 0} (b : Option W) (xs ys : List V) (k : ℕ) (x y : V) → Second b xs ys k x → Second b xs ys k y → x ≡ y
+same-second none xs ys k x y = λ a b. same-some a b
+same-second (some w) xs ys k x y = λ a b. same-some a b
+
+pub ran-with :
+    {T V W P : Type 0} (prime : T → ℕ) (minus inverse rounder plain : T → List Float) (roots back : T → List (List Float)) (items : V → List (List Float))
+    (len node : P → ℕ) (ts : List T) (xs ys : List V) (b : Option W) (ps : List P) (k : ℕ) (result : List (List Float)) (t : T) (x y : V) →
+    length result ≡ offset len ps (length ps) → get_elem? ts k ≡ some t → get_elem? xs k ≡ some x → Second b xs ys k y →
+    RanFor prime minus inverse rounder plain roots back items len node ps result t x y →
+    Ran prime minus inverse rounder plain roots back items len node ts xs ys b ps k result
+ran-with {T = T} {V = V} prime minus inverse rounder plain roots back items len node ts xs ys b ps k result t x y size t-is x-is y-is all =
+    (size, λ t' x' y' t'-is x'-is y'-is.
+      subst (λ (t : T). RanFor prime minus inverse rounder plain roots back items len node ps result t x' y') (same-some t-is t'-is)
+        (subst (λ (x : V). RanFor prime minus inverse rounder plain roots back items len node ps result t x y') (same-some x-is x'-is)
+          (subst (λ (y : V). RanFor prime minus inverse rounder plain roots back items len node ps result t x y) (same-second b xs ys k y y' y-is y'-is) all)))
+
+pub second-some : {V W : Type 0} (b : Option W) (xs ys : List V) (k : ℕ) (y : V) (r : Bool) → r ≡ elim b [ some _ ↦ true | none ↦ false ] → r ≡ true → get_elem? ys k ≡ some y → Second b xs ys k y
+second-some none xs ys k y r is holds here = absurd (grind (is, holds))
+second-some (some w) xs ys k y r is holds here = here
+
+pub second-none : {V W : Type 0} (b : Option W) (xs ys : List V) (k : ℕ) (y : V) (r : Bool) → r ≡ elim b [ some _ ↦ true | none ↦ false ] → r ≡ false → get_elem? xs k ≡ some y → Second b xs ys k y
+second-none none xs ys k y r is fails here = here
+second-none (some w) xs ys k y r is fails here = absurd (grind (is, fails))
+
+-- The lengths that `takes` takes.
+abbrev pub Fits : (la lb : ℕ) → Type 0
+Fits la lb = (0 < la) × (0 < lb) × ((la ≤ 3000000) ⊎ (lb ≤ 3000000)) × (la + lb ≤ 2 ^ 26)
+
+-- ---- The limbs as polynomials
+
+pub beyond : (a b : List ℕ) (terms : ℕ) → terms + 1 ≡ length a + length b → (j : ℕ) → terms ≤ j → product_of a b j ≡ 0
+beyond a b terms size j from = conv-none a (entry b) (length b) j (omega (size, from)) (past-end b)
+
+pub convolved :
+    (a b : List ℕ) (la lb terms : ℕ) → length a ≤ la → length b ≤ lb → terms + 1 ≡ length a + length b → 0 < length b →
+    Convolves la lb terms (λ j. nat (get_or a j 0)) (λ j. nat (get_or b j 0)) (λ j. nat (product_of a b j))
+convolved a b la lb terms ha hb size some-b y =
+    sym (poly-more terms (length a + length b) (λ j. nat (product_of a b j)) y (omega size) (λ j from. ap nat (beyond a b terms size j from)))
+    ∙ conv-poly a (entry b) (length b) (length a + length b) y omega (past-end b)
+    ∙ ap₂ (λ (s t : ℚ). Q.◌*◌ s t)
+        (sym (poly-more (length a) la (λ j. nat (get_or a j 0)) y ha (λ j from. ap nat (past-end a j from))))
+        (sym (poly-more (length b) lb (λ j. nat (get_or b j 0)) y hb (λ j from. ap nat (past-end b j from))))
+
+-- ---- The coefficients are small enough
+
+abbrev sum-of : (ℕ → ℕ) → ℕ → ℕ
+sum-of b zero = 0
+sum-of b (suc n) = b n + sum-of b n
+
+conv-sum : (a : List ℕ) (b : ℕ → ℕ) (i M : ℕ) → ((j : ℕ) → get_or a j 0 ≤ M) → conv a b i ≤ M * sum-of b (suc i)
+conv-sum [] b i M ha = omega
+conv-sum (x ∷ a) b zero M ha =
+    let one : x * b 0 ≤ M * b 0 = mul-le-mul (ha 0) (omega) in
+    omega one
+conv-sum (x ∷ a) b (suc i) M ha =
+    let one : x * b (suc i) ≤ M * b (suc i) = mul-le-mul (ha 0) (omega) in
+    omega (one, conv-sum a b i M (λ j. ha (suc j)))
+
+sum-small : (b : ℕ → ℕ) (lb M n : ℕ) → ((j : ℕ) → b j ≤ M) → ((j : ℕ) → lb ≤ j → b j ≡ 0) → (sum-of b n ≤ n * M) × (sum-of b n ≤ lb * M)
+sum-small b lb M zero hb none' = (omega, omega)
+sum-small b lb M (suc n) hb none' =
+    let (low, high) = sum-small b lb M n hb none' in
+    let first : sum-of b (suc n) ≤ suc n * M = omega (low, hb n) in
+    (first, elim (side n lb) [
+        inl inside ↦ (let more : suc n * M ≤ lb * M = mul-le-mul inside omega in omega (first, more))
+      | inr over ↦ omega (high, none' n over)
+      ])
+  where
+    side : (n lb : ℕ) → (suc n ≤ lb) ⊎ (lb ≤ n)
+    side n lb = omega
+
+pub few-enough :
+    (a b : List ℕ) (i : ℕ) → (length a ≤ 3000000) ⊎ (length b ≤ 3000000) → ((j : ℕ) → get_or a j 0 ≤ 2 ^ 64 - 1) → ((j : ℕ) → get_or b j 0 ≤ 2 ^ 64 - 1) →
+    product_of a b i < prime_of 0 * prime_of 1 * prime_of 2
+unfolding prime_of
+few-enough a b i few ha hb =
+    let M = 2 ^ 64 - 1 in
+    elim few [
+      inl short ↦
+        (let each = conv-bound a (entry b) i M ha hb in
+         let most : length a * (M * M) ≤ 3000000 * (M * M) = mul-le-mul {m₂ = M * M} short omega in
+         omega (each, most))
+    | inr short ↦
+        (let each = conv-sum a (entry b) i M ha in
+         let total = (sum-small (entry b) (length b) M (suc i) hb (past-end b)).1 in
+         let most : length b * M ≤ 3000000 * M = mul-le-mul {m₂ = M} short omega in
+         let all : M * sum-of (entry b) (suc i) ≤ M * (3000000 * M) = mul-le-mul {n₂ = M} {m₂ = 3000000 * M} omega (omega (total, most)) in
+         omega (each, all))
+    ]
+
+-- ---- One prime of `product`
+
+-- The other factor's residues and the limbs that they are of.
+abbrev pub Others :
+    {L V W : Type 0} (minus inverse rounder : L → List Float) (items : V → List (List Float)) (ls : List L) (b : Option W) (xs ys : List V) (l : List ℕ) → Type 0
+Others {L = L} {V = V} minus inverse rounder items ls b xs ys l =
+    (k : ℕ) (lanes : L) → k < 3 → get_elem? ls k ≡ some lanes →
+    (y : V) × Second b xs ys k y × (length (items y) ≡ (length l + 3) / 4) × ((m : ℕ) → Setting m (minus lanes) (inverse lanes) (rounder lanes) → Spread m l (items y))
+
+pub at-three : {A : Type 0} (l : List A) (k : ℕ) → length l ≡ 3 → k < 3 → (x : A) × (get_elem? l k ≡ some x)
+at-three [] k size h = absurd (omega size)
+at-three (x ∷ l) zero size h = (x, refl)
+at-three (x ∷ []) (suc k) size h = absurd (omega size)
+at-three (x ∷ y ∷ l) (suc zero) size h = (y, refl)
+at-three (x ∷ y ∷ []) (suc (suc k)) size h = absurd (omega size)
+at-three (x ∷ y ∷ z ∷ l) (suc (suc zero)) size h = (z, refl)
+at-three (x ∷ y ∷ z ∷ l) (suc (suc (suc k))) size h = absurd (omega h)
+
+pub others-some :
+    {L V W : Type 0} (minus inverse rounder : L → List Float) (items : V → List (List Float)) (ls : List L) (b : Option W) (w : W) (xs ys : List V) (l : List ℕ) →
+    b ≡ some w → length ys ≡ 3 → Residual minus inverse rounder items ls l ys → Others minus inverse rounder items ls b xs ys l
+others-some minus inverse rounder items ls none w xs ys l is size all k lanes h here = absurd (grind is)
+others-some minus inverse rounder items ls (some v) w xs ys l is size all k lanes h here =
+    let (y, there) = at-three ys k size h in let (long, spread) = all k lanes y here there in (y, there, long, spread)
+
+pub others-none :
+    {L V W : Type 0} (minus inverse rounder : L → List Float) (items : V → List (List Float)) (ls : List L) (b : Option W) (xs ys : List V) (l : List ℕ) →
+    b ≡ none → length xs ≡ 3 → Residual minus inverse rounder items ls l xs → Others minus inverse rounder items ls b xs ys l
+others-none minus inverse rounder items ls (some v) xs ys l is size all k lanes h here = absurd (grind is)
+others-none minus inverse rounder items ls none xs ys l is size all k lanes h here =
+    let (y, there) = at-three xs k size h in let (long, spread) = all k lanes y here there in (y, there, long, spread)
+
+pub one-prime :
+    {T L V W P : Type 0} (prime : T → ℕ) (lanes : T → L) (minus inverse rounder : L → List Float) (plain : T → List Float) (roots back : T → List (List Float))
+    (items : V → List (List Float)) (len node : P → ℕ) (ts : List T) (ls : List L) (xs ys : List V) (b : Option W) (ps : List P) (k : ℕ) (result : List (List Float)) (t : T)
+    (la lb : List ℕ) (terms least : ℕ) →
+    k < 3 → get_elem? ts k ≡ some t → get_elem? ls k ≡ some (lanes t) → length xs ≡ 3 → terms + 1 ≡ length la + length lb → 0 < length lb →
+    Stocked prime (λ t. minus (lanes t)) (λ t. inverse (lanes t)) (λ t. rounder (lanes t)) plain roots back len node ts ps → Plan len node ps terms least →
+    Residual minus inverse rounder items ls la xs → Others minus inverse rounder items ls b xs ys lb →
+    Ran prime (λ t. minus (lanes t)) (λ t. inverse (lanes t)) (λ t. rounder (lanes t)) plain roots back items len node ts xs ys b ps k result →
+    (terms ≤ 4 * length result) × Bears (prime_of k) join_size result (λ j. nat (product_of la lb j))
+one-prime prime lanes minus inverse rounder plain roots back items len node ts ls xs ys b ps k result t la lb terms least h t-is l-is three size some-b stocked plan of-a of-b (long, ran) =
+    let (armed, p-is, counts) = stocked k t t-is in
+    let (x, x-is) = at-three xs k three h in
+    let (size-x, spread-x) = of-a k (lanes t) x l-is x-is in
+    let (y, y-is, size-y, spread-y) = of-b k (lanes t) h l-is in
+    let (_, _, (c, shape)) = prime-shape k in
+    (omega (plan.covered, long),
+     subst (λ (m : ℕ). Bears m join_size result (λ j. nat (product_of la lb j))) p-is
+       (ran t x y t-is x-is y-is armed counts terms least c plan (p-is ∙ shape) (λ j. nat (get_or la j 0)) (λ j. nat (get_or lb j 0)) (λ j. nat (product_of la lb j))
+         (λ i. whole-nat _) (λ i. whole-nat _) (λ i. whole-nat _)
+         (convolved la lb _ _ terms (omega size-x) (omega size-y) size some-b) (λ j from. ap nat (beyond la lb terms size j from))
+         (spread-x _ armed.setting) (spread-y _ armed.setting)))

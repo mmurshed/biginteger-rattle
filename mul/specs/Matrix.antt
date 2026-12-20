@@ -1,0 +1,204 @@
+-- A long transform as a matrix of `2^a` rows of `C` entries: one of each column, a power of the root
+-- that the place gives, and one of each row come to the same numbers as the transform of the whole.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Forms use power-add, power-mul
+from Rattle.mul.specs.Polys use power
+from Rattle.mul.specs.Stages use level, level-high, level-low, stage
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
+from RattleFloats.Support.Numbers use pow_pos
+from native.Nat use div-eq_of_eq-mul_left, mul-le-mul, pow-add
+from reals.Rational.Rat use ℚ, ◌*◌, ◌+◌, ◌-◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- The lowest `d` bits of `b` in the other order.
+abbrev pub turned : (d b : ℕ) → ℕ
+turned zero b = 0
+turned (suc d) b = turned d (b / 2) N.+ 2 ^ d N.* (b % 2)
+
+-- Column `c` of `f`.
+abbrev pub column : (C c : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+column C c f r = f (r N.* C N.+ c)
+
+half-of : (d m t : ℕ) → m N.* 2 ^ suc d ≡ 2 N.* t → t / 2 ^ d ≡ m
+half-of d m t size =
+    let next : 2 ^ suc d ≡ 2 N.* 2 ^ d = omega in
+    let whole : t ≡ m N.* 2 ^ d = omega (size, ap (λ (x : ℕ). m N.* x) next) in
+    div-eq_of_eq-mul_left (pow_pos d) whole
+
+parity : (b : ℕ) → ((b ≡ 2 N.* (b / 2)) × (b % 2 ≡ 0)) ⊎ ((b ≡ 2 N.* (b / 2) N.+ 1) × (b % 2 ≡ 1))
+parity b = omega
+
+-- After `d` levels on the whole, and on each column by itself. `R = 2 T` rows, in blocks of `m`.
+pub by-columns :
+    (d m b j c C T : ℕ) (w : ℚ) (f : ℕ → ℚ) → m N.* 2 ^ d ≡ 2 N.* T → j < m → c < C →
+    stage d (T N.* C) w f ((b N.* m N.+ j) N.* C N.+ c) ≡ stage d T (power w C) (column C c f) (b N.* m N.+ j) * power w (c N.* turned d b)
+by-columns zero m b j c C T w f size less inside =
+    let none : c N.* 0 ≡ 0 = omega in
+    lin (multiple (f ((b N.* m N.+ j) N.* C N.+ c)) (ap (power w) none)) (reify atom) unfold follows in tt
+by-columns (suc d) m b j c C T w f size less inside = elim (parity b) [
+      inl (is , even) ↦
+        let u = by-columns d (2 N.* m) q j c C T w f double omega inside in
+        let v = by-columns d (2 N.* m) q (m N.+ j) c C T w f double omega inside in
+        let here : b N.* m N.+ j ≡ q N.* (2 N.* m) N.+ j = omega (ap (λ (t : ℕ). t N.* m) is) in
+        let place : (b N.* m N.+ j) N.* C N.+ c ≡ q N.* (2 N.* (m N.* C)) N.+ (j N.* C N.+ c) = omega (ap (λ (t : ℕ). t N.* C) here) in
+        let low : q N.* (2 N.* (m N.* C)) N.+ (j N.* C N.+ c) ≡ (q N.* (2 N.* m) N.+ j) N.* C N.+ c = omega in
+        let high : q N.* (2 N.* (m N.* C)) N.+ m N.* C N.+ (j N.* C N.+ c) ≡ (q N.* (2 N.* m) N.+ (m N.+ j)) N.* C N.+ c = omega in
+        let next : q N.* (2 N.* m) N.+ m N.+ j ≡ q N.* (2 N.* m) N.+ (m N.+ j) = omega in
+        let big = ap (stage (suc d) (T N.* C) w f) place ∙ ap (λ (t : ℕ). level t (power w (2 ^ d)) G (q N.* (2 N.* (m N.* C)) N.+ (j N.* C N.+ c))) big-half
+            ∙ level-low (m N.* C) q (j N.* C N.+ c) (power w (2 ^ d)) G fits ∙ ap (λ (t : ℕ). G t + G (q N.* (2 N.* (m N.* C)) N.+ m N.* C N.+ (j N.* C N.+ c))) low
+            ∙ ap (λ (t : ℕ). G ((q N.* (2 N.* m) N.+ j) N.* C N.+ c) + G t) high in
+        let small = ap (stage (suc d) T (power w C) (column C c f)) here ∙ ap (λ (t : ℕ). level t (power (power w C) (2 ^ d)) H (q N.* (2 N.* m) N.+ j)) small-half
+            ∙ level-low m q j (power (power w C) (2 ^ d)) H less ∙ ap (λ (t : ℕ). H (q N.* (2 N.* m) N.+ j) + H t) next in
+        let exponent : c N.* turned (suc d) b ≡ c N.* turned d q =
+            let flat : turned d q N.+ 2 ^ d N.* (b % 2) ≡ turned d q = omega (ap (λ (t : ℕ). 2 ^ d N.* t) even) in
+            ap (λ (t : ℕ). c N.* t) flat in
+        lin (big & u & v & multiple (stage (suc d) T (power w C) (column C c f) (b N.* m N.+ j)) (ap (power w) exponent)
+            & multiple (power w (c N.* turned d q)) small) (reify atom) unfold follows in tt
+    | inr (is , odd) ↦
+        let u = by-columns d (2 N.* m) q j c C T w f double omega inside in
+        let v = by-columns d (2 N.* m) q (m N.+ j) c C T w f double omega inside in
+        let here : b N.* m N.+ j ≡ q N.* (2 N.* m) N.+ m N.+ j = omega (ap (λ (t : ℕ). t N.* m) is) in
+        let place : (b N.* m N.+ j) N.* C N.+ c ≡ q N.* (2 N.* (m N.* C)) N.+ m N.* C N.+ (j N.* C N.+ c) = omega (ap (λ (t : ℕ). t N.* C) here) in
+        let low : q N.* (2 N.* (m N.* C)) N.+ (j N.* C N.+ c) ≡ (q N.* (2 N.* m) N.+ j) N.* C N.+ c = omega in
+        let high : q N.* (2 N.* (m N.* C)) N.+ m N.* C N.+ (j N.* C N.+ c) ≡ (q N.* (2 N.* m) N.+ (m N.+ j)) N.* C N.+ c = omega in
+        let next : q N.* (2 N.* m) N.+ m N.+ j ≡ q N.* (2 N.* m) N.+ (m N.+ j) = omega in
+        let big = ap (stage (suc d) (T N.* C) w f) place
+            ∙ ap (λ (t : ℕ). level t (power w (2 ^ d)) G (q N.* (2 N.* (m N.* C)) N.+ m N.* C N.+ (j N.* C N.+ c))) big-half
+            ∙ level-high (m N.* C) q (j N.* C N.+ c) (power w (2 ^ d)) G fits
+            ∙ ap (λ (t : ℕ). (G t - G (q N.* (2 N.* (m N.* C)) N.+ m N.* C N.+ (j N.* C N.+ c))) * power (power w (2 ^ d)) (j N.* C N.+ c)) low
+            ∙ ap (λ (t : ℕ). (G ((q N.* (2 N.* m) N.+ j) N.* C N.+ c) - G t) * power (power w (2 ^ d)) (j N.* C N.+ c)) high in
+        let small = ap (stage (suc d) T (power w C) (column C c f)) here
+            ∙ ap (λ (t : ℕ). level t (power (power w C) (2 ^ d)) H (q N.* (2 N.* m) N.+ m N.+ j)) small-half
+            ∙ level-high m q j (power (power w C) (2 ^ d)) H less
+            ∙ ap (λ (t : ℕ). (H (q N.* (2 N.* m) N.+ j) - H t) * power (power (power w C) (2 ^ d)) j) next in
+        let X = power w (c N.* turned d q) in
+        let A = H (q N.* (2 N.* m) N.+ j) in
+        let B = H (q N.* (2 N.* m) N.+ (m N.+ j)) in
+        let E = power (power w (2 ^ d)) (j N.* C N.+ c) in
+        let P = power (power (power w C) (2 ^ d)) j in
+        -- The powers on the two sides are one.
+        let left = sym (power-mul w (2 ^ d) (j N.* C N.+ c)) in
+        let right = sym (ap (λ (x : ℚ). power x j) (power-mul w C (2 ^ d))) ∙ sym (power-mul w (C N.* 2 ^ d) j) in
+        let exponents : 2 ^ d N.* (j N.* C N.+ c) N.+ c N.* turned d q ≡ C N.* 2 ^ d N.* j N.+ c N.* turned (suc d) b =
+            let one : turned d q N.+ 2 ^ d N.* (b % 2) ≡ turned d q N.+ 2 ^ d = omega (ap (λ (t : ℕ). 2 ^ d N.* t) odd) in
+            let all : c N.* turned (suc d) b ≡ c N.* (turned d q N.+ 2 ^ d) = ap (λ (t : ℕ). c N.* t) one in
+            omega all in
+        let powers : E * X ≡ P * power w (c N.* turned (suc d) b) =
+            ap (λ (x : ℚ). x * X) left ∙ sym (power-add w (2 ^ d N.* (j N.* C N.+ c)) (c N.* turned d q)) ∙ ap (power w) exponents
+            ∙ power-add w (C N.* 2 ^ d N.* j) (c N.* turned (suc d) b) ∙ ap (λ (x : ℚ). x * power w (c N.* turned (suc d) b)) (sym right) in
+        lin (big & multiple E u & multiple E v & multiple (A - B) powers & multiple (power w (c N.* turned (suc d) b)) small)
+          (reify atom) unfold follows in tt
+    ]
+  where
+    q : ℕ
+    q = b / 2
+    G : ℕ → ℚ
+    G = stage d (T N.* C) w f
+    H : ℕ → ℚ
+    H = stage d T (power w C) (column C c f)
+    doubled : 2 ^ suc d ≡ 2 N.* 2 ^ d
+    doubled = omega
+    double : (2 N.* m) N.* 2 ^ d ≡ 2 N.* T
+    double = omega (size, ap (λ (t : ℕ). m N.* t) doubled)
+    small-half : T / 2 ^ d ≡ m
+    small-half = half-of d m T size
+    big-half : T N.* C / 2 ^ d ≡ m N.* C
+    big-half = half-of d (m N.* C) (T N.* C) (omega (ap (λ (t : ℕ). t N.* C) size))
+    fits : j N.* C N.+ c < m N.* C
+    fits =
+        let most : suc j N.* C ≤ m N.* C = mul-le-mul omega omega in
+        omega most
+
+-- After the levels that go over whole rows, the rest go inside each row by itself.
+pub by-rows :
+    (e a m b j r C T : ℕ) (w : ℚ) (f : ℕ → ℚ) → m N.* 2 ^ e ≡ C → b < 2 ^ e → j < m → 2 N.* T ≡ C N.* 2 ^ a →
+    stage (a N.+ e) T w f (r N.* C N.+ (b N.* m N.+ j)) ≡ stage e (C / 2) (power w (2 ^ a)) (λ c. stage a T w f (r N.* C N.+ c)) (b N.* m N.+ j)
+by-rows zero a m b j r C T w f size few less whole =
+    let same : a N.+ 0 ≡ a = omega in
+    ap (λ (t : ℕ). stage t T w f (r N.* C N.+ (b N.* m N.+ j))) same
+by-rows (suc e) a m b j r C T w f size few less whole = elim (parity b) [
+      inl (is , even) ↦
+        let here : b N.* m N.+ j ≡ q N.* (2 N.* m) N.+ j = omega (ap (λ (t : ℕ). t N.* m) is) in
+        let place : r N.* C N.+ (b N.* m N.+ j) ≡ (r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ j = omega (here, row) in
+        let low : (r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ j ≡ r N.* C N.+ (q N.* (2 N.* m) N.+ j) = omega row in
+        let high : (r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ m N.+ j ≡ r N.* C N.+ (q N.* (2 N.* m) N.+ (m N.+ j)) = omega row in
+        let next : q N.* (2 N.* m) N.+ m N.+ j ≡ q N.* (2 N.* m) N.+ (m N.+ j) = omega in
+        let u = by-rows e a (2 N.* m) q j r C T w f double omega' omega whole in
+        let v = by-rows e a (2 N.* m) q (m N.+ j) r C T w f double omega' omega whole in
+        let big = level-low m (r N.* 2 ^ e N.+ q) j (power w (2 ^ (a N.+ e))) G less in
+        let small = level-low m q j (power (power w (2 ^ a)) (2 ^ e)) H less in
+        ap (λ (t : ℕ). stage t T w f (r N.* C N.+ (b N.* m N.+ j))) step ∙ ap (stage (suc (a N.+ e)) T w f) place
+        ∙ ap (λ (t : ℕ). level t (power w (2 ^ (a N.+ e))) G ((r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ j)) big-half ∙ big
+        ∙ ap (λ (t : ℕ). G t + G ((r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ m N.+ j)) low ∙ ap (λ (t : ℕ). G (r N.* C N.+ (q N.* (2 N.* m) N.+ j)) + G t) high
+        ∙ ap (λ (x : ℚ). x + G (r N.* C N.+ (q N.* (2 N.* m) N.+ (m N.+ j)))) u ∙ ap (λ (x : ℚ). H (q N.* (2 N.* m) N.+ j) + x) v
+        ∙ ap (λ (t : ℕ). H (q N.* (2 N.* m) N.+ j) + H t) (sym next) ∙ sym small
+        ∙ ap (λ (t : ℕ). level t (power (power w (2 ^ a)) (2 ^ e)) H (q N.* (2 N.* m) N.+ j)) (sym small-half)
+        ∙ ap (stage (suc e) (C / 2) (power w (2 ^ a)) F) (sym here)
+    | inr (is , odd) ↦
+        let here : b N.* m N.+ j ≡ q N.* (2 N.* m) N.+ m N.+ j = omega (ap (λ (t : ℕ). t N.* m) is) in
+        let place : r N.* C N.+ (b N.* m N.+ j) ≡ (r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ m N.+ j = omega (here, row) in
+        let low : (r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ j ≡ r N.* C N.+ (q N.* (2 N.* m) N.+ j) = omega row in
+        let high : (r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ m N.+ j ≡ r N.* C N.+ (q N.* (2 N.* m) N.+ (m N.+ j)) = omega row in
+        let next : q N.* (2 N.* m) N.+ m N.+ j ≡ q N.* (2 N.* m) N.+ (m N.+ j) = omega in
+        let u = by-rows e a (2 N.* m) q j r C T w f double omega' omega whole in
+        let v = by-rows e a (2 N.* m) q (m N.+ j) r C T w f double omega' omega whole in
+        let big = level-high m (r N.* 2 ^ e N.+ q) j (power w (2 ^ (a N.+ e))) G less in
+        let small = level-high m q j (power (power w (2 ^ a)) (2 ^ e)) H less in
+        let P = power (power w (2 ^ (a N.+ e))) j in
+        ap (λ (t : ℕ). stage t T w f (r N.* C N.+ (b N.* m N.+ j))) step ∙ ap (stage (suc (a N.+ e)) T w f) place
+        ∙ ap (λ (t : ℕ). level t (power w (2 ^ (a N.+ e))) G ((r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ m N.+ j)) big-half ∙ big
+        ∙ ap (λ (t : ℕ). (G t - G ((r N.* 2 ^ e N.+ q) N.* (2 N.* m) N.+ m N.+ j)) * P) low
+        ∙ ap (λ (t : ℕ). (G (r N.* C N.+ (q N.* (2 N.* m) N.+ j)) - G t) * P) high
+        ∙ ap (λ (x : ℚ). (x - G (r N.* C N.+ (q N.* (2 N.* m) N.+ (m N.+ j)))) * P) u ∙ ap (λ (x : ℚ). (H (q N.* (2 N.* m) N.+ j) - x) * P) v
+        ∙ ap (λ (t : ℕ). (H (q N.* (2 N.* m) N.+ j) - H t) * P) (sym next)
+        ∙ ap (λ (x : ℚ). (H (q N.* (2 N.* m) N.+ j) - H (q N.* (2 N.* m) N.+ m N.+ j)) * power x j) root ∙ sym small
+        ∙ ap (λ (t : ℕ). level t (power (power w (2 ^ a)) (2 ^ e)) H (q N.* (2 N.* m) N.+ m N.+ j)) (sym small-half)
+        ∙ ap (stage (suc e) (C / 2) (power w (2 ^ a)) F) (sym here)
+    ]
+  where
+    q : ℕ
+    q = b / 2
+    F : ℕ → ℚ
+    F c = stage a T w f (r N.* C N.+ c)
+    G : ℕ → ℚ
+    G = stage (a N.+ e) T w f
+    H : ℕ → ℚ
+    H = stage e (C / 2) (power w (2 ^ a)) F
+    step : a N.+ suc e ≡ suc (a N.+ e)
+    step = omega
+    doubled : 2 ^ suc e ≡ 2 N.* 2 ^ e
+    doubled = omega
+    double : (2 N.* m) N.* 2 ^ e ≡ C
+    double = omega (size, ap (λ (t : ℕ). m N.* t) doubled)
+    omega' : q < 2 ^ e
+    omega' = omega (few, doubled)
+    row : r N.* C ≡ r N.* 2 ^ e N.* (2 N.* m)
+    row = omega (ap (λ (t : ℕ). r N.* t) double)
+    sum : 2 ^ (a N.+ e) ≡ 2 ^ a N.* 2 ^ e
+    sum = pow-add 2 a e
+    small-half : C / 2 / 2 ^ e ≡ m
+    small-half = half-of e m (C / 2) (omega double)
+    big-half : T / 2 ^ (a N.+ e) ≡ m
+    big-half = half-of (a N.+ e) m T wide
+      where
+        wide : m N.* 2 ^ suc (a N.+ e) ≡ 2 N.* T
+        wide =
+            let up : 2 ^ suc (a N.+ e) ≡ 2 N.* 2 ^ (a N.+ e) = omega in
+            omega (whole, ap (λ (t : ℕ). m N.* t) (up ∙ ap (λ (t : ℕ). 2 N.* t) sum), ap (λ (t : ℕ). t N.* 2 ^ a) double)
+    root : power w (2 ^ (a N.+ e)) ≡ power (power w (2 ^ a)) (2 ^ e)
+    root = ap (power w) sum ∙ power-mul w (2 ^ a) (2 ^ e)
+
+-- ---- The loop that turns the bits round, with `left` bits to go
+
+pub turned-start : (bits value : ℕ) → 0 N.* 2 ^ bits N.+ turned bits value ≡ turned bits value
+turned-start bits value = omega
+
+pub turned-step :
+    (left result value whole : ℕ) → result N.* 2 ^ suc left N.+ turned (suc left) value ≡ whole →
+    (2 N.* result N.+ value % 2) N.* 2 ^ left N.+ turned left (value / 2) ≡ whole
+turned-step left result value whole is =
+    let next : 2 ^ suc left ≡ 2 N.* 2 ^ left = omega in
+    omega (is, ap (λ (t : ℕ). result N.* t) next)

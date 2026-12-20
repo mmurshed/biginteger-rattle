@@ -1,0 +1,239 @@
+-- Numbers taken modulo `x^n - 1` or `x^n + 1`: what folding does to coefficients, and why a product of folded
+-- numbers is the folded product.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.bigspec.specs use value
+from Rattle.mul.specs.Forms use alike-mul, power-add, power-mul, whole-power
+from Rattle.mul.specs.Polys use alike-add, alike-refl, alike-same, alike-scale, alike-sym, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-add, whole-mul, whole-nat
+from Rattle.mul.specs.Stages use IsProduct, Wholes, poly, poly-split, whole-poly
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from native.List use get_or, length
+from native.Nat use div-add-mod', div-eq_of_lt-le, mod-eq_of_lt, mod-lt, mul-add-mod_self_right
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌
+from reals.Rational.RatLaws use nat-add, nat-mul
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- 1 where the two are equal, and otherwise 0.
+abbrev pub one_at : ℕ → ℕ → ℚ
+one_at zero zero = 𝟙
+one_at zero (suc j) = 𝟘
+one_at (suc r) zero = 𝟘
+one_at (suc r) (suc j) = one_at r j
+
+pub at-same : (r : ℕ) → one_at r r ≡ 𝟙
+at-same zero = ring (reify atom) unfold alike in tt
+at-same (suc r) = at-same r
+
+pub at-other : (r j : ℕ) → r ≢ j → one_at r j ≡ 𝟘
+at-other zero zero other = absurd (omega other)
+at-other zero (suc j) other = ring (reify atom) unfold alike in tt
+at-other (suc r) zero other = ring (reify atom) unfold alike in tt
+at-other (suc r) (suc j) other = at-other r j (omega other)
+
+whole-at : (r j : ℕ) → Whole (one_at r j)
+whole-at zero zero = whole-nat 1
+whole-at zero (suc j) = whole-nat 0
+whole-at (suc r) zero = whole-nat 0
+whole-at (suc r) (suc j) = whole-at r j
+
+-- The first `i` of the coefficients `f`, folded into `n` places, where `x^n` counts as `s`.
+abbrev pub folds : (s : ℚ) (n i : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+folds s n zero f j = 𝟘
+folds s n (suc i) f j = folds s n i f j + one_at (i % n) j * (power s (i / n) * f i)
+
+pub wholes-folds : (s : ℚ) (n i : ℕ) (f : ℕ → ℚ) → Whole s → Wholes f → Wholes (folds s n i f)
+wholes-folds s n zero f hs hf j = whole-nat 0
+wholes-folds s n (suc i) f hs hf j =
+    whole-add _ _ (wholes-folds s n i f hs hf j) (whole-mul _ _ (whole-at (i % n) j) (whole-mul _ _ (whole-power s (i / n) hs) (hf i)))
+
+-- ---- Polynomials
+
+poly-plus : (n : ℕ) (f g : ℕ → ℚ) (o : ℕ) (z : ℚ) → poly n (λ j. f j + g j) o z ≡ poly n f o z + poly n g o z
+poly-plus zero f g o z = ring (reify atom) unfold alike in tt
+poly-plus (suc n) f g o z = lin (multiple z (poly-plus n f g (suc o) z)) (reify atom) unfold follows in tt
+
+poly-shift : (n : ℕ) (f : ℕ → ℚ) (o : ℕ) (z : ℚ) → poly n f (suc o) z ≡ poly n (λ j. f (suc j)) o z
+poly-shift zero f o z = ring (reify atom) unfold alike in tt
+poly-shift (suc n) f o z = lin (multiple z (poly-shift n f (suc o) z)) (reify atom) unfold follows in tt
+
+poly-nothing : (n : ℕ) (f : ℕ → ℚ) (o : ℕ) (z : ℚ) → ((j : ℕ) → o ≤ j → f j ≡ 𝟘) → poly n f o z ≡ 𝟘
+poly-nothing zero f o z none = ring (reify atom) unfold alike in tt
+poly-nothing (suc n) f o z none =
+    lin (none o omega & multiple z (poly-nothing n f (suc o) z (λ j from. none j (omega from)))) (reify atom) unfold follows in tt
+
+poly-one : (n r : ℕ) (c z : ℚ) → r < n → poly n (λ j. one_at r j * c) 0 z ≡ c * power z r
+poly-one zero r c z inside = absurd omega
+poly-one (suc n) zero c z inside =
+    let rest = poly-nothing n (λ j. one_at 0 j * c) 1 z nothing in
+    lin (multiple z rest) (reify atom) unfold follows in tt
+  where
+    nothing : (j : ℕ) → 1 ≤ j → one_at 0 j * c ≡ 𝟘
+    nothing zero from = absurd omega
+    nothing (suc j) from = ring (reify atom) unfold alike in tt
+poly-one (suc n) (suc r) c z inside =
+    lin (multiple z (poly-shift n (λ j. one_at (suc r) j * c) 0 z) & multiple z (poly-one n r c z (omega inside))) (reify atom) unfold follows in tt
+
+poly-last : (n : ℕ) (f : ℕ → ℚ) (z : ℚ) → poly (suc n) f 0 z ≡ poly n f 0 z + power z n * f n
+poly-last n f z =
+    let next : suc n ≡ n N.+ 1 = omega in
+    let here : 0 N.+ n ≡ n = omega in
+    ap (λ (t : ℕ). poly t f 0 z) next ∙ lin (poly-split n 1 f 0 z & multiple (power z n) (ap f here)) (reify atom) unfold follows in tt
+
+pub poly-more : (m n : ℕ) (f : ℕ → ℚ) (z : ℚ) → m ≤ n → ((j : ℕ) → m ≤ j → f j ≡ 𝟘) → poly n f 0 z ≡ poly m f 0 z
+poly-more m n f z le none =
+    let next : n ≡ m N.+ (n N.- m) = omega in
+    ap (λ (t : ℕ). poly t f 0 z) next
+    ∙ lin (poly-split m (n N.- m) f 0 z & multiple (power z m) (poly-nothing (n N.- m) f (0 N.+ m) z (λ j from. none j (omega from))))
+        (reify atom) unfold follows in tt
+
+-- Coefficients times powers of `v`: the polynomial at `v · z`.
+poly-spun : (n o : ℕ) (f : ℕ → ℚ) (v z : ℚ) → poly n (λ j. f j * power v j) o z ≡ power v o * poly n f o (v * z)
+poly-spun zero o f v z = ring (reify atom) unfold alike in tt
+poly-spun (suc n) o f v z = lin (multiple z (poly-spun n (suc o) f v z)) (reify atom) unfold follows in tt
+
+pub alike-power : (p n : ℕ) (x y : ℚ) → Whole x → Whole y → Alike p x y → Alike p (power x n) (power y n)
+alike-power p zero x y hx hy is = alike-refl p _
+alike-power p (suc n) x y hx hy is = alike-mul p _ _ _ _ hx (whole-power y n hy) is (alike-power p n x y hx hy is)
+
+power-of-product : (x y : ℚ) (n : ℕ) → power (x * y) n ≡ power x n * power y n
+power-of-product x y zero = ring (reify atom) unfold alike in tt
+power-of-product x y (suc n) = lin (multiple (x * y) (power-of-product x y n)) (reify atom) unfold follows in tt
+
+-- Where `z^n` is `s`, the folded polynomial has the value of the whole one.
+pub folded-value :
+    (p n i : ℕ) (s z : ℚ) (f : ℕ → ℚ) → 0 < n → Whole s → Whole z → Wholes f → Alike p (power z n) s →
+    Alike p (poly n (folds s n i f) 0 z) (poly i f 0 z)
+folded-value p n zero s z f some hs hz hf is = alike-same p _ _ (poly-nothing n (folds s n 0 f) 0 z (λ j from. ring (reify atom) unfold alike in tt))
+folded-value p n (suc i) s z f some hs hz hf is =
+    let q = i / n in
+    let r = i % n in
+    let c = power s q * f i in
+    let place : i ≡ n N.* q N.+ r = omega (div-add-mod' i n) in
+    let turn : power z i ≡ power (power z n) q * power z r = ap (power z) place ∙ power-add z (n N.* q) r ∙ ap (λ (t : ℚ). t * power z r) (power-mul z n q) in
+    let left : poly n (folds s n (suc i) f) 0 z ≡ poly n (folds s n i f) 0 z + c * power z r =
+        lin (poly-plus n (folds s n i f) (λ j. one_at r j * c) 0 z & poly-one n r c z (mod-lt i some)) (reify atom) unfold follows in tt in
+    let hzn = whole-power z n hz in
+    let hzr = whole-power z r hz in
+    let same = alike-scale p (f i * power z r) _ _ (whole-mul _ _ (hf i) hzr) (alike-sym p _ _ (alike-power p q (power z n) s hzn hs is)) in
+    alike-trans p _ _ _ (alike-same p _ _ left)
+      (alike-trans p _ (poly i f 0 z + (f i * power z r) * power (power z n) q) _
+        (alike-add p _ _ _ _ (folded-value p n i s z f some hs hz hf is)
+          (alike-trans p _ _ _ (alike-same p _ _ (ring (reify atom) unfold alike in tt)) same))
+        (alike-same p _ _ (sym (lin (poly-last i f z & multiple (f i) turn) (reify atom) unfold follows in tt))))
+
+-- The folded numbers, each entry times a power of `v`, have the folded product so as their product modulo `x^n - 1`.
+abbrev pub spun : (s v : ℚ) (n i : ℕ) (f : ℕ → ℚ) → ℕ → ℚ
+spun s v n i f j = folds s n i f j * power v j
+
+pub wholes-spun : (s v : ℚ) (n i : ℕ) (f : ℕ → ℚ) → Whole s → Whole v → Wholes f → Wholes (spun s v n i f)
+wholes-spun s v n i f hs hv hf j = whole-mul _ _ (wholes-folds s n i f hs hf j) (whole-power v j hv)
+
+pub folded-product :
+    (p n la lb lc : ℕ) (s v : ℚ) (a b c : ℕ → ℚ) → 0 < n → Whole s → Whole v → Wholes a → Wholes b → Wholes c → Alike p (power v n) s →
+    ((y : ℚ) → poly lc c 0 y ≡ poly la a 0 y * poly lb b 0 y) → IsProduct p n (spun s v n la a) (spun s v n lb b) (spun s v n lc c)
+folded-product p n la lb lc s v a b c some hs hv ha hb hc root product z hz one =
+    let y = v * z in
+    let hy = whole-mul _ _ hv hz in
+    let unit : Alike p (power y n) s =
+        alike-trans p _ _ _ (alike-same p _ _ (power-of-product v z n))
+          (alike-trans p _ _ _ (alike-mul p _ _ _ _ (whole-power v n hv) (whole-nat 1) root one) (alike-same p _ _ (ring (reify atom) unfold alike in tt))) in
+    let each = λ (l : ℕ) (f : ℕ → ℚ) (hf : Wholes f).
+        alike-trans p _ _ _ (alike-same p _ _ (poly-spun n 0 (folds s n l f) v z ∙ ring (reify atom) unfold alike in tt))
+          (folded-value p n l s y f some hs hy hf unit) in
+    alike-trans p _ _ _ (each lc c hc)
+      (alike-trans p _ _ _ (alike-same p _ _ (product y))
+        (alike-sym p _ _ (alike-mul p _ _ _ _ (whole-poly n (spun s v n la a) 0 z (wholes-spun s v n la a hs hv ha) hz)
+          (whole-poly lb b 0 y hb hy) (each la a ha) (each lb b hb))))
+
+-- ---- The coefficients of a product of two numbers
+
+abbrev pub conv : List ℕ → (ℕ → ℕ) → ℕ → ℕ
+conv [] b i = 0
+conv (x ∷ a) b zero = x N.* b 0
+conv (x ∷ a) b (suc i) = x N.* b (suc i) N.+ conv a b i
+
+abbrev pub entry : List ℕ → ℕ → ℕ
+entry l i = get_or l i 0
+
+abbrev pub coefficients : List ℕ → ℕ → ℚ
+coefficients l i = nat (get_or l i 0)
+
+abbrev pub product_of : (a b : List ℕ) → ℕ → ℕ
+product_of a b = conv a (entry b)
+
+poly-scaled : (n o : ℕ) (c : ℚ) (f : ℕ → ℚ) (z : ℚ) → poly n (λ j. c * f j) o z ≡ c * poly n f o z
+poly-scaled zero o c f z = ring (reify atom) unfold alike in tt
+poly-scaled (suc n) o c f z = lin (multiple z (poly-scaled n (suc o) c f z)) (reify atom) unfold follows in tt
+
+poly-same : (n o : ℕ) (f g : ℕ → ℚ) (z : ℚ) → ((j : ℕ) → f j ≡ g j) → poly n f o z ≡ poly n g o z
+poly-same zero o f g z is = ring (reify atom) unfold alike in tt
+poly-same (suc n) o f g z is = lin (is o & multiple z (poly-same n (suc o) f g z is)) (reify atom) unfold follows in tt
+
+pub conv-poly :
+    (a : List ℕ) (b : ℕ → ℕ) (lb n : ℕ) (z : ℚ) → length a N.+ lb ≤ n → ((j : ℕ) → lb ≤ j → b j ≡ 0) →
+    poly n (λ j. nat (conv a b j)) 0 z ≡ poly (length a) (coefficients a) 0 z * poly lb (λ j. nat (b j)) 0 z
+conv-poly [] b lb n z room none = poly-nothing n _ 0 z (λ j from. ring (reify atom) unfold alike in tt) ∙ ring (reify atom) unfold alike in tt
+conv-poly (x ∷ a) b lb zero z room none = absurd omega
+conv-poly (x ∷ a) b lb (suc n) z room none =
+    let B : ℕ → ℚ = λ j. nat (b j) in
+    let rest = conv-poly a b lb n z (omega room) none in
+    let inner : poly n (λ j. nat (conv (x ∷ a) b j)) 1 z ≡ nat x * poly n B 1 z + poly n (λ j. nat (conv a b j)) 0 z =
+        poly-shift n (λ j. nat (conv (x ∷ a) b j)) 0 z
+        ∙ poly-same n 0 _ (λ j. nat x * B (suc j) + nat (conv a b j)) z (λ j. nat-add (x N.* b (suc j)) (conv a b j) ∙ ap (λ (t : ℚ). t + nat (conv a b j)) (nat-mul x (b (suc j))))
+        ∙ poly-plus n (λ j. nat x * B (suc j)) (λ j. nat (conv a b j)) 0 z
+        ∙ ap (λ (t : ℚ). t + poly n (λ j. nat (conv a b j)) 0 z) (poly-scaled n 0 (nat x) (λ j. B (suc j)) z ∙ ap (λ (t : ℚ). nat x * t) (sym (poly-shift n B 0 z))) in
+    let whole = poly-more lb (suc n) B z (omega room) (λ j from. ap nat (none j from)) in
+    let tail = poly-shift (length a) (coefficients (x ∷ a)) 0 z in
+    lin (nat-mul x (b 0) & multiple z inner & multiple z rest & multiple (nat x) whole & multiple (neg (z * poly lb B 0 z)) tail) (reify atom) unfold follows in tt
+
+pub past-end : (l : List ℕ) (j : ℕ) → length l ≤ j → get_or l j 0 ≡ 0
+past-end [] j from = refl
+past-end (x ∷ l) zero from = absurd omega
+past-end (x ∷ l) (suc j) from = past-end l j (omega from)
+
+pub product-poly :
+    (a b : List ℕ) (z : ℚ) →
+    poly (length a N.+ length b) (λ j. nat (product_of a b j)) 0 z ≡ poly (length a) (coefficients a) 0 z * poly (length b) (coefficients b) 0 z
+product-poly a b z = conv-poly a (entry b) (length b) (length a N.+ length b) z omega (past-end b)
+
+pub value-poly : (l : List ℕ) → nat (value l) ≡ poly (length l) (coefficients l) 0 (nat (2 ^ 64))
+value-poly [] = ring (reify atom) unfold alike in tt
+value-poly (x ∷ l) =
+    let z = nat (2 ^ 64) in
+    nat-add x (2 ^ 64 N.* value l)
+    ∙ lin (nat-mul (2 ^ 64) (value l) & multiple z (value-poly l) & multiple (neg z) (poly-shift (length l) (coefficients (x ∷ l)) 0 z)) (reify atom) unfold follows in tt
+
+-- ---- Folding, block by block
+
+pub fold-block :
+    (s : ℚ) (n m c j : ℕ) (f : ℕ → ℚ) → 0 < n → c ≤ n → j < n →
+    (j < c → folds s n (m N.* n N.+ c) f j ≡ folds s n (m N.* n) f j + power s m * f (m N.* n N.+ j))
+    × (c ≤ j → folds s n (m N.* n N.+ c) f j ≡ folds s n (m N.* n) f j)
+fold-block s n m zero j f some most inside =
+    let none : m N.* n N.+ 0 ≡ m N.* n = omega in
+    (λ less. absurd omega, λ from. ap (λ (t : ℕ). folds s n t f j) none)
+fold-block s n m (suc c) j f some most inside =
+    let (hit, miss) = fold-block s n m c j f some (omega most) inside in
+    let at = m N.* n N.+ c in
+    let next : m N.* n N.+ suc c ≡ suc at = omega in
+    let less : c < n = omega most in
+    let q-is : at / n ≡ m = div-eq_of_lt-le n omega omega in
+    let r-is : at % n ≡ c = mul-add-mod_self_right m n c ∙ mod-eq_of_lt less in
+    let step : folds s n (m N.* n N.+ suc c) f j ≡ folds s n at f j + one_at c j * (power s m * f at) =
+        ap (λ (t : ℕ). folds s n t f j) next
+        ∙ ap (λ (t : ℕ). folds s n at f j + one_at t j * (power s (at / n) * f at)) r-is
+        ∙ ap (λ (t : ℕ). folds s n at f j + one_at c j * (power s t * f at)) q-is in
+    (λ below. elim (which below) [
+          inl before ↦ step ∙ lin (hit before & multiple (power s m * f at) (at-other c j (omega before))) (reify atom) unfold follows in tt
+        | inr here ↦
+            step ∙ lin (miss (omega here) & multiple (power s m * f at) (ap (one_at c) (sym here) ∙ at-same c)
+              & multiple (power s m) (ap (λ (t : ℕ). f (m N.* n N.+ t)) here)) (reify atom) unfold follows in tt
+        ],
+      λ from. step ∙ lin (miss (omega from) & multiple (power s m * f at) (at-other c j (omega from))) (reify atom) unfold follows in tt)
+  where
+    which : j < suc c → (j < c) ⊎ (c ≡ j)
+    which below = omega

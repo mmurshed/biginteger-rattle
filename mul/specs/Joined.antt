@@ -1,0 +1,401 @@
+-- The state of `Transform::recover`, piece by piece.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Folds use folds, wholes-folds
+from Rattle.mul.specs.Garner use folds-past, unfolded
+from Rattle.mul.specs.Layers use Upto
+from Rattle.mul.specs.Leaves use is-inside
+from Rattle.mul.specs.Nodes use some-power
+from Rattle.mul.specs.Pieces use Chained, Pieced, Planned, offset, round-of
+from Rattle.mul.specs.Plans use inner-same, offset-before, offset-next, patch-high, patch-in, patch-low
+from Rattle.mul.specs.Polys use alike-same, alike-trans
+from Rattle.mul.specs.Pointwise use whole-double
+from Rattle.mul.specs.Recovery use folds-same, halves, minus-piece, twice-high
+from Rattle.mul.specs.Residues use Alike, Whole, whole-nat, whole-neg
+from Rattle.mul.specs.Stages use Wholes
+from Rattle.mul.specs.Vectors use Bears, Near, Setting, join_size, lane, near-more, near-same, root_size, vector
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64, of_int
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Value use val
+from RattleIntegers.Integer use pos
+from native.List use drop, get_elem?, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-take_of_le, take
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, ◌*◌, ◌+◌
+from reals.Rational.RatLaws use nat-mul, nat_mono, ℚ_algebra
+from reals.Solver.Order use abs-≤
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+pub node-whole : (node : ℕ) → Whole (round-of node)
+node-whole zero = whole-nat 1
+node-whole (suc k) = whole-neg _ (whole-nat 1)
+
+pub read-inside : {A : Type 0} (l : List A) (i : ℕ) → i < length l → (x : A) × (get_elem? l i ≡ some x)
+read-inside [] i h = absurd (omega h)
+read-inside (x ∷ l) zero h = (x, refl)
+read-inside (x ∷ l) (suc i) h = read-inside l i (omega h)
+
+pub offset-mono : {A : Type 0} (len : A → ℕ) (ps : List A) (i j : ℕ) → i ≤ j → offset len ps i ≤ offset len ps j
+offset-mono len ps zero j h = omega
+offset-mono len [] (suc i) j h = omega
+offset-mono len (p ∷ ps) (suc i) zero h = absurd (omega h)
+offset-mono len (p ∷ ps) (suc i) (suc j) h = omega (offset-mono len ps i j (omega h))
+
+-- What `recover` is given.
+pub record Given {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (minus inverse rounder : List Float) (old : List (List Float)) (lc : ℕ) (C : ℕ → ℚ) : Type 0 where
+  pub setting : Setting m minus inverse rounder
+  pub planned : Planned len node ps
+  pub chained : Chained len node ps
+  pub some-piece : 0 < length ps
+  pub size : length old ≡ offset len ps (length ps)
+  pub whole : Wholes C
+  pub covered : lc ≤ 4 N.* length old
+  pub ends : (k : ℕ) → lc ≤ k → C k ≡ 𝟘
+  pub pieced : Pieced len node ps m old lc C (length ps)
+
+-- The coefficients from vector `c` on.
+abbrev pub tail : (C : ℕ → ℚ) (c : ℕ) → ℕ → ℚ
+tail C c k = C (4 N.* c N.+ k)
+
+-- Vectors `x`, the first of them number `base` of all, have the coefficients from `c` on, modulo the polynomial of piece `q` at `o`.
+abbrev pub Folded : (m : ℕ) (n node T : ℕ) (C : ℕ → ℚ) (x : List (List Float)) (base c o : ℕ) → Type 0
+Folded m n node T C x base c o =
+    (r k l : ℕ) → base N.+ r ≡ o N.+ k → k < n → l < 4 → Near m join_size (lane (vector x r) l) (folds (round-of node) (4 N.* n) (4 N.* (T - c)) (tail C c) (4 N.* k N.+ l))
+
+-- They have a coefficient less the one that is `n` vectors on.
+abbrev pub Lower : (m : ℕ) (n : ℕ) (C : ℕ → ℚ) (x : List (List Float)) (o : ℕ) → Type 0
+Lower m n C x o = (k l : ℕ) → k < n → l < 4 → Near m join_size (lane (vector x (o N.+ k)) l) (Q.◌-◌ (C (4 N.* (o N.+ k) N.+ l)) (C (4 N.* (o N.+ n N.+ k) N.+ l)))
+
+-- After `i` steps down.
+abbrev pub Down : {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (C : ℕ → ℚ) (x : List (List Float)) (i : ℕ) → Type 0
+Down {A = A} len node ps m C x i =
+    (j : ℕ) (q : A) → get_elem? ps j ≡ some q →
+    (j < i → Lower m (len q) C x (offset len ps j)) × (i ≤ j → Folded m (len q) (node q) (offset len ps (length ps)) C x 0 (offset len ps i) (offset len ps j))
+
+-- In step `i`, with the pieces before `j` done, for the vectors after piece `i`.
+abbrev pub Within : {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (C : ℕ → ℚ) (rest : List (List Float)) (i j : ℕ) → Type 0
+Within {A = A} len node ps m C rest i j =
+    (h : ℕ) (q : A) → get_elem? ps h ≡ some q → i < h →
+    let T : ℕ = offset len ps (length ps) in
+    let base : ℕ = offset len ps (i N.+ 1) in
+    (h < j → Folded m (len q) (node q) T C rest base base (offset len ps h)) × (j ≤ h → Folded m (len q) (node q) T C rest base (offset len ps i) (offset len ps h))
+
+-- On the way up: from `at` on, the coefficients themselves.
+abbrev pub Up : {A : Type 0} (len : A → ℕ) (ps : List A) (m : ℕ) (C : ℕ → ℚ) (x : List (List Float)) (i : ℕ) → Type 0
+Up {A = A} len ps m C x i =
+    ((r l : ℕ) → offset len ps i ≤ r → r < length x → l < 4 → Near m join_size (lane (vector x r) l) (C (4 N.* r N.+ l)))
+    × ((j : ℕ) (q : A) → get_elem? ps j ≡ some q → j < i → Lower m (len q) C x (offset len ps j))
+
+-- ---- A vector read from a slice put back in three parts
+
+mod _ (x front rest y : List (List Float)) (s n : ℕ) (room : s ≤ length x) (long : length front ≡ n) (is : y ≡ take s x ++ (front ++ rest)) where
+
+  head : length (take s x) ≡ s
+  head = length-take_of_le s x room
+
+  pub lay-low : (r : ℕ) → r < s → vector y r ≡ vector x r
+  lay-low r h = ap (λ (l : List (List Float)). vector l r) is ∙ get_or-append (take s x) (front ++ rest) [] r (omega (head, h)) ∙ get_or-take s x r [] h
+
+  pub lay-mid : (k : ℕ) → k < n → vector y (s N.+ k) ≡ vector front k
+  lay-mid k h =
+      let there : s N.+ k - length (take s x) ≡ k = omega head in
+      ap (λ (l : List (List Float)). vector l (s N.+ k)) is ∙ get_or-append_right (take s x) (front ++ rest) [] (s N.+ k) (omega head) ∙ ap (vector (front ++ rest)) there
+      ∙ get_or-append front rest [] k (omega (long, h))
+
+  pub lay-high : (k : ℕ) → vector y (s N.+ n N.+ k) ≡ vector rest k
+  lay-high k =
+      let there : s N.+ n N.+ k - length (take s x) ≡ n N.+ k = omega head in
+      let there' : n N.+ k - length front ≡ k = omega long in
+      ap (λ (l : List (List Float)). vector l (s N.+ n N.+ k)) is ∙ get_or-append_right (take s x) (front ++ rest) [] (s N.+ n N.+ k) (omega head) ∙ ap (vector (front ++ rest)) there
+      ∙ get_or-append_right front rest [] (n N.+ k) (omega long) ∙ ap (vector rest) there'
+
+pub front-read : (x front : List (List Float)) (s n k : ℕ) → front ≡ take n (drop s x) → k < n → vector front k ≡ vector x (s N.+ k)
+front-read x front s n k is h = ap (λ (l : List (List Float)). vector l k) is ∙ get_or-take n (drop s x) k [] h ∙ get_or-drop s x k []
+
+pub rest-read : (x rest : List (List Float)) (s n k : ℕ) → rest ≡ drop n (drop s x) → vector rest k ≡ vector x (s N.+ n N.+ k)
+rest-read x rest s n k is =
+    let place : s N.+ (n N.+ k) ≡ s N.+ n N.+ k = omega in
+    ap (λ (l : List (List Float)). vector l k) is ∙ get_or-drop n (drop s x) k [] ∙ get_or-drop s x (n N.+ k) [] ∙ ap (vector x) place
+
+-- ---- The steps
+
+moved : (m l : ℕ) {v v' : List Float} {w : ℚ} → v ≡ v' → Near m join_size (lane v l) w → Near m join_size (lane v' l) w
+moved m l {w = w} same near = subst (λ (v : List Float). Near m join_size (lane v l) w) same near
+
+mod _ {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (minus inverse rounder : List Float) (old : List (List Float)) (lc : ℕ) (C : ℕ → ℚ)
+    (given : Given len node ps m minus inverse rounder old lc C) where
+
+  abbrev pub T : ℕ
+  T = offset len ps (length ps)
+
+  abbrev pub O : ℕ → ℕ
+  O i = offset len ps i
+
+  beyond : (k : ℕ) → 4 N.* T ≤ k → C k ≡ 𝟘
+  beyond k h = given.ends k (omega (h, given.covered, given.size))
+
+  pub down-start : Down len node ps m C old 0
+  down-start j q is = (λ none. absurd (omega none), λ _ r k l place hk hl.
+      let here : r ≡ O j N.+ k = omega place in
+      let count : 4 N.* T ≡ 4 N.* (T - 0) = omega in
+      subst₂ (λ (r : ℕ) (v : ℚ). Near m join_size (lane (vector old r) l) v) (sym here)
+        (folds-past (round-of (node q)) (4 N.* len q) lc lc (4 N.* T) C (4 N.* k N.+ l) omega (omega (given.covered, given.size)) given.ends
+          ∙ ap (λ (c : ℕ). folds (round-of (node q)) (4 N.* len q) c C (4 N.* k N.+ l)) count
+          ∙ folds-same (round-of (node q)) (4 N.* len q) (4 N.* (T - 0)) (4 N.* k N.+ l) C (tail C 0) (λ i _. let z : i ≡ 4 N.* 0 N.+ i = omega in ap C z))
+        (given.pieced j q (is-inside ps j q is) is k l hk hl))
+
+  pub within-start :
+      (x rest : List (List Float)) (i : ℕ) (p : A) → get_elem? ps i ≡ some p → rest ≡ drop (len p) (drop (O i) x) → Down len node ps m C x i → Within len node ps m C rest i (i N.+ 1)
+  within-start x rest i p is rest-is down h q is-q after =
+      (λ no. absurd (omega (no, after)), λ _ r k l place hk hl.
+        let next = offset-next len ps i p is in
+        moved m l
+          (sym (rest-read x rest (O i) (len p) r rest-is)) ((down h q is-q).1 (omega after) (O i N.+ len p N.+ r) k l (omega (place, next)) hk hl))
+
+  -- The piece `q` after the division by 2.
+  pub step-value :
+      (i j k : ℕ) (p q : A) → m N.% 2 ≡ 1 → i < j → get_elem? ps i ≡ some p → get_elem? ps j ≡ some q →
+      Alike m (neg (nat (m N./ 2)) * (folds (round-of (node q)) (4 N.* len q) (4 N.* (T - O i)) (tail C (O i)) k
+          Q.- folds (round-of (node q)) (4 N.* len q) (4 N.* len p) (folds (round-of (node p)) (4 N.* len p) (4 N.* (T - O i)) (tail C (O i))) k))
+        (folds (round-of (node q)) (4 N.* len q) (4 N.* (T - O (i N.+ 1))) (tail C (O (i N.+ 1))) k)
+  step-value i j k p q odd less is is-q =
+      let (one, (t, whole-turns, back)) = given.chained.0 i j p q less is is-q in
+      let next = offset-next len ps i p is in
+      let last = offset-before len ps i (length ps) p is (is-inside ps i p is) in
+      let long = given.chained.1 i p is in
+      let ((b, shape), _) = given.planned i p is in
+      let ((b', shape'), _) = given.planned j q is-q in
+      let s = round-of (node q) in
+      let n : ℕ = 4 N.* len q in
+      let h : ℕ = 4 N.* len p in
+      let rest : ℕ = 4 N.* (T - O (i N.+ 1)) in
+      let D = tail C (O i) in
+      let count : 4 N.* (T - O i) ≡ h N.+ rest = omega (next, last) in
+      let short : rest ≤ h = omega (next, long) in
+      let none : (e : ℕ) → rest ≤ e → D (h N.+ e) ≡ 𝟘 = λ e more. beyond (4 N.* O i N.+ (h N.+ e)) (omega (more, next, last)) in
+      let turns : h ≡ t N.* n = let flat : t N.* (4 N.* len q) ≡ 4 N.* (t N.* len q) = grind in omega (flat, whole-turns) in
+      let E = folds (round-of (node p)) h (4 N.* (T - O i)) D in
+      let low : (e : ℕ) → e < h → E e ≡ D e Q.- D (h N.+ e) = λ e inside.
+            ap₂ (λ (u : ℕ) (c : ℕ). folds (round-of u) h c D e) one count ∙ minus-piece h rest e D (omega (shape, some-power b)) short inside none in
+      let twice = twice-high s n h t rest k D E (omega (shape', some-power b')) turns back short none low in
+      let shifted : folds s n rest (λ e. D (h N.+ e)) k ≡ folds s n rest (tail C (O (i N.+ 1))) k =
+            folds-same s n rest k (λ e. D (h N.+ e)) (tail C (O (i N.+ 1))) (λ e _. let place : 4 N.* O i N.+ (h N.+ e) ≡ 4 N.* O (i N.+ 1) N.+ e = omega next in ap C place) in
+      alike-trans m _ _ _ (alike-same m _ _ (ap (λ (x : ℚ). neg (nat (m N./ 2)) * x) (ap (λ (c : ℕ). folds s n c D k Q.- folds s n h E k) count ∙ twice)))
+        (alike-trans m _ _ _ (halves m _ odd (wholes-folds s n rest (λ e. D (h N.+ e)) (node-whole (node q)) (λ e. given.whole _) k)) (alike-same m _ _ shifted))
+
+  pub within-next :
+      (rest new y : List (List Float)) (i j s : ℕ) (q : A) → i < j → get_elem? ps j ≡ some q → O j ≡ O (i N.+ 1) N.+ s → s N.+ len q ≤ length rest → length new ≡ len q →
+      y ≡ (take s (take (s N.+ len q) rest) ++ new) ++ drop (s N.+ len q) rest →
+      Bears m join_size new (folds (round-of (node q)) (4 N.* len q) (4 N.* (T - O (i N.+ 1))) (tail C (O (i N.+ 1)))) → Within len node ps m C rest i j → Within len node ps m C y i (j N.+ 1)
+  within-next rest new y i j s q after is at fits long back bears before h q' is' more = (done, kept)
+    where
+      done : h < j N.+ 1 → Folded m (len q') (node q') T C y (O (i N.+ 1)) (O (i N.+ 1)) (O h)
+      done less r k l place hk hl = elim side [
+            inl same ↦
+              let one : q' ≡ q = inner-same (sym is' ∙ ap (get_elem? ps) same ∙ is) in
+              let hk' : k < len q = subst (λ (u : A). k < len u) one hk in
+              let spot : r ≡ s N.+ k = omega (place, at, ap O same) in
+              subst (λ (u : A). Near m join_size (lane (vector y r) l) (folds (round-of (node u)) (4 N.* len u) (4 N.* (T - O (i N.+ 1))) (tail C (O (i N.+ 1))) (4 N.* k N.+ l))) (sym one)
+                (moved m l (sym (ap (vector y) spot ∙ patch-in rest new y s (len q) fits long back k hk')) (bears k l (omega (long, hk')) hl))
+          | inr low ↦
+              moved m l (sym (patch-low rest new y s (len q) fits long back r (omega (offset-before len ps h j q' is' low, place, at, hk))))
+                ((before h q' is' more).0 low r k l place hk hl)
+          ]
+        where
+          side : (h ≡ j) ⊎ (h < j)
+          side = omega less
+
+      kept : j N.+ 1 ≤ h → Folded m (len q') (node q') T C y (O (i N.+ 1)) (O i) (O h)
+      kept high r k l place hk hl =
+          let past = offset-before len ps j h q is (omega high) in
+          moved m l (sym (patch-high rest new y s (len q) fits long back r (omega (past, place, at))))
+            ((before h q' is' more).1 (omega high) r k l place hk hl)
+
+  pub down-next :
+      (x front rest y : List (List Float)) (i j : ℕ) (p : A) → get_elem? ps i ≡ some p → i N.+ 1 < length ps → length ps ≤ j → O i ≤ length x → length front ≡ len p → front ≡ take (len p) (drop (O i) x) →
+      y ≡ take (O i) x ++ (front ++ rest) → Within len node ps m C rest i j → Down len node ps m C x i → Down len node ps m C y (i N.+ 1)
+  down-next x front rest y i j p is some-more over room long front-is back within before h q is-q = (lower, folded)
+    where
+      next : O (i N.+ 1) ≡ O i N.+ len p
+      next = offset-next len ps i p is
+
+      last : O i N.+ len p ≤ T
+      last = offset-before len ps i (length ps) p is (is-inside ps i p is)
+
+      long' : T ≤ O i N.+ 2 N.* len p
+      long' = given.chained.1 i p is
+
+      lower : h < i N.+ 1 → Lower m (len q) C y (O h)
+      lower less k l hk hl = elim side [
+            inl same ↦
+              let one : q ≡ p = inner-same (sym is-q ∙ ap (get_elem? ps) same ∙ is) in
+              let hk' : k < len p = subst (λ (u : A). k < len u) one hk in
+              let rest' : ℕ = 4 N.* (T - O (i N.+ 1)) in
+              let count : 4 N.* (T - O i) ≡ 4 N.* len p N.+ rest' = omega (next, last) in
+              let ((b, shape), _) = given.planned i p is in
+              let node-one : node p ≡ 1 = node-of-earlier i p is some-more in
+              let value : folds (round-of (node p)) (4 N.* len p) (4 N.* (T - O i)) (tail C (O i)) (4 N.* k N.+ l) ≡ C (4 N.* (O i N.+ k) N.+ l) Q.- C (4 N.* (O i N.+ len p N.+ k) N.+ l) =
+                    ap₂ (λ (u c : ℕ). folds (round-of u) (4 N.* len p) c (tail C (O i)) (4 N.* k N.+ l)) node-one count
+                    ∙ minus-piece (4 N.* len p) rest' (4 N.* k N.+ l) (tail C (O i)) (omega (shape, some-power b)) (omega (next, long')) (omega (hk', hl))
+                        (λ e more. beyond (4 N.* O i N.+ (4 N.* len p N.+ e)) (omega (more, next, last)))
+                    ∙ ap₂ (λ (a b : ℕ). C a Q.- C b) (omega) (omega) in
+              let read : vector y (O i N.+ k) ≡ vector x (O i N.+ k) = lay-mid x front rest y (O i) (len p) room long back k hk' ∙ front-read x front (O i) (len p) k front-is hk' in
+              subst₂ (λ (o : ℕ) (u : A). Near m join_size (lane (vector y (o N.+ k)) l) (C (4 N.* (o N.+ k) N.+ l) Q.- C (4 N.* (o N.+ len u N.+ k) N.+ l))) (sym (ap O same)) (sym one)
+                (subst₂ (λ (v : List Float) (w : ℚ). Near m join_size (lane v l) w) (sym read) value ((before i p is).1 omega (O i N.+ k) k l omega hk' hl))
+          | inr low ↦
+              moved m l (sym (lay-low x front rest y (O i) (len p) room long back (O h N.+ k) (omega (offset-before len ps h i q is-q low, hk))))
+                ((before h q is-q).0 low k l hk hl)
+          ]
+        where
+          side : (h ≡ i) ⊎ (h < i)
+          side = omega less
+
+          node-of-earlier : (i : ℕ) (p : A) → get_elem? ps i ≡ some p → i N.+ 1 < length ps → node p ≡ 1
+          node-of-earlier i p is more = let (q, is-q) = read-inside ps (i N.+ 1) more in (given.chained.0 i (i N.+ 1) p q omega is is-q).0
+
+      folded : i N.+ 1 ≤ h → Folded m (len q) (node q) T C y 0 (O (i N.+ 1)) (O h)
+      folded high r k l place hk hl =
+          let start = offset-mono len ps (i N.+ 1) h high in
+          let r' : ℕ = r - (O i N.+ len p) in
+          let spot : r ≡ O i N.+ len p N.+ r' = omega (start, next, place) in
+          moved m l (sym (ap (vector y) spot ∙ lay-high x front rest y (O i) (len p) room long back r'))
+            ((within h q is-q (omega high)).0 (omega (is-inside ps h q is-q, over)) r' k l (omega (place, next, start)) hk hl)
+
+  -- The last piece has the coefficients themselves.
+  pub up-start : (x : List (List Float)) (i : ℕ) → length x ≡ length old → i N.+ 1 ≡ length ps → Down len node ps m C x i → Up len ps m C x i
+  up-start x i size last down =
+      let (p, is) = read-inside ps i (omega last) in
+      let next = offset-next len ps i p is in
+      let whole-of : T ≡ O i N.+ len p = ap O (sym last) ∙ next in
+      let ((b, shape), _) = given.planned i p is in
+      (λ r l from inside hl.
+        let k : ℕ = r - O i in
+        let hk : k < len p = omega (from, inside, size, given.size, whole-of) in
+        let count : 4 N.* (T - O i) ≡ 0 N.* (4 N.* len p) N.+ 4 N.* len p = omega whole-of in
+        let value : folds (round-of (node p)) (4 N.* len p) (4 N.* (T - O i)) (tail C (O i)) (4 N.* k N.+ l) ≡ C (4 N.* r N.+ l) =
+              unfolded (round-of (node p)) (4 N.* len p) (4 N.* (T - O i)) (4 N.* (T - O i)) (4 N.* k N.+ l) (tail C (O i)) (omega (shape, some-power b)) (omega (hk, hl)) (omega whole-of) omega
+                (λ e more. beyond (4 N.* O i N.+ e) (omega (more, whole-of)))
+              ∙ (let place : 4 N.* O i N.+ (4 N.* k N.+ l) ≡ 4 N.* r N.+ l = omega from in ap C place) in
+        subst (λ (w : ℚ). Near m join_size (lane (vector x r) l) w) value ((down i p is).1 omega r k l (omega from) hk hl),
+        λ j q is-q less. (down j q is-q).0 less)
+
+  -- What a piece has after the sums with what is after it.
+  pub up-next :
+      (x low high low' y : List (List Float)) (i i' k : ℕ) (p : A) → length x ≡ length old → i ≡ i' N.+ 1 → get_elem? ps i' ≡ some p → length low' ≡ len p → low ≡ take (len p) (drop (O i') x) →
+      high ≡ drop (len p) (drop (O i') x) → y ≡ take (O i') x ++ (low' ++ high) → (len p ≤ k) ⊎ (length high ≤ k) → length y ≡ length x → k ≤ length high → length low ≡ len p → length high N.+ O i ≡ length x →
+      ((v w : ℕ → ℚ) → Bears m join_size low v → Bears m join_size high w → Upto m join_size low low' (λ c. v c + w c) k) →
+      Up len ps m C x i → Up len ps m C y i'
+  up-next x low high low' y i i' k p size step is long low-is high-is back over size-y most long-low long-high sums (top, under) = (each, rest)
+    where
+      next : O i ≡ O i' N.+ len p
+      next = ap O step ∙ offset-next len ps i' p is
+
+      last : O i' N.+ len p ≤ T
+      last = offset-before len ps i' (length ps) p is (is-inside ps i' p is)
+
+      room : O i' ≤ length x
+      room = omega (last, size, given.size)
+
+      V : ℕ → ℚ
+      V c = C (4 N.* O i' N.+ c) Q.- C (4 N.* O i N.+ c)
+
+      W : ℕ → ℚ
+      W c = C (4 N.* O i N.+ c)
+
+      low-bears : Bears m join_size low V
+      low-bears a l ha hl =
+          let ha' : a < len p = omega (ha, long-low) in
+          let place : 4 N.* (O i' N.+ a) N.+ l ≡ 4 N.* O i' N.+ (4 N.* a N.+ l) = omega in
+          let place' : 4 N.* (O i' N.+ len p N.+ a) N.+ l ≡ 4 N.* O i N.+ (4 N.* a N.+ l) = omega next in
+          subst₂ (λ (v : List Float) (w : ℚ). Near m join_size (lane v l) w) (sym (front-read x low (O i') (len p) a low-is ha')) (ap₂ (λ (u v : ℕ). C u Q.- C v) place place')
+            (under i' p is (omega step) a l ha' hl)
+
+      high-read : (a : ℕ) → vector high a ≡ vector x (O i N.+ a)
+      high-read a = rest-read x high (O i') (len p) a high-is ∙ ap (λ (t : ℕ). vector x (t N.+ a)) (sym next)
+
+      high-bears : Bears m join_size high W
+      high-bears a l ha hl =
+          let place : 4 N.* (O i N.+ a) N.+ l ≡ 4 N.* O i N.+ (4 N.* a N.+ l) = omega in
+          subst₂ (λ (v : List Float) (w : ℚ). Near m join_size (lane v l) w) (sym (high-read a)) (ap C place) (top (O i N.+ a) l omega (omega (ha, long-high)) hl)
+
+      each : (r l : ℕ) → O i' ≤ r → r < length y → l < 4 → Near m join_size (lane (vector y r) l) (C (4 N.* r N.+ l))
+      each r l from inside hl = elim side [
+            inl below ↦
+              let a : ℕ = r - O i' in
+              let spot : r ≡ O i' N.+ a = omega from in
+              let ha : a < len p = omega (below, from) in
+              let read : vector y r ≡ vector low' a = ap (vector y) spot ∙ lay-mid x low' high y (O i') (len p) room long back a ha in
+              let place : 4 N.* O i' N.+ (4 N.* a N.+ l) ≡ 4 N.* r N.+ l = omega spot in
+              let U = sums V W low-bears high-bears a (omega (ha, long-low)) in
+              let reached : (a < k) ⊎ (k ≤ a) = omega in
+              subst (λ (v : List Float). Near m join_size (lane v l) (C (4 N.* r N.+ l))) (sym read)
+                (elim reached [
+                    inl done ↦ subst (Near m join_size (lane (vector low' a) l)) (back-again _ _ ∙ ap C place) (U.0 done l hl)
+                  | inr not ↦
+                      let gone : W (4 N.* a N.+ l) ≡ 𝟘 = beyond (4 N.* O i N.+ (4 N.* a N.+ l)) (past not ha) in
+                      subst₂ (λ (v : List Float) (w : ℚ). Near m join_size (lane v l) w) (sym (U.1 not)) (nothing _ _ gone ∙ ap C place) (low-bears a l (omega (ha, long-low)) hl)
+                  ])
+          | inr above ↦
+              let a : ℕ = r - (O i' N.+ len p) in
+              let spot : r ≡ O i' N.+ len p N.+ a = omega above in
+              subst (λ (v : List Float). Near m join_size (lane v l) (C (4 N.* r N.+ l)))
+                (sym (ap (vector y) spot ∙ lay-high x low' high y (O i') (len p) room long back a ∙ rest-read x high (O i') (len p) a high-is ∙ ap (vector x) (sym spot)))
+                (top r l (omega (next, above)) (omega (inside, size-y)) hl)
+          ]
+        where
+          side : (r < O i' N.+ len p) ⊎ (O i' N.+ len p ≤ r)
+          side = omega
+
+          past : {a : ℕ} → k ≤ a → a < len p → 4 N.* T ≤ 4 N.* O i N.+ (4 N.* a N.+ l)
+          past {a = a} not ha = elim over [ inl full ↦ absurd (omega (full, not, ha)) | inr short ↦ omega (short, not, long-high, size, given.size) ]
+
+          back-again : (x y : ℚ) → (x Q.- y) + y ≡ x
+          back-again x y = ring (reify atom) unfold alike in tt
+
+          nothing : (x y : ℚ) → y ≡ 𝟘 → x Q.- y ≡ x
+          nothing x y is = lin is (reify atom) unfold follows in tt
+
+      rest : (j : ℕ) (q : A) → get_elem? ps j ≡ some q → j < i' → Lower m (len q) C y (O j)
+      rest j q is-q less a l ha hl =
+          moved m l (sym (lay-low x low' high y (O i') (len p) room long back (O j N.+ a) (omega (offset-before len ps j i' q is-q less, ha))))
+            (under j q is-q (omega (less, step)) a l ha hl)
+
+-- ---- The division by 2
+
+pub half-near : (m : ℕ) (x : Float) → m ≤ 956 N.* 2 ^ 40 → 1 ≤ m → x ≡ F.neg (of_int binary64 (pos (m N./ 2))) → Near m root_size x (neg (nat (m N./ 2)))
+half-near m x top least is =
+    let (good, v) = whole-double (m N./ 2) (omega top) in
+    let (good', v') = Good-neg _ good in
+    let value : val x ≡ neg (nat (m N./ 2)) = ap val is ∙ v' ∙ ap neg v in
+    let twice : nat (m N./ 2) * nat 2 Q.≤ nat m = subst (λ (t : ℚ). t Q.≤ nat m) (nat-mul (m N./ 2) 2) (nat_mono _ _ omega) in
+    let low : 𝟘 Q.≤ nat (m N./ 2) = nat_mono 0 _ omega in
+    let high : 𝟘 Q.≤ nat m = nat_mono 0 _ omega in
+    (subst Good (sym is) good', subst Whole (sym value) (whole-neg _ (whole-nat (m N./ 2))), alike-same m _ _ value,
+      subst (λ (t : ℚ). abs t Q.≤ root_size * nat m) (sym value)
+        (abs-≤ ℚ_algebra _ _ (lin (low & high) (reify atom) unfold follows in tt) (lin (twice & high) (reify atom) unfold follows in tt)))
+
+pub bears-more : (m : ℕ) (b c : ℚ) (x : List (List Float)) (f : ℕ → ℚ) → b Q.≤ c → Bears m b x f → Bears m c x f
+bears-more m b c x f more bears i j hi hj = near-more m b c _ _ more (nat_mono 0 m omega) (bears i j hi hj)
+
+-- What the two loops over a piece make, as `step-value` has it.
+pub bears-step :
+    (m : ℕ) (b h s s' : ℚ) (x : List (List Float)) (X E Y : ℕ → ℚ) (n n' c c' : ℕ) → s ≡ s' → n ≡ n' → c ≡ c' → ((k : ℕ) → Alike m (h * (X k Q.- folds s' n' c' E k)) (Y k)) →
+    Bears m b x (λ k. h * (X k Q.- folds s n c E k)) → Bears m b x Y
+bears-step m b h s s' x X E Y n n' c c' hs hn hc same bears i j hi hj =
+    near-same m b _ _ _ (alike-trans m _ _ _ (alike-same m _ _ (ap (λ (t : ℚ). h * (X (4 N.* i N.+ j) Q.- t)) (ap₂ (λ (u : ℚ) (v : ℕ). folds u v c E (4 N.* i N.+ j)) hs hn ∙ ap (λ (v : ℕ). folds s' n' v E (4 N.* i N.+ j)) hc))) (same _))
+      (bears i j hi hj)
+
+pub odd-prime : (p n x : ℕ) → p N.* n N.+ 1 ≡ x N.* 2 ^ 64 → p N.% 2 ≡ 1
+odd-prime p n x is = elim side [ inl odd ↦ odd | inr even ↦
+      let half : p ≡ (p N./ 2) N.* 2 = omega even in
+      let turned : (p N./ 2) N.* 2 N.* n ≡ 2 N.* ((p N./ 2) N.* n) = grind in
+      let both : p N.* n ≡ 2 N.* ((p N./ 2) N.* n) = ap (λ (t : ℕ). t N.* n) half ∙ turned in
+      absurd (omega (both, is)) ]
+  where
+    side : (p N.% 2 ≡ 1) ⊎ (p N.% 2 ≡ 0)
+    side = omega

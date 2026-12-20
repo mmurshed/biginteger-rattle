@@ -1,0 +1,188 @@
+-- The coefficients from their residues for the three primes of `lanes`.
+
+from Prim.Native.Nat use ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.mul.specs.Cycles use Plain
+from Rattle.mul.specs.Garner use digits, plain-mod, summed_to
+from Rattle.mul.specs.Passage use Counts, Remainder
+from Rattle.mul.specs.Planning use Armed, prime_of
+from Rattle.mul.specs.Polys use alike-add, alike-neg, alike-refl, alike-same, alike-scale, alike-trans
+from Rattle.mul.specs.Residues use Alike, Whole, sides, whole-nat, whole-neg, whole-sub, within
+from Rattle.mul.specs.Vectors use Bears, Multiplied, Near, Setting, Vector, by-root, join_size, lane, less, root_size
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg
+from RattleFloats.Proofs.Fractions use //_same, nat-mul-//
+from RattleFloats.Proofs.Patterns use of_bits_normal
+from RattleFloats.Support.Numbers use pow_pos
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from RattleFloats.Value use val
+from RattleIeee.Float use canonicalize
+from Rattle.bigspec.specs use radix, value
+from Rattle.mul.specs.Slices use same-lanes
+from native.List use get_elem?, get_or, length, replicate, take
+from native.Nat use div-add-mod'
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use nat-add, nat-mul, nat_mono
+from std.List use List, map, zip_with
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What `combine` is given.
+abbrev pub Primed : {A : Type 0} (prime : A → ℕ) (minus inverse rounder plain : A → List Float) (roots back : A → List (List Float)) (ts : List A) → Type 0
+Primed {A = A} prime minus inverse rounder plain roots back ts =
+    (k : ℕ) (t : A) → get_elem? ts k ≡ some t → Armed (prime t) (minus t) (inverse t) (rounder t) (plain t) (roots t) (back t) × (prime t ≡ prime_of k)
+
+abbrev pub Carried : {V : Type 0} (items : V → List (List Float)) (xs : List V) (P : ℕ → ℕ) (n : ℕ) → Type 0
+Carried {V = V} items xs P n = (k : ℕ) (y : V) → get_elem? xs k ≡ some y → (N.◌≤◌ n (4 N.* length (items y))) × Bears (prime_of k) join_size (items y) (λ j. nat (P j))
+
+-- A number below one prime is a small residue for another.
+pub near-other : (m p k : ℕ) (x : Float) → N.◌≤◌ (1000 N.* p) (1001 N.* m) → N.◌<◌ k p → Counts x k → Near m (1001 // 1000) x (nat k)
+near-other m p k x close less (good, is) =
+    let top : nat (1000 N.* k) ≤ nat (1001 N.* m) = nat_mono _ _ (omega (close, less)) in
+    let from : 𝟘 ≤ nat k = nat_mono 0 k omega in
+    let from' : 𝟘 ≤ nat m = nat_mono 0 m omega in
+    (good, subst Whole (sym is) (whole-nat k), alike-same m _ _ is,
+      within _ _ (lin (is & top & nat-mul 1000 k & nat-mul 1001 m) (reify atom) unfold follows in tt) (lin (is & from & from') (reify atom) unfold follows in tt))
+
+-- The three digits.
+pub crossed :
+    (p q s P n1 n2 n3 : ℕ) (a b c : ℚ) → N.◌<◌ 0 p → N.◌<◌ 0 q → N.◌<◌ P (p N.* q N.* s) → Whole a → Whole b → Whole c →
+    Alike q (a * nat p) 𝟙 → Alike s (b * nat p) 𝟙 → Alike s (c * nat q) 𝟙 →
+    N.◌<◌ n1 p → Alike p (nat n1) (nat P) → N.◌<◌ n2 q → Alike q (nat n2) (a * (nat P - nat n1)) → N.◌<◌ n3 s → Alike s (nat n3) (c * (b * (nat P - nat n1) - nat n2)) →
+    (P ≡ n1 N.+ p N.* (P N./ p)) × (P N./ p ≡ n2 N.+ q N.* n3)
+crossed p q s P n1 n2 n3 a b c some-p some-q small ha hb hc ia ib ic less1 like1 less2 like2 less3 like3 =
+    let one = plain-mod p n1 P (less1, whole-nat P, like1) in
+    let first : P ≡ n1 N.+ p N.* (P N./ p) = omega (div-add-mod' P p, one) in
+    let k1 = P N./ p in
+    let first' : nat P - nat n1 ≡ nat p * nat k1 = lin (ap nat first & nat-add n1 (p N.* k1) & nat-mul p k1) (reify atom) unfold follows in tt in
+    let to1 : (m : ℕ) (i : ℚ) → Alike m (i * nat p) 𝟙 → Alike m (i * (nat P - nat n1)) (nat k1) =
+          λ m i inv. alike-trans m _ _ _ (alike-same m _ _ (ap (λ (t : ℚ). i * t) first' ∙ turn i (nat p) (nat k1)))
+            (alike-trans m _ _ _ (alike-scale m (nat k1) _ _ (whole-nat k1) inv) (alike-same m _ _ (plain (nat k1)))) in
+    let two = plain-mod q n2 k1 (less2, whole-nat k1, alike-trans q _ _ _ like2 (to1 q a ia)) in
+    let second : k1 ≡ n2 N.+ q N.* (k1 N./ q) = omega (div-add-mod' k1 q, two) in
+    let k2 = k1 N./ q in
+    let second' : nat k1 - nat n2 ≡ nat q * nat k2 = lin (ap nat second & nat-add n2 (q N.* k2) & nat-mul q k2) (reify atom) unfold follows in tt in
+    let inner : Alike s (b * (nat P - nat n1) - nat n2) (nat k1 - nat n2) =
+          alike-trans s _ _ _ (alike-same s _ _ (minus (b * (nat P - nat n1)) (nat n2))) (alike-trans s _ _ _ (alike-add s _ _ _ _ (to1 s b ib) (alike-refl s (neg (nat n2)))) (alike-same s _ _ (sym (minus (nat k1) (nat n2))))) in
+    let outer : Alike s (c * (b * (nat P - nat n1) - nat n2)) (nat k2) =
+          alike-trans s _ _ _ (alike-scale s c _ _ hc inner)
+            (alike-trans s _ _ _ (alike-same s _ _ (ap (λ (t : ℚ). c * t) second' ∙ turn c (nat q) (nat k2)))
+              (alike-trans s _ _ _ (alike-scale s (nat k2) _ _ (whole-nat k2) ic) (alike-same s _ _ (plain (nat k2))))) in
+    let three = plain-mod s n3 k2 (less3, whole-nat k2, alike-trans s _ _ _ like3 outer) in
+    let last = (digits p q s P n1 n2 n3 some-p some-q small one two three).2 in
+    (first, omega (second, ap (λ (t : ℕ). q N.* t) last))
+  where
+    turn : (i p k : ℚ) → i * (p * k) ≡ k * (i * p)
+    turn i p k = ring (reify atom) unfold alike in tt
+
+    plain : (k : ℚ) → k * 𝟙 ≡ k
+    plain k = ring (reify atom) unfold alike in tt
+
+    minus : (x y : ℚ) → x - y ≡ x + neg y
+    minus x y = ring (reify atom) unfold alike in tt
+
+-- ---- The inverses that the code has as doubles
+
+abbrev pub Crosses : (x : Float) (p m : ℕ) → Type 0
+Crosses x p m = Near m root_size x (val x) × Alike m (val x * nat p) 𝟙
+
+crosses : (x y : Float) (k n i K p m : ℕ) → N.◌≤◌ (2 ^ 52) n → N.◌<◌ n (2 ^ 53) → N.◌≤◌ k 1074 → n N.* 2 ^ k ≡ i N.* 2 ^ 1074 → x ≡ F.neg y → y ≡ F.of_bits binary64 (k N.* 2 ^ 52 N.+ n) →
+    1 N.+ i N.* p ≡ K N.* m → N.◌≤◌ (1000 N.* i) (501 N.* m) → Crosses x p m
+crosses x y k n i K p m low high finite shift x-is y-is inverse small =
+    let (good, value) = of_bits_normal k n low high (omega finite) in
+    let value' : val (F.of_bits binary64 (k N.* 2 ^ 52 N.+ n)) ≡ nat i = value ∙ nat-mul-// n (2 ^ k) (2 ^ 1074) ∙ //_same (n N.* 2 ^ k) (2 ^ 1074) i 1 (pow_pos 1074) omega (omega shift) in
+    let (good', value-neg) = Good-neg y (subst Good (sym y-is) good) in
+    let is : val x ≡ neg (nat i) = ap val x-is ∙ value-neg ∙ ap neg (ap val y-is ∙ value') in
+    let top : nat (1000 N.* i) ≤ nat (501 N.* m) = nat_mono _ _ small in
+    let from : 𝟘 ≤ nat i = nat_mono 0 i omega in
+    ((subst Good (sym x-is) good', subst Whole (sym is) (whole-neg _ (whole-nat i)), alike-refl m (val x),
+      within _ _ (lin (is & from & top & nat-mul 1000 i & nat-mul 501 m) (reify atom) unfold follows in tt) (lin (is & top & nat-mul 1000 i & nat-mul 501 m) (reify atom) unfold follows in tt)),
+      (0, K, lin (multiple (nat p) is & ap nat inverse & nat-add 1 (i N.* p) & nat-mul i p & nat-mul K m) (reify atom) unfold follows in tt))
+
+pub crosses-12 : Crosses (F.of_bits binary64 14039328444118173440) (prime_of 0) (prime_of 1)
+unfolding prime_of
+crosses-12 = crosses (F.of_bits binary64 14039328444118173440) (F.of_bits binary64 4815956407263397632) 1068 6112005231707904 95500081745436 95500148854301 1050501621743617 1050500883546113 omega omega omega omega refl refl omega omega
+
+pub crosses-13 : Crosses (F.of_bits binary64 14047266026602397360) (prime_of 0) (prime_of 2)
+unfolding prime_of
+crosses-13 = crosses (F.of_bits binary64 14047266026602397360) (F.of_bits binary64 4823893989747621552) 1070 5042388461190832 315149278824427 315150486783980 1050501621743617 1050497595211777 omega omega omega omega refl refl omega omega
+
+pub crosses-23 : Crosses (F.of_bits binary64 14044580430982584704) (prime_of 1) (prime_of 2)
+unfolding prime_of
+crosses-23 = crosses (F.of_bits binary64 14044580430982584704) (F.of_bits binary64 4821208394127808896) 1069 6860392468748672 214387264648396 214387935737037 1050500883546113 1050497595211777 omega omega omega omega refl refl omega omega
+
+
+-- ---- Four coefficients at a time
+
+abbrev pub Read : (v : List Float) (l : List ℕ) → Type 0
+Read v l = (i k : ℕ) → N.◌<◌ i 4 → N.◌<◌ k (2 ^ 52) → Counts (lane v i) k → get_or l i 0 ≡ k
+
+abbrev pub Plained : (m : ℕ) (x v : List Float) → Type 0
+Plained m x v = (b : ℚ) (w : ℕ → ℚ) → b ≤ nat 8 → Vector m b x w → (i : ℕ) → N.◌<◌ i 4 → Remainder m (lane v i) (w i)
+
+read-off : (m : ℕ) (v : List Float) (l : List ℕ) (w : ℚ) (i : ℕ) → N.◌<◌ i 4 → N.◌<◌ m (2 ^ 52) → Read v l → Remainder m (lane v i) w →
+    N.◌<◌ (get_or l i 0) m × Counts (lane v i) (get_or l i 0) × Alike m (nat (get_or l i 0)) w
+read-off m v l w i h small read (k, less, count, like) =
+    let same = read i k h (omega (less, small)) count in
+    subst (λ (n : ℕ). N.◌<◌ n m × Counts (lane v i) n × Alike m (nat n) w) (sym same) (less, count, like)
+
+pub row :
+    (p q s : ℕ) (P : ℕ → ℕ) (mn2 iv2 rd2 mn3 iv3 rd3 x1 x2 x3 v1 v2 v3 d2 m2 d3 m3 e3 f3 c12 c13 c23 : List Float) (l1 l2 l3 : List ℕ) (a b c : Float) →
+    p ≡ prime_of 0 → q ≡ prime_of 1 → s ≡ prime_of 2 → Setting q mn2 iv2 rd2 → Setting s mn3 iv3 rd3 →
+    c12 ≡ replicate 4 a → c13 ≡ replicate 4 b → c23 ≡ replicate 4 c → Crosses a p q → Crosses b p s → Crosses c q s →
+    length x2 ≡ 4 → length x3 ≡ 4 → length v1 ≡ 4 → length v2 ≡ 4 → length d2 ≡ 4 → length d3 ≡ 4 → length m3 ≡ 4 → length e3 ≡ 4 →
+    Vector p join_size x1 (λ j. nat (P j)) → Vector q join_size x2 (λ j. nat (P j)) → Vector s join_size x3 (λ j. nat (P j)) →
+    Plained p x1 v1 → Read v1 l1 →
+    map canonicalize d2 ≡ zip_with (F.sub binary64) x2 v1 → ((i : ℕ) → N.◌<◌ i 4 → Multiplied q (lane d2 i) (lane c12 i) (lane m2 i)) → Plained q m2 v2 → Read v2 l2 →
+    map canonicalize d3 ≡ zip_with (F.sub binary64) x3 v1 → ((i : ℕ) → N.◌<◌ i 4 → Multiplied s (lane d3 i) (lane c13 i) (lane m3 i)) →
+    map canonicalize e3 ≡ zip_with (F.sub binary64) m3 v2 → ((i : ℕ) → N.◌<◌ i 4 → Multiplied s (lane e3 i) (lane c23 i) (lane f3 i)) → Plained s f3 v3 → Read v3 l3 →
+    (j : ℕ) → N.◌<◌ j 4 → N.◌<◌ (P j) (p N.* q N.* s) → (P j ≡ get_or l1 j 0 N.+ p N.* (P j N./ p)) × (P j N./ p ≡ get_or l2 j 0 N.+ q N.* get_or l3 j 0)
+unfolding prime_of
+row p q s P mn2 iv2 rd2 mn3 iv3 rd3 x1 x2 x3 v1 v2 v3 d2 m2 d3 m3 e3 f3 c12 c13 c23 l1 l2 l3 a b c p-is q-is s-is set2 set3 c12-is c13-is c23-is (na, ia) (nb, ib) (nc, ic)
+    lx2 lx3 lv1 lv2 ld2 ld3 lm3 le3 X1 X2 X3 plain1 read1 d2-is mul2 plain2 read2 d3-is mul3 e3-is mul4 plain3 read3 j hj small =
+    let n1 : ℕ → ℕ = λ i. get_or l1 i 0 in
+    let n2 : ℕ → ℕ = λ i. get_or l2 i 0 in
+    let V1 = λ (i : ℕ) (h : N.◌<◌ i 4). read-off p v1 l1 _ i h (omega p-is) read1 (plain1 join_size _ one-small X1 i h) in
+    let O2 : Vector q (1001 // 1000) v1 (λ i. nat (n1 i)) = λ i h. near-other q p (n1 i) _ (omega (p-is, q-is)) (V1 i h).0 (V1 i h).1 in
+    let O3 : Vector s (1001 // 1000) v1 (λ i. nat (n1 i)) = λ i h. near-other s p (n1 i) _ (omega (p-is, s-is)) (V1 i h).0 (V1 i h).1 in
+    let D2 = less q mn2 iv2 rd2 set2 x2 v1 d2 join_size (1001 // 1000) (2001 // 1000) _ _ (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) lx2 lv1 ld2 d2-is X2 O2 in
+    let C12 = subst (λ (l : List Float). Vector q root_size l (λ _. val a)) (sym c12-is) (same-lanes q _ _ _ na) in
+    let M2 = by-root q mn2 iv2 rd2 set2 d2 c12 m2 (2001 // 1000) (77 // 100) _ (λ _. val a) (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) (λ _ _. na.1) mul2 D2 C12 in
+    let V2 = λ (i : ℕ) (h : N.◌<◌ i 4). read-off q v2 l2 _ i h (omega q-is) read2 (plain2 (77 // 100) _ (lin tt (reify atom) unfold follows in tt) M2 i h) in
+    let D3 = less s mn3 iv3 rd3 set3 x3 v1 d3 join_size (1001 // 1000) (2001 // 1000) _ _ (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) lx3 lv1 ld3 d3-is X3 O3 in
+    let C13 = subst (λ (l : List Float). Vector s root_size l (λ _. val b)) (sym c13-is) (same-lanes s _ _ _ nb) in
+    let M3 = by-root s mn3 iv3 rd3 set3 d3 c13 m3 (2001 // 1000) (77 // 100) _ (λ _. val b) (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) (λ _ _. nb.1) mul3 D3 C13 in
+    let O4 : Vector s (1001 // 1000) v2 (λ i. nat (n2 i)) = λ i h. near-other s q (n2 i) _ (omega (q-is, s-is)) (V2 i h).0 (V2 i h).1 in
+    let E3 = less s mn3 iv3 rd3 set3 m3 v2 e3 (77 // 100) (1001 // 1000) (nat 2) _ _ (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) lm3 lv2 le3 e3-is M3 O4 in
+    let C23 = subst (λ (l : List Float). Vector s root_size l (λ _. val c)) (sym c23-is) (same-lanes s _ _ _ nc) in
+    let F3 = by-root s mn3 iv3 rd3 set3 e3 c23 f3 (nat 2) (77 // 100) _ (λ _. val c) (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) (λ _ _. nc.1) mul4 E3 C23 in
+    let V3 = λ (i : ℕ) (h : N.◌<◌ i 4). read-off s v3 l3 _ i h (omega s-is) read3 (plain3 (77 // 100) _ (lin tt (reify atom) unfold follows in tt) F3 i h) in
+    crossed p q s (P j) (n1 j) (n2 j) (get_or l3 j 0) (val a) (val b) (val c) (omega p-is) (omega q-is) small na.1 nb.1 nc.1 ia ib ic
+      (V1 j hj).0 (V1 j hj).2 (V2 j hj).0 (V2 j hj).2 (V3 j hj).0 (V3 j hj).2
+  where
+    one-small : join_size ≤ nat 8
+    one-small = lin tt (reify atom) unfold follows in tt
+
+-- The rest of a limb of the sum is done as `Garner` has it. These are the states of the two loops.
+abbrev pub Summed : (r carry : List ℕ) (P : ℕ → ℕ) (n : ℕ) → Type 0
+Summed r carry P n = value (take n r) N.+ radix n N.* value carry ≡ summed_to P n
+
+pub last-row : (i n : ℕ) → N.◌≤◌ n (4 N.* i) → N.min (4 N.* i) n ≡ n
+last-row i n h = grind h
+
+-- The coefficients are below the product of the primes.
+abbrev pub Under : (P : ℕ → ℕ) (n : ℕ) → Type 0
+Under P n = (i : ℕ) → N.◌<◌ i n → N.◌<◌ (P i) (prime_of 0 N.* prime_of 1 N.* prime_of 2)
+
+pub crosses-at : {x : Float} {p p' m m' : ℕ} → p ≡ p' → m ≡ m' → Crosses x p m → Crosses x p' m'
+crosses-at {x = x} {p = p} {p' = p'} {m = m} a b h = subst (Crosses x p') b (subst (λ (p : ℕ). Crosses x p m) a h)
+
+pub min-none : (n : ℕ) → N.min (4 N.* 0) n ≡ 0
+min-none n = grind
+
+pub to-prime : {m m' : ℕ} {x : List Float} {f : ℕ → ℚ} → m' ≡ m → Vector m join_size x f → Vector m' join_size x f
+to-prime {x = x} {f = f} same v = subst (λ (m : ℕ). Vector m join_size x f) (sym same) v
+
+pub at-next : {i j c : ℕ} {m : List ℕ} {P : ℕ → ℕ} → i ≡ j → value (take i m) N.+ radix i N.* c ≡ summed_to P i → value (take j m) N.+ radix j N.* c ≡ summed_to P j
+at-next {c = c} {m = m} {P = P} is all = subst (λ (t : ℕ). value (take t m) N.+ radix t N.* c ≡ summed_to P t) is all

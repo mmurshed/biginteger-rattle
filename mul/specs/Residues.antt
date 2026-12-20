@@ -86,7 +86,7 @@ whole-nat n = (n, 0, ring (reify atom) unfold alike in tt)
 whole-fl : (x : ℚ) → Whole x → Whole (fl binary64 x)
 whole-fl x w = whole_of_steps _ (Multiple-fl_at binary64 1074 x (steps x w))
 
-within : (x b : ℚ) → x ≤ b → neg x ≤ b → abs x ≤ b
+pub within : (x b : ℚ) → x ≤ b → neg x ≤ b → abs x ≤ b
 within x b = abs-≤ ℚ_algebra x b
 
 smaller : (x b c : ℚ) → abs x ≤ b → b ≤ c → abs x ≤ c
@@ -101,10 +101,10 @@ product-size : (x e b : ℚ) → abs e ≤ b → abs (x * e) ≤ b * abs x
 product-size x e b small =
     lin (abs-mul ℚ_algebra x e & small ✕ abs_nonneg ℚ_algebra x) (reify atom) unfold follows in tt
 
--- ---- The arithmetic of one lane modulo `m`, a number below 15/16 of 2^50
+-- ---- The arithmetic of one lane modulo `m`, a number below 0.934 of 2^50
 
 pub record Lane (m : ℕ) (minus inverse rounder : Float) : Type 0 where
-  pub size : N.◌≤◌ m (15 N.* 2 ^ 46)
+  pub size : N.◌≤◌ m (956 N.* 2 ^ 40)
   pub least : N.◌≤◌ (2 ^ 49) m
   pub minus-good : Good minus
   pub minus-is : val minus ≡ neg (nat m)
@@ -185,7 +185,7 @@ pub reduces :
     Good r × Whole (val r) × Alike m (val r) (val x) × (abs (val r) ≤ 1 // 2 * nat m + 1 // (2 ^ 53) * abs (val x))
 reduces m minus inverse rounder x lane X x-whole small =
     let (Q, q-whole, q-size, near) = nearest-quotient m minus inverse rounder x lane X small in
-    let top : nat m ≤ nat (15 N.* 2 ^ 46) = nat_mono _ _ lane.size in
+    let top : nat m ≤ nat (956 N.* 2 ^ 40) = nat_mono _ _ lane.size in
     let q = F.sub binary64 (F.mul_add binary64 x inverse rounder) rounder in
     let (G, is) = take-multiple m minus inverse rounder q x lane Q X q-whole x-whole
         (lin (near & small & top) (reify atom) unfold follows in tt) in
@@ -207,7 +207,7 @@ multiplies m minus inverse rounder a b lane A B a-whole b-whole small =
     let M = nat m in
     let x = val a * val b in
     let h = F.mul binary64 a b in
-    let top : M ≤ nat (15 N.* 2 ^ 46) = nat_mono _ _ lane.size in
+    let top : M ≤ nat (956 N.* 2 ^ 40) = nat_mono _ _ lane.size in
     let least : nat (2 ^ 49) ≤ M = nat_mono _ _ lane.least in
     let x-whole = whole-mul _ _ a-whole b-whole in
     let (H, h-is) = mul_good a b A B (lin (small & top) (reify atom) unfold follows in tt) in
