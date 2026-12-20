@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Times products and divisions for `tools/bench.py --rattle`, as `bench` does, but proved, so that the
+# kernels run their machine code for x86-64-v3 and not their loops.
+rattle_binary(
+    name = "timing",
+    o3 = True,
+    processor = "x86-64-v3",
+    whole_program = True,
+    deps = [
+        "//bigspec",
+        "//div",
+        "//limbs",
+        "//mul",
+        "@rattle//library/std",
+    ],
+)
