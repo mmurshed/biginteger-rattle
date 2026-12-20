@@ -263,7 +263,9 @@ pub struct Divider {
 
 impl Divider {
     /// Panics if the divisor is zero.
-    pub fn new(b: &[u64]) -> Divider {
+    pub fn new(b: &[u64]) -> Divider
+        ensures divisor { value result.divisor ≡ value b.now }
+    {
         let b = &b[..significant(b)];
         assert!(!b.is_empty(), "division by zero");
         if b.len() == 1 {
@@ -275,7 +277,9 @@ impl Divider {
     }
 
     /// The divisor.
-    pub fn divisor(&self) -> &[u64] {
+    pub fn divisor(&self) -> &[u64]
+        ensures divisor { result.now ≡ self.now.divisor }
+    {
         &self.divisor
     }
 

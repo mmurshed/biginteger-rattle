@@ -4,7 +4,7 @@ A port of the [BigMath](https://github.com/mmurshed/biginteger) C++ big-integer 
 
 ## Where this stands
 
-The whole library is written, and the Rattle compiler accepts all of it in a build without proofs. **`bazel build //limbs //mul //div` passes: the functions of `limbs`, `mul` and `div` are proved to meet their contracts, the threaded products among them.** A function without a contract on its result is proved only not to break the contracts of what it calls. `Divider::new` in `div` has none yet: `Divider::divrem` is proved against the divisor that the value keeps, and nothing states that this is the one given to `new`. The other crates have no proofs, so their first files still say `NOT YET CHECKED` or `NOT YET COMPILED` at the top.
+The whole library is written, and the Rattle compiler accepts all of it in a build without proofs. **`bazel build //limbs //mul //div` passes: the functions of `limbs`, `mul` and `div` are proved to meet their contracts, the threaded products among them.** A function without a contract on its result is proved only not to break the contracts of what it calls. `Divider::new` and `Divider::divisor` in `div` now say that the divisor kept is the one given; these two contracts pass Rattle's trial and await a build. The other crates have no proofs, so their first files still say `NOT YET CHECKED` or `NOT YET COMPILED` at the top.
 
 What has been checked, by `tools/test.sh` on an arm64 Mac, and on x86-64 Linux as well but for the planted bugs:
 
@@ -73,7 +73,7 @@ Most thresholds were set from times of Rattle's own code on an AMD EPYC 9B14, in
 
 1. On x86-64 Linux, `tools/toolchain.sh rattle` builds the Rattle compiler, which took three and a half hours on 16 threads.
 2. `bazel build //limbs //mul //div` is the verdict on these three, and needs more than 8 GB of memory. `bazel run //limbs:limbs.dev` is the quick check while working.
-3. Give `Divider::new` and `Divider::divisor` contracts that name the divisor.
+3. Run `bazel build //div` to confirm the contracts of `Divider::new` and `Divider::divisor`.
 4. Then `bigint` and what is built on it, which have no proofs yet.
 
 ## Running the checks
