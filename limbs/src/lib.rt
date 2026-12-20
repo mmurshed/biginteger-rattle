@@ -8,7 +8,8 @@
 //! An `asm fn` is a loop, and x86-64 machine code from `specs/Code.antt` that a proved build runs in its
 //! place. `specs/Machine/` proves that the code meets the same contract. AnTT has checked those proofs.
 //!
-//! NOT YET CHECKED, but for that: no Rattle compiler has run on this crate.
+//! NOT YET CHECKED by `bazel build`, though Rattle's trial of the proofs, `bazel run //limbs:limbs.dev`, passes.
+//! `compare` has no contract on its result yet.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -165,10 +166,10 @@ pub fn sub_assign(r: &mut [u64], a: &[u64]) -> u64
     decrement(&mut r[n..], borrow)
 }
 
-/// `r = r + limb`. Returns the carry, which is 0 or 1.
+/// `r = r + limb`. Returns the carry, which is 0 or 1, or `limb` itself if `r` is empty.
 pub fn increment(r: &mut [u64], limb: u64) -> u64
     ensures sum { AddsTo r.old [ limb ] r.new result }
-    ensures bit { result ≤ 1 }
+    ensures bit { (limb ≤ 1) ⊎ (0 < length r.old) → result ≤ 1 }
 {
     let mut carry = limb;
     let mut i = 0;
@@ -181,10 +182,10 @@ pub fn increment(r: &mut [u64], limb: u64) -> u64
     carry
 }
 
-/// `r = r - limb`. Returns the borrow, which is 0 or 1.
+/// `r = r - limb`. Returns the borrow, which is 0 or 1, or `limb` itself if `r` is empty.
 pub fn decrement(r: &mut [u64], limb: u64) -> u64
     ensures difference { SubtractsFrom r.old [ limb ] r.new result }
-    ensures bit { result ≤ 1 }
+    ensures bit { (limb ≤ 1) ⊎ (0 < length r.old) → result ≤ 1 }
 {
     let mut borrow = limb;
     let mut i = 0;
