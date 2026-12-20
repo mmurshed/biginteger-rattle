@@ -94,7 +94,17 @@ fn write(a: &[u64], level: usize, list: &[Vec<u64>], padded: bool, out: &mut Vec
         write(a, level - 1, list, padded, out);
         return;
     }
-    let (high, low) = div::divrem(a, power);
+    // The power ends in `zeros` zero limbs, so the low `zeros` limbs of `a` pass through to the
+    // remainder: divide the rest by the power without them. Newton's division is slower on the
+    // shortened shape, so from its size on the whole power stays.
+    let mut zeros = 0;
+    while power.len() < div::NEWTON_THRESHOLD && power[zeros] == 0 {
+        zeros += 1;
+    }
+    let (high, rest) = div::divrem(&a[zeros..], &power[zeros..]);
+    let mut low = vec![0; zeros + rest.len()];
+    copy(&mut low[..zeros], &a[..zeros]);
+    copy(&mut low[zeros..], &rest);
     let leading = padded || significant(&high) != 0;
     write(&high, level - 1, list, padded, out);
     write(&low, level - 1, list, leading, out);
@@ -161,9 +171,16 @@ fn read(digits: &[u8], list: &[Vec<u64>]) -> Vec<u64> {
     let high = read(&digits[..split], list);
     let low = read(&digits[split..], list);
     let high = &high[..significant(&high)];
-    let mut value = vec![0; high.len() + list[level].len() + 1];
-    let product = mul::mul(high, &list[level]);
-    copy(&mut value[..product.len()], &product);
+    // `10^d = 2^d · 5^d` ends in at least `d / 64` zero limbs. The product skips them, and goes that
+    // many limbs up.
+    let power = &list[level];
+    let mut zeros = 0;
+    while power[zeros] == 0 {
+        zeros += 1;
+    }
+    let mut value = vec![0; high.len() + power.len() + 1];
+    let product = mul::mul(high, &power[zeros..]);
+    copy(&mut value[zeros..zeros + product.len()], &product);
     add_assign(&mut value, &low[..significant(&low)]);
     value
 }
