@@ -1,0 +1,209 @@
+-- The transform gives a polynomial's values at the powers of the root, so the product of two transforms,
+-- term by term and transformed back, is the polynomials' product.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.mul.specs.Levels use
+    Block, Times, Wholes, add, backward, count, forward, squared, sub, twist, undone, whole-squared, wholes-add, wholes-sub, wholes-twist
+from Rattle.mul.specs.Polys use alike-add, alike-neg, alike-same, alike-scale, alike-sym, alike-trans
+from Rattle.mul.specs.Residues use Alike, Whole, whole-add, whole-mul
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from reals.Rational.Rat use neg, ℚ, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+abbrev pub at : (k : ℕ) → Block k → ℚ → ℚ
+at zero x z = x
+at (suc k) (a , b) z = at k a z + squared k z * at k b z
+
+abbrev pub scale : (k : ℕ) → ℚ → Block k → Block k
+scale zero c x = c * x
+scale (suc k) c (a , b) = (scale k c a, scale k c b)
+
+-- Where the transform takes the values.
+abbrev pub points : (k : ℕ) → ℚ → Block k
+points zero w = 𝟙
+points (suc k) w = (points k (w * w), scale k w (points k (w * w)))
+
+-- `P` of every entry of two blocks.
+abbrev pub Each : (k : ℕ) (P : ℚ → ℚ → Type 0) → Block k → Block k → Type 0
+Each zero P x y = P x y
+Each (suc k) P (a , b) (c , d) = Each k P a c × Each k P b d
+
+pub each-map : (k : ℕ) (P Q : ℚ → ℚ → Type 0) (x y : Block k) → ((u v : ℚ) → P u v → Q u v) → Each k P x y → Each k Q x y
+each-map zero P Q x y f h = f x y h
+each-map (suc k) P Q (a , b) (c , d) f (u , v) = (each-map k P Q a c f u, each-map k P Q b d f v)
+
+-- The same with the second block scaled.
+each-scaled : (k : ℕ) (P Q : ℚ → ℚ → Type 0) (c : ℚ) (x y : Block k) → ((u v : ℚ) → P u v → Q u (c * v)) → Each k P x y → Each k Q x (scale k c y)
+each-scaled zero P Q c x y f h = f x y h
+each-scaled (suc k) P Q c (a , b) (d , e) f (u , v) = (each-scaled k P Q c a d f u, each-scaled k P Q c b e f v)
+
+squared-mul : (k : ℕ) (x y : ℚ) → squared k (x * y) ≡ squared k x * squared k y
+squared-mul zero x y = ring (reify atom) unfold alike in tt
+squared-mul (suc k) x y =
+    ap (squared k) (ring (reify atom) unfold alike in tt) ∙ squared-mul k (x * x) (y * y)
+
+at-add : (k : ℕ) (x y : Block k) (z : ℚ) → at k (add k x y) z ≡ at k x z + at k y z
+at-add zero x y z = ring (reify atom) unfold alike in tt
+at-add (suc k) (a , b) (c , d) z =
+    lin (at-add k a c z & multiple (squared k z) (at-add k b d z)) (reify atom) unfold follows in tt
+
+at-sub : (k : ℕ) (x y : Block k) (z : ℚ) → at k (sub k x y) z ≡ at k x z - at k y z
+at-sub zero x y z = ring (reify atom) unfold alike in tt
+at-sub (suc k) (a , b) (c , d) z =
+    lin (at-sub k a c z & multiple (squared k z) (at-sub k b d z)) (reify atom) unfold follows in tt
+
+-- Entry `j` times `c · w^j` is the polynomial at `w · z`.
+at-twist : (k : ℕ) (c w : ℚ) (x : Block k) (z : ℚ) → at k (twist k c w x) z ≡ c * at k x (w * z)
+at-twist zero c w x z = ring (reify atom) unfold alike in tt
+at-twist (suc k) c w (a , b) z =
+    lin (at-twist k c w a z & multiple (squared k z) (at-twist k (c * squared k w) w b z)
+        & multiple (c * at k b (w * z)) (squared-mul k w z)) (reify atom) unfold follows in tt
+
+pub whole-at : (k : ℕ) (x : Block k) (z : ℚ) → Wholes k x → Whole z → Whole (at k x z)
+whole-at zero x z h hz = h
+whole-at (suc k) (a , b) z (u , v) hz = whole-add _ _ (whole-at k a z u hz) (whole-mul _ _ (whole-squared k z hz) (whole-at k b z v hz))
+
+-- At the last level the root is -1, and so is its power `2^(k-1)` at every level.
+abbrev pub Root : (m k : ℕ) (w : ℚ) → Type 0
+Root m zero w = Unit
+Root m (suc k) w = Alike m (squared k w) (neg 𝟙)
+
+root-next : (m k : ℕ) (w : ℚ) → Root m (suc k) w → Root m k (w * w)
+root-next m zero w h = tt
+root-next m (suc k) w h = h
+
+-- A point of a block: whole, and a root of `x^(2^k) - 1`.
+abbrev pub Point : (m k : ℕ) (z : ℚ) → Type 0
+Point m k z = Whole z × Alike m (squared k z) 𝟙
+
+times-one : (m : ℕ) (a b c d : ℚ) → Whole a → Whole d → Alike m a c → Alike m b d → Alike m (a * b) (c * d)
+times-one m a b c d ha hd one two =
+    alike-trans m _ (a * d) _ (alike-scale m a _ _ ha two)
+      (alike-trans m _ (d * a) _ (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+        (alike-trans m _ (d * c) _ (alike-scale m d _ _ hd one) (alike-same m _ _ (ring (reify atom) unfold alike in tt))))
+
+minus-one : Whole (neg 𝟙)
+minus-one = (0, 1, ring (reify atom) unfold alike in tt)
+
+whole-unit : Whole 𝟙
+whole-unit = (1, 0, ring (reify atom) unfold alike in tt)
+
+point-low : (m k : ℕ) (z : ℚ) → Point m k z → Point m (suc k) z
+point-low m k z (hz , one) =
+    let w = whole-squared k z hz in
+    (hz, alike-trans m _ _ _ (alike-same m _ _ (squared-mul k z z))
+      (alike-trans m _ _ _ (times-one m _ _ _ _ w whole-unit one one) (alike-same m _ _ (ring (reify atom) unfold alike in tt))))
+
+turned : (m k : ℕ) (w z : ℚ) → Whole w → Root m (suc k) w → Point m k z → Alike m (squared k (w * z)) (neg 𝟙)
+turned m k w z hw root (hz , one) =
+    alike-trans m _ _ _ (alike-same m _ _ (squared-mul k w z))
+      (alike-trans m _ _ _ (times-one m _ _ _ _ (whole-squared k w hw) whole-unit root one) (alike-same m _ _ (ring (reify atom) unfold alike in tt)))
+
+point-high : (m k : ℕ) (w z : ℚ) → Whole w → Root m (suc k) w → Point m k z → Point m (suc k) (w * z)
+point-high m k w z hw root point =
+    let whole = whole-mul _ _ hw point.0 in
+    let s = whole-squared k (w * z) whole in
+    let t = turned m k w z hw root point in
+    (whole, alike-trans m _ _ _ (alike-same m _ _ (squared-mul k (w * z) (w * z)))
+      (alike-trans m _ _ _ (times-one m _ _ _ _ s minus-one t t) (alike-same m _ _ (ring (reify atom) unfold alike in tt))))
+
+-- The transform's entry `y` at the point `z`.
+abbrev pub ValueAt : (m k : ℕ) (x : Block k) (y z : ℚ) → Type 0
+ValueAt m k x y z = Point m k z × Alike m y (at k x z)
+
+pub values : (m k : ℕ) (w : ℚ) (x : Block k) → Whole w → Root m k w → Wholes k x → Each k (ValueAt m k x) (forward k w x) (points k w)
+values m zero w x hw root hx = ((whole-unit, alike-same m _ _ (ring (reify atom) unfold alike in tt)), alike-same m _ _ (ring (reify atom) unfold alike in tt))
+values m (suc k) w (a , b) hw root (ha , hb) =
+    let ww = whole-mul _ _ hw hw in
+    let next = root-next m k w root in
+    let d = sub k a b in
+    let low = values m k (w * w) (add k a b) ww next (wholes-add k a b ha hb) in
+    let high = values m k (w * w) (twist k 𝟙 w d) ww next (wholes-twist k 𝟙 w d whole-unit hw (wholes-sub k a b ha hb)) in
+    (each-map k _ _ _ _ (λ y z (point , is). (point-low m k z point,
+        alike-trans m _ _ _ is (alike-trans m _ (at k a z + at k b z * 𝟙) _
+          (alike-same m _ _ (lin (at-add k a b z) (reify atom) unfold follows in tt))
+          (alike-trans m _ (at k a z + at k b z * squared k z) _
+            (alike-add m _ _ _ _ (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+              (alike-scale m _ _ _ (whole-at k b z hb point.0) (alike-sym m _ _ point.1)))
+            (alike-same m _ _ (ring (reify atom) unfold alike in tt)))))) low,
+      each-scaled k _ _ w _ _ (λ y z (point , is).
+        let t = turned m k w z hw root point in
+        (point-high m k w z hw root point,
+        alike-trans m _ _ _ is (alike-trans m _ (at k a (w * z) + at k b (w * z) * neg 𝟙) _
+          (alike-same m _ _ (lin (at-twist k 𝟙 w d z & at-sub k a b (w * z)) (reify atom) unfold follows in tt))
+          (alike-trans m _ (at k a (w * z) + at k b (w * z) * squared k (w * z)) _
+            (alike-add m _ _ _ _ (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+              (alike-scale m _ _ _ (whole-at k b (w * z) hb (whole-mul _ _ hw point.0)) (alike-sym m _ _ t)))
+            (alike-same m _ _ (ring (reify atom) unfold alike in tt)))))) high)
+
+-- ---- The product
+
+abbrev pub mul : (k : ℕ) → Block k → Block k → Block k
+mul zero x y = x * y
+mul (suc k) (a , b) (c , d) = (mul k a c, mul k b d)
+
+abbrev pub Near : (m k : ℕ) → Block k → Block k → Type 0
+Near m k = Each k (Alike m)
+
+near-add : (m k : ℕ) (x y u v : Block k) → Near m k x u → Near m k y v → Near m k (add k x y) (add k u v)
+near-add m zero x y u v p q = alike-add m _ _ _ _ p q
+near-add m (suc k) (x , x') (y , y') (u , u') (v , v') (p , p') (q , q') = (near-add m k x y u v p q, near-add m k x' y' u' v' p' q')
+
+near-sub : (m k : ℕ) (x y u v : Block k) → Near m k x u → Near m k y v → Near m k (sub k x y) (sub k u v)
+near-sub m zero x y u v p q =
+    alike-trans m _ _ _ (alike-same m _ (x + neg y) (ring (reify atom) unfold alike in tt))
+      (alike-trans m _ _ _ (alike-add m _ _ _ _ p (alike-neg m _ _ q)) (alike-same m _ _ (ring (reify atom) unfold alike in tt)))
+near-sub m (suc k) (x , x') (y , y') (u , u') (v , v') (p , p') (q , q') = (near-sub m k x y u v p q, near-sub m k x' y' u' v' p' q')
+
+near-twist : (m k : ℕ) (c w : ℚ) (x u : Block k) → Whole c → Whole w → Near m k x u → Near m k (twist k c w x) (twist k c w u)
+near-twist m zero c w x u hc hw p =
+    alike-trans m _ (c * x) _ (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+      (alike-trans m _ (c * u) _ (alike-scale m c _ _ hc p) (alike-same m _ _ (ring (reify atom) unfold alike in tt)))
+near-twist m (suc k) c w (x , x') (u , u') hc hw (p , p') =
+    (near-twist m k c w x u hc hw p, near-twist m k _ w x' u' (whole-mul _ _ hc (whole-squared k w hw)) hw p')
+
+pub near-backward : (m k : ℕ) (v : ℚ) (x u : Block k) → Whole v → Near m k x u → Near m k (backward k v x) (backward k v u)
+near-backward m zero v x u hv p = p
+near-backward m (suc k) v (x , x') (u , u') hv (p , p') =
+    let vv = whole-mul _ _ hv hv in
+    let low = near-backward m k (v * v) x u vv p in
+    let high = near-twist m k 𝟙 v _ _ whole-unit hv (near-backward m k (v * v) x' u' vv p') in
+    (near-add m k _ _ _ _ low high, near-sub m k _ _ _ _ low high)
+
+times-near : (m k : ℕ) (t : ℚ) (x y z : Block k) → Near m k x y → Times m k t y z → Times m k t x z
+times-near m zero t x y z p q = alike-trans m _ _ _ p q
+times-near m (suc k) t (x , x') (y , y') (z , z') (p , p') (q , q') = (times-near m k t x y z p q, times-near m k t x' y' z' p' q')
+
+pub wholes-forward : (k : ℕ) (w : ℚ) (x : Block k) → Whole w → Wholes k x → Wholes k (forward k w x)
+wholes-forward zero w x hw h = h
+wholes-forward (suc k) w (a , b) hw (ha , hb) =
+    let ww = whole-mul _ _ hw hw in
+    (wholes-forward k (w * w) _ ww (wholes-add k a b ha hb),
+      wholes-forward k (w * w) _ ww (wholes-twist k 𝟙 w _ whole-unit hw (wholes-sub k a b ha hb)))
+
+-- `c` has the value of the product at every point.
+abbrev pub IsProduct : (m k : ℕ) (a b c : Block k) → Type 0
+IsProduct m k a b c = (z : ℚ) → Point m k z → Alike m (at k c z) (at k a z * at k b z)
+
+-- Term by term over any points, so that the induction is on the blocks of values alone.
+values-product :
+    (m n k : ℕ) (a b c : Block n) (x y w p : Block k) → Wholes n a → Wholes n b → Wholes k x → Wholes k y → IsProduct m n a b c →
+    Each k (ValueAt m n a) x p → Each k (ValueAt m n b) y p → Each k (ValueAt m n c) w p → Near m k (mul k x y) w
+values-product m n zero a b c x y w z ha hb hx hy product (point , u) (_ , v) (_ , t) =
+    alike-trans m _ _ _ (times-one m _ _ _ _ hx (whole-at n b z hb point.0) u v)
+      (alike-trans m _ _ _ (alike-sym m _ _ (product z point)) (alike-sym m _ _ t))
+values-product m n (suc k) a b c (x , x') (y , y') (w , w') (p , p') ha hb (hx , hx') (hy , hy') product (u , u') (v , v') (t , t') =
+    (values-product m n k a b c x y w p ha hb hx hy product u v t, values-product m n k a b c x' y' w' p' ha hb hx' hy' product u' v' t')
+
+-- The theorem of the transforms: transformed, multiplied and transformed back, two polynomials give
+-- their product, each coefficient times the length.
+pub transformed-product :
+    (m k : ℕ) (w v : ℚ) (a b c : Block k) → Whole w → Whole v → Alike m (w * v) 𝟙 → Root m k w →
+    Wholes k a → Wholes k b → Wholes k c → IsProduct m k a b c →
+    Times m k (count k) (backward k v (mul k (forward k w a) (forward k w b))) c
+transformed-product m k w v a b c hw hv inverse root ha hb hc product =
+    times-near m k (count k) _ _ c
+      (near-backward m k v _ _ hv (values-product m k k a b c _ _ _ (points k w) ha hb
+        (wholes-forward k w a hw ha) (wholes-forward k w b hw hb) product
+        (values m k w a hw root ha) (values m k w b hw root hb) (values m k w c hw root hc)))
+      (undone m k w v c hw hv inverse hc)

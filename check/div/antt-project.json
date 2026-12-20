@@ -1,0 +1,16 @@
+{
+  "name": "DivCheck",
+  "mounts": {
+    "Rattle.div.specs": ".",
+    "Rattle.bigspec.specs": "../bigspec",
+    "Rattle.limbs.specs": "../limbs",
+    "RattleIntegers": "../../.toolchain/rattle/rattle/logic/semantics/integers",
+    "std": "../../.toolchain/rattle/antt/lib",
+    "native": "../../.toolchain/rattle/antt/lib/native"
+  },
+  "native-extensions": [
+    "nat",
+    "char",
+    "string"
+  ]
+}

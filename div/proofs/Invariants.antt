@@ -1,0 +1,93 @@
+-- The invariants are the hypotheses of the laws in `specs/`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from RattleGenerated.Prelude use ⊤
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs use radix, value
+from Rattle.div.crate.given {𝓁} use correct-given, divide-given, div_exact-given, exact-blockwise-given, exact-inverse-given, exact-negate-given, exact-schoolbook-given, fill_ones-given, newton-divide-given, schoolbook-divide-given, schoolbook-divide_1-given
+from Rattle.div.specs.Limb use spill
+from native.List use drop, length, take
+from std.Path use ◌≡◌
+
+abbrev pub schoolbook-divide : schoolbook-divide-given
+schoolbook-divide = record {
+  loop-j = λ now.
+      (now.j ≤ length now.q.old)
+      × (value now.args.a.old ≡ radix now.j * (value (drop now.j now.q.old) * value now.d.now) + value now.a.old);
+  loop-test = λ now. ⊤;
+}
+
+abbrev pub divide : divide-given
+divide = record {
+  loop-top = λ now.
+      (now.top ≤ length now.q.old)
+      × (value now.args.a.old ≡ radix now.top * (value (drop now.top now.q.old) * value now.d.now) + value now.a.old);
+}
+
+abbrev pub fill_ones : fill_ones-given
+fill_ones = record {
+  loop-i = λ now. (now.i ≤ length now.q.old) × (value (take now.i now.q.old) + 1 ≡ radix now.i);
+}
+
+abbrev pub correct : correct-given
+correct = record {
+  loop-left = λ now.
+      value now.q.old * value now.d.now + value now.a.old + now.args.negative * radix (length now.args.a.old)
+      ≡ value now.args.q.old * value now.d.now + value now.args.a.old + now.left * radix (length now.args.a.old);
+}
+
+abbrev pub newton-divide : newton-divide-given
+newton-divide = record {
+  loop-a = λ now. value now.args.a.old ≡ value now.q.old * value now.d.now + value now.a.old;
+}
+
+abbrev pub schoolbook-divide_1 : schoolbook-divide_1-given
+schoolbook-divide_1 = record {
+  loop-i = λ now.
+      (now.i ≤ length now.q.old) × (now.remainder < now.divisor)
+      × (value (drop now.i now.a.now) ≡ value (drop now.i now.q.old) * now.divisor + now.remainder);
+  loop-i-2 = λ now.
+      (now.i ≤ length now.q.old) × (now.remainder < now.divisor)
+      × (value (drop now.i now.a.now) * 2 ^ now.shift + spill now.a.now now.shift now.i
+          ≡ value (drop now.i now.q.old) * now.divisor + now.remainder);
+}
+
+abbrev pub exact-negate : exact-negate-given
+exact-negate = record {
+  loop-i = λ now.
+      (now.i ≤ length now.r.old)
+      × (value (take now.i now.r.old) + value (take now.i now.a.now) + 1 ≡ radix now.i);
+}
+
+-- What is found of the quotient, times the divisor, and what is left make up the dividend, but for what is
+-- above its length.
+abbrev pub exact-schoolbook : exact-schoolbook-given
+exact-schoolbook = record {
+  loop-i = λ now.
+      (now.i ≤ now.n)
+      × ((over : ℕ) × (value (take now.i now.q.old) * value now.d.now + value now.work.old
+          ≡ value now.args.work.old + over * radix now.n));
+}
+
+abbrev pub exact-inverse : exact-inverse-given
+exact-inverse = record {
+  loop-have = λ now.
+      (length now.v ≡ now.n) × (0 < now.have) × (now.have ≤ now.n)
+      × ((over : ℕ) × (value (take now.have now.v) * value now.d.now ≡ 1 + over * radix now.have));
+}
+
+-- The last block is not taken off what is left, so `rest` is nothing at the end.
+abbrev pub exact-blockwise : exact-blockwise-given
+exact-blockwise = record {
+  loop-at = λ now.
+      (now.at ≤ now.n)
+      × (now.at < now.n → value (take now.at now.work.old) ≡ 0)
+      × ((over rest : ℕ) × (now.at < now.n → rest ≡ value now.work.old) × (now.at ≡ now.n → rest ≡ 0)
+          × (value (take now.at now.q.old) * value now.d.now + rest ≡ value now.args.work.old + over * radix now.n));
+}
+
+abbrev pub div_exact : div_exact-given
+div_exact = record {
+  loop-b = λ now. (now.zeros ≤ length now.b.now) × (value (take now.zeros now.b.now) ≡ 0);
+}

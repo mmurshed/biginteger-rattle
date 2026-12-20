@@ -1,0 +1,92 @@
+-- Arithmetic modulo a prime below 2^62, in Montgomery's form.
+
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_and-two-pow-sub-one
+from native.Nat use div-add-mod', mod-eq_of_lt, mul-le-mul
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- `x` and `y` are one number modulo `p`.
+abbrev pub Same : (p x y : ℕ) → Type 0
+Same p x y = (j : ℕ) × (k : ℕ) × (x + j * p ≡ y + k * p)
+
+split : (x y : ℕ) → (x ≤ y) ⊎ (y < x)
+split x y = omega
+
+-- The mask is all ones or none.
+pub masked : (p top : ℕ) → p < 2 ^ 64 → top ≤ 1 → bit_and p ((0 + 2 ^ 64 - top) % 2 ^ 64) ≡ top * p
+masked p top small bit = elim (split 1 top) [
+      inl set ↦
+        let one : top ≡ 1 = omega in
+        let is : (0 + 2 ^ 64 - top) % 2 ^ 64 ≡ 2 ^ 64 - 1 = omega in
+        ap (bit_and p) is ∙ bit_and-two-pow-sub-one 64 p ∙ mod-eq_of_lt small ∙ omega (ap (λ (t : ℕ). t * p) one)
+    | inr clear ↦
+        let none : top ≡ 0 = omega in
+        let is : (0 + 2 ^ 64 - top) % 2 ^ 64 ≡ 2 ^ 0 - 1 = omega in
+        ap (bit_and p) is ∙ bit_and-two-pow-sub-one 0 p ∙ omega (ap (λ (t : ℕ). t * p) none)
+    ]
+
+-- The lower limb of `f · p + l` is zero, so its upper limb is the whole of it.
+pub reduced : (p n c l f u v : ℕ) → p * n + 1 ≡ c * 2 ^ 64 → f ≡ l * n % 2 ^ 64 → l < 2 ^ 64 → v < 2 ^ 64 → v + u * 2 ^ 64 ≡ f * p + l → u * 2 ^ 64 ≡ f * p + l
+reduced p n c l f u v odd f-is small small' whole =
+    let parts = div-add-mod' (l * n) (2 ^ 64) in
+    let k = l * n / 2 ^ 64 in
+    let sum : f * p + l + k * p * 2 ^ 64 ≡ l * c * 2 ^ 64 =
+        omega (ap (λ (t : ℕ). t * p) parts, ap (λ (t : ℕ). t * p) f-is, ap (λ (t : ℕ). l * t) odd) in
+    omega (sum, whole)
+
+-- What Montgomery's product gives, before and after a prime comes off.
+pub product-of :
+    (p a b l h f u r : ℕ) → p < 2 ^ 62 → a < 2 ^ 64 → b < p → f < 2 ^ 64 → l < 2 ^ 64 → l + h * 2 ^ 64 ≡ a * b → u * 2 ^ 64 ≡ f * p + l →
+    (r ≡ h + u) ⊎ (r + p ≡ h + u) → r < p → (r < p) × Same p (r * 2 ^ 64) (a * b)
+product-of p a b l h f u r size fits less f-fits l-fits first second either below =
+    (below, elim either [
+      inl is ↦ (0, f, omega (first, second, ap (λ (t : ℕ). t * 2 ^ 64) is))
+    | inr is ↦ (2 ^ 64, f, omega (first, second, ap (λ (t : ℕ). t * 2 ^ 64) is))
+    ])
+
+-- The two upper limbs are below twice the prime.
+pub below-twice :
+    (p a b l h f u : ℕ) → a < 2 ^ 64 → b < p → f < 2 ^ 64 → l < 2 ^ 64 → l + h * 2 ^ 64 ≡ a * b → u * 2 ^ 64 ≡ f * p + l → h + u < 2 * p
+below-twice p a b l h f u fits less f-fits l-fits first second =
+    let one : a * b ≤ (2 ^ 64 - 1) * p = mul-le-mul omega omega in
+    let two : f * p ≤ (2 ^ 64 - 1) * p = mul-le-mul omega omega in
+    omega (one, two, first, second)
+
+-- ---- Congruence
+
+pub same-refl : (p x : ℕ) → Same p x x
+same-refl p x = (0, 0, omega)
+
+pub same-sym : (p x y : ℕ) → Same p x y → Same p y x
+same-sym p x y (j , k , is) = (k, j, sym is)
+
+pub same-trans : (p x y z : ℕ) → Same p x y → Same p y z → Same p x z
+same-trans p x y z (j , k , u) (l , m , v) = (j + l, k + m, omega (u, v))
+
+pub same-add : (p x y z w : ℕ) → Same p x y → Same p z w → Same p (x + z) (y + w)
+same-add p x y z w (j , k , u) (l , m , v) = (j + l, k + m, omega (u, v))
+
+pub same-mul : (p x y z w : ℕ) → Same p x y → Same p z w → Same p (x * z) (y * w)
+same-mul p x y z w (j , k , u) (l , m , v) =
+    (x * l + j * z + j * l * p, y * m + k * w + k * m * p, omega (whole))
+  where
+    whole : (x + j * p) * (z + l * p) ≡ (y + k * p) * (w + m * p)
+    whole = ap (λ (t : ℕ). t * (z + l * p)) u ∙ ap (λ (t : ℕ). (y + k * p) * t) v
+
+-- ---- Halves, and what the assertion of `Field::new` says
+
+pub prime-odd : (p n c : ℕ) → p * n + 1 ≡ c * 2 ^ 64 → p % 2 ≡ 1
+prime-odd p n c odd = elim (split 1 (p % 2)) [
+      inl one ↦ omega
+    | inr none ↦
+        let even : p ≡ 2 * (p / 2) = omega in
+        absurd (omega (odd, ap (λ (t : ℕ). t * n) even))
+    ]
+
+pub halved : (p a r : ℕ) → p % 2 ≡ 1 → a < p → (2 * r ≡ a) ⊎ (2 * r ≡ a + p) → (r < p) × Same p (2 * r) a
+halved p a r odd less (inl is) = (omega, (0, 0, omega))
+halved p a r odd less (inr is) = (omega, (0, 1, omega))
+
+pub all-ones : (p n : ℕ) → p * n % 2 ^ 64 ≡ 2 ^ 64 - 1 → (c : ℕ) × (p * n + 1 ≡ c * 2 ^ 64)
+all-ones p n is = (p * n / 2 ^ 64 + 1, omega (div-add-mod' (p * n) (2 ^ 64), is))

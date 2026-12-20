@@ -1,0 +1,808 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from Prim.Native.Nat use bit_or, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs use radix, value
+from Rattle.bigspec.specs.Laws use radix-add, radix-pos, value-replicate-zero, value-split, value-take-set
+from native.Nat use mul-le-mul
+from native.Bits use mul-two-pow-bit_or
+from Rattle.bigspec.specs.Laws use Limbs-take, Limbs_of, value-bound
+from native.List use drop, length, length-drop, length-set, length-take_of_le, set, take
+from std.Bool use false, true
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from std.Option use some
+use Rattle.div.specs.Parts as Parts
+use Rattle.div.specs.Limb as Limb
+use Rattle.div.specs.Exact as Exact
+use Rattle.limbs.specs.Loops as Loops
+use Rattle.limbs.specs.Shifts as Shifts
+use Rattle.div.crate.needs as needs
+
+pub fill_ones-loop-i-preserved {𝓁} : needs.fill_ones-loop-i-preserved-goal {𝓁}
+fill_ones-loop-i-preserved known =
+    (omega (length-set known.loop-i.q known.loop-i.i (2 ^ 64 - 1)),
+      Parts.ones-step known.loop-i.q known.loop-i.i known.i.result _ known.i.is omega omega known.loop-i.invariant.1)
+
+pub fill_ones-returns-clause-ones {𝓁} : needs.fill_ones-returns-clause-ones-goal {𝓁}
+fill_ones-returns-clause-ones known =
+    let all : known.loop-i.i ≡ length known.args.q.old = omega in
+    omega (ap value known.end-q, Loops.whole known.loop-i.q known.loop-i.i omega, known.loop-i.invariant.1, ap radix all)
+
+-- What `take_off` leaves, from the facts of its two halves.
+pub schoolbook-take_off-returns-then-not-under-clause-taken {𝓁} : needs.schoolbook-take_off-returns-then-not-under-clause-taken-goal {𝓁}
+schoolbook-take_off-returns-then-not-under-clause-taken known =
+    let s = known.split_at_mut-low.ensures in
+    let k = known.len.result in
+    let before = Parts.parted known.args.left.old _ _ k s.fits s.front s.rest in
+    let size : length known.borrow-submul_1.new ≡ k =
+        omega (known.borrow-submul_1.length, ap length s.front, length-take_of_le k known.args.left.old s.fits) in
+    let after = Parts.joined known.args.left.new known.split_at_mut-low.result.0.new known.split_at_mut-low.result.1.new k
+        (ap length known.end-low ∙ size) (known.end-left ∙ s.writes_back) in
+    let limb : known.overflowing_sub-limb.result.0 + known.submul_1-borrow.result ≡ known.element-top.value =
+        grind_qf only (known.overflowing_sub-limb.ensures.value, known.overflowing_sub-limb.ensures.overflow, known.if-not-under.is,
+            known.ranges-top, known.submul_1-borrow.range, known.overflowing_sub-limb.range-field-0) in
+    let top : value known.split_at_mut-low.result.1.new + known.submul_1-borrow.result ≡ value known.split_at_mut-low.result.1.old =
+        omega (ap value known.end-top,
+          Parts.first-set _ known.element-top.value known.overflowing_sub-limb.result.0 known.element-top.is, limb) in
+    let there : k ≡ length known.args.d.now = known.len.ensures.value in
+    let guess = Parts.kept-guess (value known.split_at_mut-low.result.0.old) (value known.borrow-submul_1.new)
+        (value known.split_at_mut-low.result.1.old) (value known.split_at_mut-low.result.1.new) known.submul_1-borrow.result known.args.guess
+        (value known.args.d.now) (radix k)
+        (omega (known.submul_1-borrow.ensures.difference, ap (λ (n : ℕ). known.submul_1-borrow.result * radix n) there)) top in
+    omega (before, after, ap value known.end-low, guess)
+
+pub divide-loop-top-preserved {𝓁} : needs.divide-loop-top-preserved-goal {𝓁}
+divide-loop-top-preserved known =
+    let s = known.at.result in
+    let t = known.loop-top.top in
+    let d = value known.args.d.now in
+    let q = known.checked_subslice.ensures in
+    let a = known.checked_subslice-2.ensures in
+    let found = value known.borrow.new in
+    let left = Parts.middle-part known.loop-top.a known.checked_subslice-2.result.old known.checked_subslice-2.result.new
+        known.borrow-checked_subslice-2.new s (t + known.len-n.result) 0 (found * d) a.fits.0 a.fits.1 a.picks.0
+        (ap length known.end-value ∙ known.borrow-2.length) a.picks.1
+        (omega (ap value known.end-value, known.piece.ensures.kept)) in
+    let above = Parts.piece-above known.loop-top.q known.checked_subslice.result.old known.checked_subslice.result.new
+        known.borrow-checked_subslice.new s t q.fits.0 q.fits.1 q.picks.0
+        (ap length known.end-value-2 ∙ known.borrow.length) q.picks.1 in
+    (omega (q.fits, known.borrow-checked_subslice.length),
+      Parts.long-step (value known.args.a.old) (value known.loop-top.a) (value known.borrow-checked_subslice-2.new) d found
+        (value (drop t known.loop-top.q)) (value (drop s known.borrow-checked_subslice.new)) s t (t - s)
+        (omega (q.fits.0)) (above ∙ ap (λ (x : ℕ). x + radix (t - s) * value (drop t known.loop-top.q)) (ap value known.end-value-2))
+        (omega (left)) known.loop-top.invariant.1)
+
+pub piece-returns-clause-kept {𝓁} : needs.piece-returns-clause-kept-goal {𝓁}
+piece-returns-clause-kept known =
+    elim known.after-if-len-n.branch [
+      inl way ↦ rw (known.end-q ∙ way.q-is, known.end-a ∙ way.a-is) way.divide.ensures.kept
+    | inr way ↦
+        elim way.if-len-n-else-len-n.branch [
+          inl deep ↦
+            let m = deep.low.result in
+            let d = value known.args.d.now in
+            let high = value deep.borrow.new in
+            let low = value deep.borrow-3.new in
+            let qh = deep.checked_subslice.ensures in
+            let ah = deep.checked_subslice-then-len-n.ensures in
+            let ql = deep.checked_subslice-then-len-n-2.ensures in
+            let al = deep.checked_subslice-then-len-n-3.ensures in
+            let first = Parts.high-part known.args.a.old _ deep.checked_subslice-then-len-n.result.new deep.borrow-checked_subslice-then-len-n.new
+                m 0 (high * d) ah.fits ah.picks.0 ah.picks.1 (omega (ap value deep.end-value, deep.tops.ensures.kept)) in
+            let second = Parts.low-part deep.borrow-checked_subslice-then-len-n.new _ deep.checked_subslice-then-len-n-3.result.new
+                deep.borrow-checked_subslice-then-len-n-3.new (known.len-n.result + m) 0 (low * d) al.fits al.picks.0
+                (ap length deep.end-value-3 ∙ deep.borrow-4.length) al.picks.1
+                (omega (ap value deep.end-value-3, deep.tops-then-len-n.ensures.kept)) in
+            let found = Parts.replaced known.args.q.old deep.borrow-checked_subslice.new deep.borrow-checked_subslice-then-len-n-2.new
+                deep.checked_subslice.result.new deep.checked_subslice-then-len-n-2.result.new m qh.fits qh.picks.1
+                (ap length deep.end-value-4 ∙ deep.borrow-3.length ∙ ap length ql.picks.0 ∙ length-take_of_le m _ ql.fits) ql.picks.1 in
+            let quotient : value known.args.q.new ≡ low + radix m * high =
+                ap value (known.end-q ∙ way.q-is ∙ deep.q-is) ∙ found
+                ∙ ap₂ (λ (x y : List ℕ). value x + radix m * value y) deep.end-value-4 deep.end-value-2 in
+            let rest : value known.args.a.new ≡ value deep.borrow-checked_subslice-then-len-n-3.new =
+                ap value (known.end-a ∙ way.a-is ∙ deep.a-is) in
+            rw (quotient, rest) (Parts.two-parts (value known.args.a.old) (value deep.borrow-checked_subslice-then-len-n.new)
+              (value deep.borrow-checked_subslice-then-len-n-3.new) d low high m (omega (first)) (omega (second)))
+        | inr deep ↦ rw (known.end-q ∙ way.q-is ∙ deep.q-is, known.end-a ∙ way.a-is ∙ deep.a-is) deep.tops-else-len-n.ensures.kept
+        ]
+    ]
+
+pub schoolbook-take_off-returns-clause-taken {𝓁} : needs.schoolbook-take_off-returns-clause-taken-goal {𝓁}
+schoolbook-take_off-returns-clause-taken known =
+    let s = known.split_at_mut-low.ensures in
+    let k = known.len.result in
+    let high = known.split_at_mut-low.result.1.old in
+    let one = set high 0 known.overflowing_sub-limb.result.0 in
+    let before = Parts.parted known.args.left.old _ _ k s.fits s.front s.rest in
+    let first-size : length known.borrow-submul_1.new ≡ k =
+        omega (known.borrow-submul_1.length, ap length s.front, length-take_of_le k known.args.left.old s.fits) in
+    let size : length known.borrow-add_assign.new ≡ k = known.borrow-add_assign.length ∙ first-size in
+    let after = Parts.joined known.args.left.new known.split_at_mut-low.result.0.new known.split_at_mut-low.result.1.new k
+        (ap length known.end-low ∙ size) (known.end-left ∙ s.writes_back) in
+    let limb : known.overflowing_sub-limb.result.0 + known.submul_1-borrow.result ≡ known.element-top.value + 2 ^ 64 =
+        grind_qf only (known.overflowing_sub-limb.ensures.value, known.overflowing_sub-limb.ensures.overflow, known.if-not-under.is,
+            known.ranges-top, known.submul_1-borrow.range, known.overflowing_sub-limb.range-field-0) in
+    let limb' : known.overflowing_add-limb.result.0 + 2 ^ 64 ≡ known.element-top-2.value + known.add_assign-carry.result =
+        grind_qf only (known.overflowing_add-limb.ensures.value, known.overflowing_add-limb.ensures.overflow, known.assert!if-over.is,
+            known.ranges-top-2, known.add_assign-carry.range, known.overflowing_add-limb.range-field-0) in
+    let first : value one + known.submul_1-borrow.result ≡ value high + 2 ^ 64 =
+        omega (Parts.first-set high known.element-top.value known.overflowing_sub-limb.result.0 known.element-top.is, limb) in
+    let second : value known.split_at_mut-low.result.1.new + 2 ^ 64 ≡ value one + known.add_assign-carry.result =
+        omega (ap value known.end-top,
+          Parts.first-set one known.element-top-2.value known.overflowing_add-limb.result.0 known.element-top-2.is, limb') in
+    let there : length known.args.d.now ≡ k = sym known.len.ensures.value in
+    let guess = Parts.one-less (value known.split_at_mut-low.result.0.old) (value known.borrow-submul_1.new) (value known.borrow-add_assign.new)
+        (value high) (value one) (value known.split_at_mut-low.result.1.new) known.submul_1-borrow.result known.add_assign-carry.result
+        known.args.guess (value known.args.d.now) (radix k) (2 ^ 64) omega
+        (omega (known.submul_1-borrow.ensures.difference, ap (λ (n : ℕ). known.submul_1-borrow.result * radix n) there)) first
+        (omega (known.add_assign-carry.ensures.sum, ap (λ (n : ℕ). known.add_assign-carry.result * radix n) first-size)) second in
+    omega (before, after, ap value known.end-low, guess)
+
+pub tops-returns-then-not-eq-clause-kept {𝓁} : needs.tops-returns-then-not-eq-clause-kept-goal {𝓁}
+tops-returns-then-not-eq-clause-kept known =
+    let m = known.len-then-not-eq.result in
+    let n = length known.args.d.now in
+    let part = known.checked_subslice-then-not-eq.ensures in
+    let b = known.sub_assign-borrow.result in
+    let c = known.add_assign-carry.result in
+    let d = value known.args.d.now in
+    let is-m : length known.args.q.old ≡ m = omega in
+    let total : length known.args.a.old ≡ m + n = omega in
+    let left : length known.checked_subslice-then-not-eq.result.old ≡ n =
+        omega (ap length part.picks.0, length-drop m known.args.a.old) in
+    let first = Parts.high-part known.args.a.old _ known.checked_subslice-then-not-eq.result.new known.borrow-checked_subslice.new
+        m (b * radix n) d part.fits part.picks.0 part.picks.1
+        (omega (ap value known.end-value, known.sub_assign-borrow.ensures.difference, ap (λ (k : ℕ). b * radix k) left)) in
+    let size : length known.borrow-checked_subslice.new ≡ length known.args.a.old = known.borrow-checked_subslice.length in
+    let size' : length known.borrow-add_assign.new ≡ length known.args.a.old = known.borrow-add_assign.length ∙ size in
+    rw (known.end-q, known.end-a) (Parts.ones-guess (value known.args.a.old) (value known.borrow-checked_subslice.new)
+      (value known.borrow-add_assign.new) (value known.borrow-correct-then-not-eq.new) (value known.borrow-fill_ones.new)
+      (value known.borrow-correct.new) d b c (b - c) m n (length known.args.a.old) total omega
+      (known.fill_ones.ensures.ones ∙ ap radix is-m) first
+      (omega (known.add_assign-carry.ensures.sum, ap (λ (k : ℕ). c * radix k) size))
+      (omega (known.correct.ensures.kept, ap (λ (k : ℕ). (b - c) * radix k) size')))
+
+pub tops-returns-clause-kept {𝓁} : needs.tops-returns-clause-kept-goal {𝓁}
+tops-returns-clause-kept known =
+    let low = known.low.result in
+    let halves = known.split_at-d_low.ensures in
+    let d = value known.args.d.now in
+    let dl = value known.split_at-d_low.result.0.now in
+    let dh = value known.split_at-d_low.result.1.now in
+    let q = value known.borrow-divide-2.new in
+    let q' = value known.borrow-correct-2.new in
+    let negative = known.sub_assign-negative.result in
+    let high = known.checked_subslice-2.ensures in
+    let left = known.checked_subslice-left.ensures in
+    let w = radix (length known.checked_subslice-left.result.old) in
+    let first = Parts.high-part known.args.a.old _ known.checked_subslice-2.result.new known.borrow-checked_subslice-2.new
+        low 0 (q * dh) high.fits high.picks.0 high.picks.1 (omega (ap value known.end-value, known.divide-2.ensures.kept)) in
+    let second = Parts.low-part known.borrow-checked_subslice-2.new _ known.checked_subslice-left.result.new known.borrow-checked_subslice-3.new
+        known.len-n.result (negative * w + q * d) (q' * d + negative * w + q * dl) left.fits left.picks.0
+        (ap length known.end-left ∙ known.borrow-correct-3.length ∙ known.borrow-sub_assign.length) left.picks.1
+        (omega (ap value known.end-left, known.correct-2.ensures.kept, known.sub_assign-negative.ensures.difference,
+          ap value known.deref.ensures.value, known.mul-product.ensures.product,
+          ap (λ (k : ℕ). negative * radix k) known.borrow-sub_assign.length)) in
+    rw (known.end-q, known.end-a) (Parts.tops-guess (value known.args.a.old) (value known.borrow-checked_subslice-2.new)
+      (value known.borrow-checked_subslice-3.new) q q' d dl dh negative w low
+      (Parts.parted known.args.d.now _ _ low halves.fits halves.front halves.rest) (omega (first)) (omega (second)))
+
+pub schoolbook-divide-loop-j-preserved {𝓁} : needs.schoolbook-divide-loop-j-preserved-goal {𝓁}
+schoolbook-divide-loop-j-preserved known =
+    let j = known.j.result in
+    let d = value known.args.d.now in
+    let g = known.take_off-q.result in
+    let part = known.checked_subslice.ensures in
+    let left = Parts.middle-part known.loop-j.a known.checked_subslice.result.old known.checked_subslice.result.new
+        known.borrow-checked_subslice.new j (j + known.len-n.result + 1) 0 (g * d) part.fits.0 part.fits.1 part.picks.0
+        (ap length known.end-value ∙ known.borrow.length) part.picks.1
+        (omega (ap value known.end-value, known.take_off-q.ensures.taken)) in
+    (omega (length-set known.loop-j.q j g),
+      Parts.limb-step known.loop-j.q (value known.args.a.old) (value known.loop-j.a) (value known.borrow-checked_subslice.new) d g j known.loop-j.j
+        omega omega (omega (left)) known.loop-j.invariant.1)
+
+pub divide_shifted-returns-clause-kept {𝓁} : needs.divide_shifted-returns-clause-kept-goal {𝓁}
+divide_shifted-returns-clause-kept known =
+    let a = value known.args.a.now in
+    let p = 2 ^ known.args.shift in
+    let zeros = known.vec!from_zero-u.result in
+    let none : value zeros ≡ 0 = ap value known.vec!from_zero-u.ensures.elements ∙ value-replicate-zero _ in
+    let dividend : value known.if-shift-eq0.u ≡ a * p = elim known.if-shift-eq0.branch [
+      inl way ↦
+        let part = way.checked_subslice.ensures in
+        let n = length known.args.a.now in
+        let is = known.if-shift-eq0.branch in
+        let one : p ≡ 1 = ap (λ (k : ℕ). 2 ^ k) way.if-shift-eq0.is in
+        let same : way.checked_subslice.result.new ≡ known.args.a.now = way.end-value ∙ way.copy.ensures.same in
+        let whole = Parts.joined way.deref_mut.result.new way.checked_subslice.result.new _ way.len.result
+            (ap length same ∙ sym way.len.ensures.value) part.picks.1 in
+        let rest = Parts.nothing-above way.deref_mut.result.old way.len.result (ap value way.deref_mut.ensures.before ∙ none) in
+        ap value (way.u-is ∙ sym way.deref_mut.ensures.after)
+        ∙ omega (whole, ap value same, ap (λ (t : ℕ). radix way.len.result * t) rest, ap (λ (t : ℕ). a * t) one)
+    | inr way ↦
+        let part = way.checked_subslice-else-shift-eq0.ensures in
+        let n = way.len-else-shift-eq0.result in
+        let over = way.shl-deref_mut.result in
+        let same-n : way.len-else-shift-eq0-2.result ≡ n =
+            way.len-else-shift-eq0-2.ensures.value ∙ sym way.len-else-shift-eq0.ensures.value in
+        let size : length way.checked_subslice-else-shift-eq0.result.new ≡ n =
+            ap length way.end-value ∙ way.borrow.length ∙ ap length part.picks.0 ∙ length-take_of_le n _ part.fits in
+        let lent : way.deref_mut-else-shift-eq0-2.result.old ≡ way.deref_mut-else-shift-eq0.result.new =
+            way.deref_mut-else-shift-eq0-2.ensures.before ∙ sym way.deref_mut-else-shift-eq0.ensures.after in
+        let top = Parts.on-top way.deref_mut-else-shift-eq0.result.old way.checked_subslice-else-shift-eq0.result.new
+            way.deref_mut-else-shift-eq0-2.result.old n way.element-value.value over
+            (ap value way.deref_mut-else-shift-eq0.ensures.before ∙ none)
+            (rw (← same-n) way.check_bound.ensures.value) size (lent ∙ part.picks.1)
+            (ap (λ (k : ℕ). native.List.get_elem? way.deref_mut-else-shift-eq0-2.result.old k) (sym same-n) ∙ way.element-value.is) in
+        ap value (way.u-is ∙ sym way.deref_mut-else-shift-eq0-2.ensures.after ∙ way.end-value-2)
+        ∙ ap (λ (k : ℕ). value (set way.deref_mut-else-shift-eq0-2.result.old k over)) same-n
+        ∙ top ∙ omega (ap value way.end-value, way.shl-deref_mut.ensures.product,
+            ap (λ (k : ℕ). over * radix k) way.len-else-shift-eq0.ensures.value)
+    ] in
+    let halves = known.split_at-left.ensures in
+    let split = Parts.parted known.deref.result.now _ _ known.len-2.result halves.fits halves.front halves.rest in
+    let none-above : value known.split_at-left.result.1.now ≡ 0 =
+        sym known.assert!significant.ensures.same
+        ∙ ap (λ (k : ℕ). value (take k known.split_at-left.result.1.now)) known.assert!if-significant-eq0.is in
+    let rest : value known.if-shift-eq0-2.r * p ≡ value known.split_at-left.result.0.now = elim known.if-shift-eq0-2.branch [
+      inl way ↦
+        let one : p ≡ 1 = ap (λ (k : ℕ). 2 ^ k) way.if-shift-eq0-2.is in
+        let is = ap value (way.r-is ∙ sym way.deref_mut-then-shift-eq0.ensures.after ∙ way.copy-then-shift-eq0.ensures.same) in
+        omega (is, ap (λ (t : ℕ). value known.if-shift-eq0-2.r * t) one)
+    | inr way ↦
+        let is = ap value (way.r-is ∙ sym way.deref_mut-else-shift-eq0-3.ensures.after) in
+        omega (ap (λ (t : ℕ). t * p) is, way.shr-out.ensures.quotient.0, way.assert!if-out-eq0.is)
+    ] in
+    omega (dividend, split, ap (λ (t : ℕ). radix known.len-2.result * t) none-above, rest,
+      known.divide.ensures.kept, ap value known.deref_mut-2.ensures.after, ap value known.deref_mut-3.ensures.before,
+      ap value known.deref_mut-3.ensures.after, ap value known.deref.ensures.value,
+      ap (λ (t : ℕ). t * value known.args.d.now) (ap value known.deref_mut-2.ensures.after))
+
+pub divrem_by-returns-then-len-len-clause-divides {𝓁} : needs.divrem_by-returns-then-len-len-clause-divides-goal {𝓁}
+divrem_by-returns-then-len-len-clause-divides known =
+    let s = known.significant.result in
+    let t = known.significant-2.result in
+    let size = length-take_of_le s known.args.a.now known.significant.ensures.bound in
+    let size' = length-take_of_le t known.args.b.now known.significant-2.ensures.bound in
+    let less : s < t = omega (size, size', ap length known.checked_subslice-a.ensures.picks, ap length known.checked_subslice-b.ensures.picks) in
+    let same : value known.to_vec.result ≡ value known.args.a.now =
+        ap value (equal_clones _ _ known.to_vec.ensures.value) ∙ ap value known.checked_subslice-a.ensures.picks ∙ known.significant.ensures.same in
+    (omega (same, ap (λ (l : List ℕ). value l * value known.args.b.now) known.new.ensures.value),
+      rw same (Parts.shorter-below known.args.a.now s t (value known.args.b.now) known.ranges.a-items
+        known.significant.ensures.bound known.significant.ensures.same less (known.significant-2.ensures.top omega)))
+
+pub divrem_by-returns-clause-divides {𝓁} : needs.divrem_by-returns-clause-divides-goal {𝓁}
+divrem_by-returns-clause-divides known =
+    let s = known.shifted-d.result.1 in
+    let b-is = ap value known.checked_subslice-b.ensures.picks ∙ known.significant-2.ensures.same in
+    let a-is = ap value known.checked_subslice-a.ensures.picks ∙ known.significant.ensures.same in
+    Parts.unshifted (value known.args.a.now) (value known.args.b.now) (value known.divide_shifted.result.0) (value known.divide_shifted.result.1)
+      (value known.deref.result.now) (2 ^ s) (Shifts.power-pos s)
+      (ap value known.deref.ensures.value ∙ known.shifted-d.ensures.product ∙ ap (λ (t : ℕ). t * 2 ^ s) b-is)
+      (ap (λ (t : ℕ). t * 2 ^ s) (sym a-is) ∙ known.divide_shifted.ensures.kept) known.divide_shifted.ensures.less
+
+pub impl-Divider-divrem-returns-then-len-len-clause-divides {𝓁} : needs.impl-Divider-divrem-returns-then-len-len-clause-divides-goal {𝓁}
+impl-Divider-divrem-returns-then-len-len-clause-divides known =
+    let s = known.significant.result in
+    let size = length-take_of_le s known.args.a.now known.significant.ensures.bound in
+    let less : s < length known.args.self.now.divisor = omega (size, ap length known.checked_subslice-a.ensures.picks) in
+    let same : value known.to_vec.result ≡ value known.args.a.now =
+        ap value (equal_clones _ _ known.to_vec.ensures.value) ∙ ap value known.checked_subslice-a.ensures.picks ∙ known.significant.ensures.same in
+    (omega (same, ap (λ (l : List ℕ). value l * value known.args.self.now.divisor) known.new.ensures.value),
+      rw same (Parts.shorter-below known.args.a.now s _ (value known.args.self.now.divisor) known.ranges.a-items
+        known.significant.ensures.bound known.significant.ensures.same less known.ranges.self-invariant.top))
+
+pub impl-Divider-divrem-returns-clause-divides {𝓁} : needs.impl-Divider-divrem-returns-clause-divides-goal {𝓁}
+impl-Divider-divrem-returns-clause-divides known =
+    let s = known.args.self.now.shift in
+    let a-is = ap value known.checked_subslice-a.ensures.picks ∙ known.significant.ensures.same in
+    let scaled : value known.args.self.now.shifted ≡ value known.args.self.now.divisor * 2 ^ s = elim known.ranges.self-invariant.scaled [
+      inl one ↦ absurd (known.if-len-eq1.is (known.len-3.ensures.value ∙ one))
+    | inr is ↦ is
+    ] in
+    Parts.unshifted (value known.args.a.now) (value known.args.self.now.divisor) (value known.divide_shifted.result.0) (value known.divide_shifted.result.1)
+      (value known.deref-2.result.now) (2 ^ s) (Shifts.power-pos s)
+      (ap value known.deref-2.ensures.value ∙ scaled)
+      (ap (λ (t : ℕ). t * 2 ^ s) (sym a-is) ∙ known.divide_shifted.ensures.kept) known.divide_shifted.ensures.less
+
+pub schoolbook-divide_2_by_1-returns-clause-quotient {𝓁} : needs.schoolbook-divide_2_by_1-returns-clause-quotient-goal {𝓁}
+schoolbook-divide_2_by_1-returns-clause-quotient known =
+    let d = known.args.d in
+    let whole = known.args.high * 2 ^ 64 + known.args.low in
+    let once = Limb.corrected-once known.args.high known.args.low d known.args.v known.carrying_mul-q0.result.0 known.carrying_mul-q0.result.1
+        known.wrapping_add-q1.result known.wrapping_mul.result known.wrapping_sub-remainder.result
+        known.requires.top omega known.requires.inverse known.requires.less omega omega omega (omega (known.carrying_mul-q0.ensures.value))
+        (omega (known.wrapping_add-q1.ensures.value)) known.wrapping_mul.ensures.value known.wrapping_sub-remainder.ensures.value in
+    let first : known.if-remainder-q0.q1 * d + known.if-remainder-q0.remainder ≡ whole = elim known.if-remainder-q0.branch [
+      inl way ↦
+        rw (way.q1-is, way.remainder-is, way.wrapping_sub-q1.ensures.value, way.wrapping_add-remainder.ensures.value)
+          (once.1 way.if-remainder-q0.is)
+    | inr way ↦ rw (way.q1-is, way.remainder-is) (once.0 way.if-remainder-q0.is)
+    ] in
+    elim known.if-remainder-d.branch [
+      inl way ↦ omega (first, ap (λ (t : ℕ). t * d) (way.q1-is ∙ way.q1.is), way.remainder-is, way.remainder.is, way.if-remainder-d.is)
+    | inr way ↦ rw (way.q1-is, way.remainder-is) first
+    ]
+
+pub schoolbook-divide_1-reciprocal-v-requires-clause-top {𝓁} : needs.schoolbook-divide_1-reciprocal-v-requires-clause-top-goal {𝓁}
+schoolbook-divide_1-reciprocal-v-requires-clause-top known =
+    let top = Limb.top-bit known.args.d known.leading_zeros-shift.result known.requires.nonzero omega
+        (known.leading_zeros-shift.ensures.value.above_one known.requires.nonzero) in
+    omega (top, known.divisor.is)
+
+pub schoolbook-divide_1-loop-i-preserved {𝓁} : needs.schoolbook-divide_1-loop-i-preserved-goal {𝓁}
+schoolbook-divide_1-loop-i-preserved known =
+    let q = known.loop-i.q in
+    let j = known.i.result in
+    let out = known.divide_2_by_1-quotient in
+    (omega (length-set q j out.result.0), out.ensures.rest,
+      Limb.one-more known.args.a.now q known.loop-i.i j known.element-a.value out.result.0 known.divisor.result known.loop-i.remainder out.result.1
+        omega omega omega known.element-a.is known.loop-i.invariant.2 out.ensures.quotient)
+
+pub schoolbook-divide_1-loop-i-2-init {𝓁} : needs.schoolbook-divide_1-loop-i-2-init-goal {𝓁}
+schoolbook-divide_1-loop-i-2-init known =
+    let a = known.args.a.now in
+    let s = known.leading_zeros-shift.result in
+    let n = known.len-i.result in
+    let top = Limb.top-bit known.args.d s known.requires.nonzero omega (known.leading_zeros-shift.ensures.value.above_one known.requires.nonzero) in
+    let room = Shifts.power-pos s in
+    let one : 2 ^ s ≤ known.args.d * 2 ^ s = omega (mul-le-mul {n₁ = 1} {m₁ = 2 ^ s} {n₂ = known.args.d} {m₂ = 2 ^ s} known.requires.nonzero omega) in
+    let none = Exact.past a n omega in
+    let none' = Exact.past known.args.q.old n omega in
+    let first : (known.if-i-gt0.remainder ≡ Limb.spill a s n) × (known.if-i-gt0.remainder < 2 ^ s) = elim known.if-i-gt0.branch [
+      inl way ↦
+        (way.remainder-is ∙ sym (Limb.spill-of a s n (n - 1) way.element-a.value omega way.element-a.is),
+          rw way.remainder-is (Shifts.left-limb way.element-a.value s 0 known.shl-divisor.passed room (known.ranges.a-items _ _ way.element-a.is)).1)
+    | inr way ↦ (way.remainder-is ∙ sym (Limb.spill-none a s n omega), rw way.remainder-is room)
+    ] in
+    (omega, omega (first.1, one, top, known.divisor.is),
+      omega (first.0, ap (λ (t : ℕ). t * 2 ^ s) none, ap (λ (t : ℕ). t * known.divisor.result) none'))
+
+pub schoolbook-divide_1-loop-i-2-preserved {𝓁} : needs.schoolbook-divide_1-loop-i-2-preserved-goal {𝓁}
+schoolbook-divide_1-loop-i-2-preserved known =
+    let a = known.args.a.now in
+    let s = known.leading_zeros-shift.result in
+    let q = known.loop-i-2.q in
+    let j = known.i.result in
+    let out = known.divide_2_by_1-quotient-2 in
+    let room = Shifts.power-pos s in
+    let low : (known.if-i-gt0-2.below ≡ Limb.spill a s j) × (known.if-i-gt0-2.below < 2 ^ s) = elim known.if-i-gt0-2.branch [
+      inl way ↦
+        let is = way.below-is ∙ way.below.is in
+        (is ∙ sym (Limb.spill-of a s j (j - 1) way.element-a.value omega way.element-a.is),
+          rw is (Shifts.left-limb way.element-a.value s 0 known.shl-divisor.passed room (known.ranges.a-items _ _ way.element-a.is)).1)
+    | inr way ↦ (way.below-is ∙ sym (Limb.spill-none a s j omega), rw way.below-is room)
+    ] in
+    (omega (length-set q j out.result.0), out.ensures.rest,
+      Limb.one-more-shifted a q s known.loop-i-2.i j known.element-a.value known.if-i-gt0-2.below _ out.result.0 known.divisor.result
+        known.loop-i-2.remainder out.result.1 known.shl-divisor.passed omega omega omega (known.ranges.a-items _ _ known.element-a.is)
+        known.element-a.is low.0 low.1 refl known.loop-i-2.invariant.2 out.ensures.quotient)
+
+pub schoolbook-divide_1-returns-clause-kept {𝓁} : needs.schoolbook-divide_1-returns-clause-kept-goal {𝓁}
+schoolbook-divide_1-returns-clause-kept known =
+    let a = known.args.a.now in
+    let d = known.args.d in
+    let s = known.leading_zeros-shift.result in
+    let q = known.loop-i-2.q in
+    let r = known.loop-i-2.remainder in
+    let end : known.loop-i-2.i ≡ 0 = omega in
+    let top = Limb.top-bit d s known.requires.nonzero omega (known.leading_zeros-shift.ensures.value.above_one known.requires.nonzero) in
+    let divisor : known.divisor.result ≡ d * 2 ^ s = known.divisor.is ∙ top.0 in
+    let kept : value a * 2 ^ s ≡ value q * (d * 2 ^ s) + r =
+        omega (known.loop-i-2.invariant.2, Limb.spill-none a s known.loop-i-2.i end,
+          ap (λ (k : ℕ). value (drop k a) * 2 ^ s) end, ap (λ (k : ℕ). value (drop k q) * known.divisor.result) end,
+          ap (λ (t : ℕ). value q * t) divisor) in
+    let back = Limb.shifted-back (value a) (value q) d r (2 ^ s) (Shifts.power-pos s) kept (omega (known.loop-i-2.invariant.1, divisor)) in
+    omega (back.0, ap (λ (l : List ℕ). value l * d) known.end-q)
+
+pub exact-negate-loop-i-preserved {𝓁} : needs.exact-negate-loop-i-preserved-goal {𝓁}
+exact-negate-loop-i-preserved known =
+    (omega (length-set known.loop-i.r known.loop-i.i (2 ^ 64 - 1 - known.element-a.value)),
+      Exact.negate-step known.loop-i.r known.args.a.now known.loop-i.i known.i.result known.element-a.value _ known.i.is omega omega
+        known.element-a.is (omega (known.ranges.a-items _ _ known.element-a.is)) known.loop-i.invariant.1)
+
+pub exact-negate-returns-clause-negated {𝓁} : needs.exact-negate-returns-clause-negated-goal {𝓁}
+exact-negate-returns-clause-negated known =
+    let n = length known.args.r.old in
+    let end : known.loop-i.i ≡ n = omega in
+    let c = known.increment.result in
+    let size : length known.loop-i.r ≡ n = omega in
+    Exact.less-multiple (value known.args.r.new + value known.args.a.now) c 1 (radix n) (radix-pos n)
+      (omega (ap value known.end-r, known.increment.ensures.sum, ap (λ (k : ℕ). c * radix k) size, known.loop-i.invariant.1, ap radix end,
+        Loops.whole known.loop-i.r known.loop-i.i omega, Loops.whole known.args.a.now known.loop-i.i omega))
+
+pub exact-schoolbook-loop-i-preserved {𝓁} : needs.exact-schoolbook-loop-i-preserved-goal {𝓁}
+exact-schoolbook-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let n = known.len-n.result in
+    let s = known.min-size.result in
+    let d = known.args.d.now in
+    let x = known.wrapping_mul-limb.result in
+    let b = known.submul_1-borrow.result in
+    let c = known.decrement.result in
+    let one = known.checked_subslice.ensures in
+    let two = known.checked_subslice-3.ensures in
+    let low-d = known.checked_subslice-2.ensures in
+    let ds = value (take s d) in
+    let size : length known.checked_subslice-2.result.now ≡ s = ap length low-d.picks ∙ length-take_of_le s d low-d.fits in
+    let first = Parts.middle-part known.loop-i.work known.checked_subslice.result.old known.checked_subslice.result.new
+        known.borrow-checked_subslice.new i (i + s) (b * radix s) (ds * x) one.fits.0 one.fits.1 one.picks.0
+        (ap length known.end-value ∙ known.borrow.length) one.picks.1
+        (omega (ap value known.end-value, known.submul_1-borrow.ensures.difference, ap (λ (l : List ℕ). value l * x) low-d.picks,
+          ap (λ (k : ℕ). b * radix k) size)) in
+    let rest = n - (i + s) in
+    let above : length known.checked_subslice-3.result.old ≡ rest =
+        omega (ap length two.picks.0, length-drop (i + s) known.borrow-checked_subslice.new) in
+    let second = Parts.high-part known.borrow-checked_subslice.new known.checked_subslice-3.result.old known.checked_subslice-3.result.new
+        known.borrow-checked_subslice-2.new (i + s) (c * radix rest) b two.fits two.picks.0 two.picks.1
+        (omega (ap value known.end-value-2, known.decrement.ensures.difference, ap (λ (k : ℕ). c * radix k) above)) in
+    let there : (i + s) + rest ≡ n = omega in
+    let weight : radix (i + s) * radix rest ≡ radix n = sym (radix-add (i + s) rest) ∙ ap radix there in
+    let next : known.i.result ≡ suc i = omega in
+    let old = known.loop-i.invariant.1 in
+    (omega,
+      (old.0 + c + value (drop s d) * x,
+      Exact.limb-off i s n x (value d) ds (value (drop s d)) (value (take i known.loop-i.q)) _ (value known.loop-i.work)
+        (value known.borrow-checked_subslice.new) (value known.borrow-checked_subslice-2.new) (value known.args.work.old) old.0 b c
+        (value-split d s low-d.fits) (Exact.ends d i s n (grind_qf)) (omega (first)) (omega (second, ap (λ (t : ℕ). c * t) weight))
+        (ap (λ (k : ℕ). value (take k (set known.loop-i.q i x))) next ∙ value-take-set known.loop-i.q i x omega) old.1))
+
+pub exact-schoolbook-returns-clause-quotient {𝓁} : needs.exact-schoolbook-returns-clause-quotient-goal {𝓁}
+exact-schoolbook-returns-clause-quotient known =
+    let old = known.loop-i.invariant.1 in
+    let none : value known.loop-i.work ≡ 0 =
+        sym known.assert!significant.ensures.same ∙ ap (λ (k : ℕ). value (take k known.loop-i.work)) known.assert!if-significant-eq0.is in
+    let all = ap value known.end-q ∙ sym (Loops.whole known.loop-i.q known.loop-i.i omega) in
+    (old.0, omega (old.1, none, ap (λ (t : ℕ). t * value known.args.d.now) all, ap (λ (k : ℕ). old.0 * radix k) known.len-n.ensures.value))
+
+pub schoolbook-reciprocal-returns-clause-inverse {𝓁} : needs.schoolbook-reciprocal-returns-clause-inverse-goal {𝓁}
+schoolbook-reciprocal-returns-clause-inverse known =
+    let d = known.args.d in
+    let x = 2 ^ 64 - 1 - d in
+    let up : known.shl.result ≡ x * 2 ^ 64 = omega (known.shl.ensures.value) in
+    let joined = ap (λ (t : ℕ). bit_or t 18446744073709551615) up ∙ mul-two-pow-bit_or 64 x 18446744073709551615 omega in
+    Limb.reciprocal-is d _ _ known.requires.top omega joined (ap (λ (t : ℕ). t % 2 ^ 64) known.div.ensures.value.1)
+
+pub exact-inverse-loop-have-init {𝓁} : needs.exact-inverse-loop-have-init-goal {𝓁}
+exact-inverse-loop-have-init known =
+    let v = known.assert!deref.result.now in
+    let is : v ≡ known.borrow-deref_mut.new = known.assert!deref.ensures.value in
+    let start = Exact.inverse-start v known.args.d.now known.element-value-2.value known.element-d.value known.element-value-2.is known.element-d.is
+        (sym known.assert!wrapping_mul.ensures.value ∙ known.assert!if-wrapping_mul-eq1.is) in
+    let size : length known.borrow-deref_mut.new ≡ known.args.n =
+        omega (ap length known.deref_mut.ensures.after, ap length known.deref_mut.ensures.before, known.vec!from_zero-v-then-len-n.ensures.len,
+          ap length known.end-value, length-set known.deref_mut.result.old 0 known.inverse_limb-deref_mut.result) in
+    (size, omega, omega (known.check_bound-2.ensures.value, ap length known.deref_mut.ensures.before, known.vec!from_zero-v-then-len-n.ensures.len),
+      (start.0, ap (λ (l : List ℕ). value (take 1 l) * value known.args.d.now) (sym is) ∙ start.1))
+
+pub exact-inverse-loop-have-preserved {𝓁} : needs.exact-inverse-loop-have-preserved-goal {𝓁}
+exact-inverse-loop-have-preserved known =
+    let have = known.loop-have.have in
+    let next = known.min-next.result in
+    let m = next - have in
+    let d = known.args.d.now in
+    let v = known.loop-have.v in
+    let old = known.loop-have.invariant in
+    let cases : (next ≤ 2 * have) × (have < next) × (next ≤ known.args.n) = grind_qf in
+    let place : have + m ≡ next = omega in
+    let E = known.mul-error.result in
+    let P = known.mul-product.result in
+    let v-is : known.deref.result.now ≡ v = known.deref.ensures.value in
+    let dl = value (take next d) in
+    let V = value (take have v) in
+    let d-size : length known.checked_subslice.result.now ≡ next =
+        ap length known.checked_subslice.ensures.picks ∙ length-take_of_le next d known.checked_subslice.ensures.fits in
+    let v-size : length known.checked_subslice-2.result.now ≡ have =
+        ap length (known.checked_subslice-2.ensures.picks ∙ ap (take have) v-is) ∙ length-take_of_le have v omega in
+    let E-size : next ≤ length E = omega (known.mul-error.ensures.room, d-size, v-size) in
+    let whole : value E ≡ dl * V = known.mul-error.ensures.product
+        ∙ ap₂ (λ (x y : List ℕ). value x * value y) known.checked_subslice.ensures.picks
+            (known.checked_subslice-2.ensures.picks ∙ ap (take have) v-is) in
+    let one-is = ap (λ (l : List ℕ). native.List.get_elem? l 0) (sym known.assert!deref-2.ensures.value)
+        ∙ known.element-value-3.is ∙ ap some known.assert!if-deref-eq1.is in
+    let low = known.assert!checked_subslice-then-deref-eq1 in
+    let zeros : value (drop 1 (take have E)) ≡ 0 =
+        ap (λ (l : List ℕ). value (drop 1 (take have l))) (sym known.assert!deref-then-deref-eq1.ensures.value)
+        ∙ ap value (sym low.ensures.picks) ∙ sym known.assert!significant-then-deref-eq1.ensures.same
+        ∙ ap (λ (k : ℕ). value (take k low.result.now)) known.assert!if-significant-eq0-then-deref-eq1.is in
+    let low-one = Exact.starts-with-one E have omega one-is zeros in
+    let h = value (drop have (take next E)) in
+    let product : dl * V ≡ 1 + radix have * (h + radix m * value (drop next E)) =
+        omega (whole, value-split E next E-size, Exact.nested E have next omega E-size, low-one,
+          ap (λ (t : ℕ). t * value (drop next E)) (ap radix (sym place) ∙ radix-add have m)) in
+    let vl = value (take m v) in
+    let h-is : value known.checked_subslice-4.result.now ≡ h =
+        ap value (known.checked_subslice-4.ensures.picks ∙ ap (λ (l : List ℕ). drop have (take next l)) known.deref-3.ensures.value) in
+    let vl-is : value known.checked_subslice-3.result.now ≡ vl =
+        ap value (known.checked_subslice-3.ensures.picks ∙ ap (take m) known.deref-2.ensures.value) in
+    let P-is : value P ≡ vl * h = known.mul-product.ensures.product ∙ ap₂ (λ (x y : ℕ). x * y) vl-is h-is in
+    let P-size : m ≤ length P = omega (ap length known.deref-4.ensures.value, known.checked_subslice-6.ensures.fits) in
+    let below = sym P-is ∙ value-split P m P-size in
+    let pl-is : value known.checked_subslice-6.result.now ≡ value (take m P) =
+        ap value (known.checked_subslice-6.ensures.picks ∙ ap (take m) known.deref-4.ensures.value) in
+    let hole = known.checked_subslice-5.ensures in
+    let hole-size : length known.checked_subslice-5.result.old ≡ m =
+        omega (ap length hole.picks.0, length-drop have (take next known.deref_mut-2.result.old),
+          length-take_of_le next known.deref_mut-2.result.old hole.fits.1) in
+    let turned = known.negate.ensures.negated in
+    let new = known.checked_subslice-5.result.new in
+    let negated : value new + value (take m P) ≡ turned.0 * radix m =
+        omega (ap value known.end-value-2, turned.1, pl-is, ap (λ (k : ℕ). turned.0 * radix k) hole-size) in
+    let new-size : length new ≡ m = ap length known.end-value-2 ∙ known.borrow.length ∙ hole-size in
+    let fill = Exact.filled known.deref_mut-2.result.old new known.deref_mut-2.result.new have next hole.fits.0 hole.fits.1 new-size hole.picks.1 in
+    let before : known.deref_mut-2.result.old ≡ v = known.deref_mut-2.ensures.before in
+    let after : known.borrow-deref_mut-2.new ≡ known.deref_mut-2.result.new = sym known.deref_mut-2.ensures.after in
+    let v' : value (take next known.borrow-deref_mut-2.new) ≡ V + radix have * value new =
+        ap (λ (l : List ℕ). value (take next l)) after ∙ fill.0
+        ∙ ap (λ (l : List ℕ). value (take have l) + radix have * value new) before in
+    let step = Exact.newton-step have m (have - m) V vl (value (drop m (take have v))) (value d) dl (value (drop next d)) h (value (drop next E))
+        (value new) (value (take m P)) (value (drop m P)) turned.0 _ omega (Exact.nested v m have omega omega)
+        (value-split d next known.checked_subslice.ensures.fits ∙ ap (λ (k : ℕ). dl + radix k * value (drop next d)) (sym place))
+        product below negated v' in
+    (ap length after ∙ fill.2 ∙ ap length before ∙ old.0, omega, cases.2,
+      (step.0, step.1 ∙ ap (λ (k : ℕ). 1 + step.0 * radix k) place))
+
+pub exact-inverse-returns-clause-inverse {𝓁} : needs.exact-inverse-returns-clause-inverse-goal {𝓁}
+exact-inverse-returns-clause-inverse known =
+    let old = known.loop-have.invariant in
+    let end : known.loop-have.have ≡ known.args.n = omega in
+    (old.3.0, ap (λ (t : ℕ). t * value known.args.d.now) (sym (Loops.whole known.loop-have.v known.loop-have.have omega))
+      ∙ old.3.1 ∙ ap (λ (k : ℕ). 1 + old.3.0 * radix k) end)
+
+pub exact-blockwise-loop-at-init {𝓁} : needs.exact-blockwise-loop-at-init-goal {𝓁}
+exact-blockwise-loop-at-init known =
+    (omega, (λ _. refl), (0, value known.args.work.old, (λ _. refl),
+      (λ none. Exact.nothing known.args.work.old omega), omega))
+
+pub exact-blockwise-loop-at-preserved {𝓁} : needs.exact-blockwise-loop-at-preserved-goal {𝓁}
+exact-blockwise-loop-at-preserved known =
+    let at = known.loop-at.at in
+    let n = known.len-n.result in
+    let s = known.min-size.result in
+    let e = at + s in
+    let block = known.min-block.result in
+    let w = known.loop-at.work in
+    let d = known.args.d.now in
+    let V = known.inverse-v.result in
+    let old = known.loop-at.invariant.2 in
+    let cases : (s ≤ block) × (e ≤ n) × ((s ≡ block) ⊎ (e ≡ n)) = grind_qf in
+    let piece = known.checked_subslice.ensures in
+    let vs = known.checked_subslice-2.ensures in
+    let wp = value known.checked_subslice.result.now in
+    let vl = value (take s V) in
+    let P = known.mul-product.result in
+    let P-is : value P ≡ wp * vl = known.mul-product.ensures.product
+        ∙ ap (λ (t : ℕ). wp * t) (ap value (vs.picks ∙ ap (take s) known.deref.ensures.value)) in
+    let P-size : s ≤ length P = omega (ap length known.deref-2.ensures.value, known.checked_subslice-4.ensures.fits) in
+    let g = value (take s P) in
+    let hole = known.checked_subslice-3.ensures in
+    let new = known.checked_subslice-3.result.new in
+    let new-is : new ≡ take s P = known.end-value ∙ known.copy.ensures.same ∙ known.checked_subslice-4.ensures.picks
+        ∙ ap (take s) known.deref-2.ensures.value in
+    let new-size : length new ≡ e - at = omega (ap length new-is, length-take_of_le s P P-size) in
+    let fill = Exact.filled known.loop-at.q new known.borrow-checked_subslice.new at e hole.fits.0 hole.fits.1 new-size hole.picks.1 in
+    let found : value (take e known.borrow-checked_subslice.new) ≡ value (take at known.loop-at.q) + radix at * g =
+        fill.0 ∙ ap (λ (l : List ℕ). value (take at known.loop-at.q) + radix at * value l) new-is in
+    let next = known.at.is in
+    let found' : value (take known.at.result known.borrow-checked_subslice.new) ≡ value (take at known.loop-at.q) + radix at * g =
+        ap (λ (k : ℕ). value (take k known.borrow-checked_subslice.new)) next ∙ found in
+    let kept : value (take at known.loop-at.q) * value d + value w ≡ value known.args.work.old + old.0 * radix n =
+        omega (old.4, old.2 known.loop-at-test.is) in
+    elim known.if-add-n.branch [
+      inl way ↦
+        let m = way.min.result in
+        let r = way.min-reach.result in
+        let Q = way.mul-product-then-add-n.result in
+        let ends-m : (at + m ≡ n) ⊎ (length d ≤ m) = grind_qf in
+        let Q-len : way.len-then-add-n-2.result ≡ length Q = way.len-then-add-n-2.ensures.value in
+        let ends-r : (at + r ≡ n) ⊎ (length Q ≤ r) = grind_qf in
+        let ds = value (take m d) in
+        let dt = value (drop m d) in
+        let low-d = way.checked_subslice-then-add-n-2.ensures in
+        let g-is : value way.checked_subslice-then-add-n.result.now ≡ g =
+            ap value (way.checked_subslice-then-add-n.ensures.picks ∙ fill.1 ∙ new-is) in
+        let Q-is : value Q ≡ g * ds = way.mul-product-then-add-n.ensures.product
+            ∙ ap₂ (λ (x y : ℕ). x * y) g-is (ap value low-d.picks) in
+        let Q-fits : r ≤ length Q = omega (ap length way.deref-then-add-n.ensures.value, way.checked_subslice-then-add-n-4.ensures.fits) in
+        let pl = value (take r Q) in
+        let pl-is : value way.checked_subslice-then-add-n-4.result.now ≡ pl =
+            ap value (way.checked_subslice-then-add-n-4.ensures.picks ∙ ap (take r) way.deref-then-add-n.ensures.value) in
+        let top = way.checked_subslice-then-add-n-3.ensures in
+        let after = way.borrow-checked_subslice-then-add-n.new in
+        let b = way.sub_assign.result in
+        let rest = n - at in
+        let above : length way.checked_subslice-then-add-n-3.result.old ≡ rest = omega (ap length top.picks.0, length-drop at w) in
+        let taken = Parts.high-part w way.checked_subslice-then-add-n-3.result.old way.checked_subslice-then-add-n-3.result.new after at
+            (b * radix rest) pl top.fits top.picks.0 top.picks.1
+            (omega (ap value way.end-value-2, way.sub_assign.ensures.difference, pl-is, ap (λ (k : ℕ). b * radix k) above)) in
+        let there : at + rest ≡ n = omega in
+        let weight : radix at * radix rest ≡ radix n = sym (radix-add at rest) ∙ ap radix there in
+        let low = way.assert!checked_subslice in
+        let zeros : value (take e after) ≡ 0 =
+            ap value (sym low.ensures.picks) ∙ sym way.assert!significant.ensures.same
+            ∙ ap (λ (k : ℕ). value (take k low.result.now)) way.assert!if-significant-eq0.is in
+        let step = Exact.block-off at m r n g (value d) ds dt (value Q) pl (value (drop r Q)) (value (take at known.loop-at.q)) _
+            (value w) (value after) (value known.args.work.old) old.0 b
+            (value-split d m low-d.fits) (Exact.ends d at m n ends-m) Q-is (value-split Q r Q-fits) (Exact.ends Q at r n ends-r)
+            (omega (taken, ap (λ (t : ℕ). b * t) weight)) found' kept in
+        (omega,
+          (λ _. ap₂ (λ (k : ℕ) (l : List ℕ). value (take k l)) next way.work-is ∙ zeros),
+          (old.0 + b + dt * g + value (drop r Q), value after, (λ _. ap value (sym way.work-is)), (λ end. absurd omega), step))
+    | inr way ↦
+        let place : at + s ≡ n = omega in
+        let all : take e w ≡ w = native.List.take_of_length-le w omega in
+        let wp-is : wp ≡ value (drop at w) = ap value (piece.picks ∙ ap (drop at) all) in
+        let w-is : value w ≡ radix at * wp =
+            omega (value-split w at omega, known.loop-at.invariant.1 known.loop-at-test.is, ap (λ (t : ℕ). radix at * t) wp-is) in
+        let wp-size : length known.checked_subslice.result.now ≡ s =
+            omega (ap length piece.picks, length-drop at (take e w), length-take_of_le e w piece.fits.1) in
+        let small : wp < radix s = omega (value-bound known.checked_subslice.result.now (Limbs_of _ known.checked_subslice.range-items), ap radix wp-size) in
+        let there : s + (block - s) ≡ block = omega in
+        let o = known.inverse-v.ensures.inverse in
+        let inverse : value V * value d ≡ 1 + o.0 * (radix s * radix (block - s)) =
+            o.1 ∙ ap (λ (t : ℕ). 1 + o.0 * t) (sym (ap radix there) ∙ radix-add s (block - s)) in
+        let V-size : s ≤ length V = omega (known.inverse-v.ensures.length) in
+        let last = Exact.last-block at s n wp (value V) vl (value (drop s V)) (value d) g (value (drop s P)) o.0 (radix (block - s))
+            (value known.args.work.old) old.0 (value (take at known.loop-at.q)) _ place small (value-split V s V-size) inverse
+            (sym P-is ∙ value-split P s P-size) found' (omega (kept, w-is)) in
+        (omega, (λ less. absurd omega), (last.0, 0, (λ less. absurd omega), (λ _. refl), omega (last.1)))
+    ]
+
+pub exact-blockwise-returns-clause-quotient {𝓁} : needs.exact-blockwise-returns-clause-quotient-goal {𝓁}
+exact-blockwise-returns-clause-quotient known =
+    let old = known.loop-at.invariant.2 in
+    let end : known.loop-at.at ≡ known.len-n.result = omega in
+    let all = ap value known.end-q ∙ sym (Loops.whole known.loop-at.q known.loop-at.at omega) in
+    (old.0, omega (old.4, old.3 end, ap (λ (t : ℕ). t * value known.args.d.now) all, ap (λ (k : ℕ). old.0 * radix k) known.len-n.ensures.value))
+
+pub exact-divide-returns-clause-exact {𝓁} : needs.exact-divide-returns-clause-exact-goal {𝓁}
+exact-divide-returns-clause-exact known = λ k same.
+    let a = known.args.a.now in
+    let d = known.args.d.now in
+    let n = known.n.result in
+    let m = known.min.result in
+    let odd = Exact.is-odd d known.element-d.value known.element-d.is known.assert!if-d-eq1.is in
+    let low-a = known.checked_subslice.ensures in
+    let low-d = known.checked_subslice-d.ensures in
+    let W = value (take n a) in
+    let work-is : value known.to_vec-work.result ≡ W = ap value (equal_clones _ _ known.to_vec-work.ensures.value ∙ low-a.picks) in
+    let dm-is = ap value low-d.picks in
+    let zeros = known.vec!from_zero-q.ensures.len in
+    let found : (length known.if-len-lt600.q ≡ n)
+        × ((over : ℕ) × (value known.if-len-lt600.q * value (take m d) ≡ W + over * radix n)) = elim known.if-len-lt600.branch [
+      inl way ↦
+        let is = way.q-is ∙ sym way.deref_mut.ensures.after in
+        let size : length way.deref_mut.result.old ≡ n = ap length way.deref_mut.ensures.before ∙ zeros in
+        let it = way.schoolbook.ensures.quotient in
+        (omega (ap length is, size),
+          (it.0, ap₂ (λ (x y : ℕ). x * y) (ap value is) (sym dm-is) ∙ it.1
+            ∙ ap₂ (λ (x y : ℕ). x + it.0 * y) (ap value way.deref_mut-then-len-lt600.ensures.before ∙ work-is) (ap radix size)))
+    | inr way ↦
+        let is = way.q-is ∙ sym way.deref_mut-else-len-lt600.ensures.after in
+        let size : length way.deref_mut-else-len-lt600.result.old ≡ n = ap length way.deref_mut-else-len-lt600.ensures.before ∙ zeros in
+        let it = way.blockwise.ensures.quotient in
+        (omega (ap length is, size),
+          (it.0, ap₂ (λ (x y : ℕ). x * y) (ap value is) (sym dm-is) ∙ it.1
+            ∙ ap₂ (λ (x y : ℕ). x + it.0 * y) (ap value way.deref_mut-else-len-lt600-2.ensures.before ∙ work-is) (ap radix size)))
+    ] in
+    let ends : (0 + m ≡ n) ⊎ (length d ≤ m) = grind_qf in
+    let small : value known.if-len-lt600.q < radix n =
+        omega (value-bound known.if-len-lt600.q (Limbs_of _ known.ranges-if-len-lt600.q-facts.1), ap radix found.0) in
+    Exact.exact-quotient n m (value known.if-len-lt600.q) k found.1.0 (value d) (value (take m d)) (value (drop m d)) (value a) W (value (drop n a))
+      odd.0 (length a) (length d) odd.1 (value-split d m low-d.fits) (Exact.ends d 0 m n ends) (value-split a n low-a.fits) found.1.1 small
+      omega (value-bound a (Limbs_of a known.ranges.a-items)) known.requires.top same
+
+pub div_exact-loop-b-preserved {𝓁} : needs.div_exact-loop-b-preserved-goal {𝓁}
+div_exact-loop-b-preserved known =
+    (omega, Exact.zeros-step known.checked_subslice-b.result.now known.loop-b.zeros known.zeros.result known.element-b.value known.zeros.is
+      omega known.element-b.is known.loop-b-test.is known.loop-b.invariant.1)
+
+pub div_exact-returns-then-len-len-clause-exact {𝓁} : needs.div_exact-returns-then-len-len-clause-exact-goal {𝓁}
+div_exact-returns-then-len-len-clause-exact known = λ k same.
+    let s = known.significant.result in
+    let t = known.significant-2.result in
+    let size = length-take_of_le s known.args.a.now known.significant.ensures.bound in
+    let size' = length-take_of_le t known.args.b.now known.significant-2.ensures.bound in
+    let less : s < t = omega (size, size', ap length known.checked_subslice-a.ensures.picks, ap length known.checked_subslice-b.ensures.picks) in
+    ap value known.new.ensures.value
+    ∙ Exact.no-multiple (value known.args.a.now) (value known.args.b.now) k
+        (Parts.shorter-below known.args.a.now s t (value known.args.b.now) known.ranges.a-items
+          known.significant.ensures.bound known.significant.ensures.same less (known.significant-2.ensures.top omega)) same
+
+pub div_exact-divide-requires-clause-top {𝓁} : needs.div_exact-divide-requires-clause-top-goal {𝓁}
+div_exact-divide-requires-clause-top known =
+    let z = known.loop-b.zeros in
+    let t = known.significant-2.result in
+    let b = known.checked_subslice-b.result.now in
+    let low = known.checked_subslice-b-2.ensures in
+    let size : length b ≡ t = ap length known.checked_subslice-b.ensures.picks ∙ length-take_of_le t known.args.b.now known.significant-2.ensures.bound in
+    let b-is : value b ≡ value known.args.b.now = ap value known.checked_subslice-b.ensures.picks ∙ known.significant-2.ensures.same in
+    Exact.top-off z (length known.checked_subslice-b-2.result.now) (value known.args.b.now) (value known.checked_subslice-b-2.result.now) t
+      (omega (size, ap length low.picks, length-drop z b, known.loop-b.invariant.0))
+      (omega (b-is, value-split b z known.loop-b.invariant.0, known.loop-b.invariant.1, ap (λ (l : List ℕ). radix z * value l) low.picks))
+      (known.significant-2.ensures.top omega)
+
+-- The zero limbs come off: what is left of the dividend is as many times what is left of the divisor.
+limbs-off :
+    (a b a' b' a'' b'' : List ℕ) (z k : ℕ) → value a' ≡ value a → value b' ≡ value b → z ≤ length a' → z ≤ length b' → value (take z b') ≡ 0 →
+    value (take z a') < radix z → a'' ≡ drop z a' → b'' ≡ drop z b' → value a ≡ k * value b → value a'' ≡ k * value b''
+limbs-off a b a' b' a'' b'' z k a-is b-is fits fits' none small a-drop b-drop same =
+    Exact.low-off (value a') (value b') (value (take z a')) (value a'') (value b'') k (radix z) small
+      (omega (value-split a' z fits, ap (λ (l : List ℕ). radix z * value l) a-drop))
+      (omega (value-split b' z fits', none, ap (λ (l : List ℕ). radix z * value l) b-drop))
+      (a-is ∙ same ∙ ap (λ (t : ℕ). k * t) (sym b-is))
+
+pub div_exact-returns-then-bits-eq0-clause-exact {𝓁} : needs.div_exact-returns-then-bits-eq0-clause-exact-goal {𝓁}
+div_exact-returns-then-bits-eq0-clause-exact known = λ k same.
+    let z = known.loop-b.zeros in
+    let a' = known.checked_subslice-a.result.now in
+    let low = value-bound (take z a') (Limbs-take z a' (Limbs_of a' known.checked_subslice-a.range-items)) in
+    known.divide.ensures.exact k
+      (limbs-off known.args.a.now known.args.b.now a' known.checked_subslice-b.result.now _ _ z k
+        (ap value known.checked_subslice-a.ensures.picks ∙ known.significant.ensures.same)
+        (ap value known.checked_subslice-b.ensures.picks ∙ known.significant-2.ensures.same)
+        known.checked_subslice-a-2.ensures.fits known.loop-b.invariant.0 known.loop-b.invariant.1
+        (omega (low, ap radix (length-take_of_le z a' known.checked_subslice-a-2.ensures.fits)))
+        known.checked_subslice-a-2.ensures.picks known.checked_subslice-b-2.ensures.picks same)
+
+-- And the zero bits, in the two that are left.
+pub div_exact-returns-then-size-length-clause-exact {𝓁} : needs.div_exact-returns-then-size-length-clause-exact-goal {𝓁}
+div_exact-returns-then-size-length-clause-exact known = λ k same.
+    let z = known.loop-b.zeros in
+    let a' = known.checked_subslice-a.result.now in
+    let low = value-bound (take z a') (Limbs-take z a' (Limbs_of a' known.checked_subslice-a.range-items)) in
+    let limbs = limbs-off known.args.a.now known.args.b.now a' known.checked_subslice-b.result.now
+        known.checked_subslice-a-2.result.now known.checked_subslice-b-2.result.now z k
+        (ap value known.checked_subslice-a.ensures.picks ∙ known.significant.ensures.same)
+        (ap value known.checked_subslice-b.ensures.picks ∙ known.significant-2.ensures.same)
+        known.checked_subslice-a-2.ensures.fits known.loop-b.invariant.0 known.loop-b.invariant.1
+        (omega (low, ap radix (length-take_of_le z a' known.checked_subslice-a-2.ensures.fits)))
+        known.checked_subslice-a-2.ensures.picks known.checked_subslice-b-2.ensures.picks same in
+    let p = 2 ^ known.trailing_zeros-bits.result in
+    let rest = known.deref-2.result.now in
+    let odd = known.deref.result.now in
+    let rest-is = ap value (known.deref-2.ensures.value ∙ sym known.deref_mut-2.ensures.after) in
+    let odd-is = ap value (known.deref.ensures.value ∙ sym known.deref_mut.ensures.after) in
+    let bits = Exact.low-off _ _ known.shr.result (value rest) (value odd) k p known.shr.ensures.quotient.1
+        (omega (known.shr.ensures.quotient.0, ap (λ (t : ℕ). p * t) rest-is))
+        (omega (known.shr-out.ensures.quotient.0, known.assert!if-out-eq0.is, ap (λ (t : ℕ). p * t) odd-is)) limbs in
+    ap value known.new-then-size-length.ensures.value
+    ∙ Exact.no-multiple (value rest) (value odd) k
+        (Parts.shorter-below rest known.significant-size.result known.significant-length.result (value odd) known.deref-2.range-items
+          known.significant-size.ensures.bound known.significant-size.ensures.same known.if-size-length.is
+          (known.significant-length.ensures.top omega)) bits
+
+pub div_exact-returns-clause-exact {𝓁} : needs.div_exact-returns-clause-exact-goal {𝓁}
+div_exact-returns-clause-exact known = λ k same.
+    let z = known.loop-b.zeros in
+    let a' = known.checked_subslice-a.result.now in
+    let low = value-bound (take z a') (Limbs-take z a' (Limbs_of a' known.checked_subslice-a.range-items)) in
+    let limbs = limbs-off known.args.a.now known.args.b.now a' known.checked_subslice-b.result.now
+        known.checked_subslice-a-2.result.now known.checked_subslice-b-2.result.now z k
+        (ap value known.checked_subslice-a.ensures.picks ∙ known.significant.ensures.same)
+        (ap value known.checked_subslice-b.ensures.picks ∙ known.significant-2.ensures.same)
+        known.checked_subslice-a-2.ensures.fits known.loop-b.invariant.0 known.loop-b.invariant.1
+        (omega (low, ap radix (length-take_of_le z a' known.checked_subslice-a-2.ensures.fits)))
+        known.checked_subslice-a-2.ensures.picks known.checked_subslice-b-2.ensures.picks same in
+    let p = 2 ^ known.trailing_zeros-bits.result in
+    let size = known.significant-size.result in
+    let length' = known.significant-length.result in
+    let rest = known.deref-2.result.now in
+    let odd = known.deref.result.now in
+    let rest-is = ap value (known.deref-2.ensures.value ∙ sym known.deref_mut-2.ensures.after) in
+    let odd-is = ap value (known.deref.ensures.value ∙ sym known.deref_mut.ensures.after) in
+    let bits = Exact.low-off _ _ known.shr.result (value rest) (value odd) k p known.shr.ensures.quotient.1
+        (omega (known.shr.ensures.quotient.0, ap (λ (t : ℕ). p * t) rest-is))
+        (omega (known.shr-out.ensures.quotient.0, known.assert!if-out-eq0.is, ap (λ (t : ℕ). p * t) odd-is)) limbs in
+    let rest' : value known.checked_subslice.result.now ≡ value rest =
+        ap value (known.checked_subslice.ensures.picks ∙ ap (take size) (known.deref-3.ensures.value ∙ sym known.deref-2.ensures.value))
+        ∙ known.significant-size.ensures.same in
+    let odd' : value known.checked_subslice-2.result.now ≡ value odd =
+        ap value (known.checked_subslice-2.ensures.picks ∙ ap (take length') (known.deref-4.ensures.value ∙ sym known.deref.ensures.value))
+        ∙ known.significant-length.ensures.same in
+    known.divide-2.ensures.exact k (rest' ∙ bits ∙ ap (λ (t : ℕ). k * t) (sym odd'))

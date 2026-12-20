@@ -8,14 +8,18 @@
 //! An `asm fn` is a loop, and x86-64 machine code from `specs/Code.antt` that a proved build runs in its
 //! place. `specs/Machine/` proves that the code meets the same contract. AnTT has checked those proofs.
 //!
-//! `bazel build //limbs` passes, so each function meets its contract. `compare` has none on its result yet.
+//! `bazel build //limbs` passes, so each function meets its contract.
 
 #![targets("x86_64-linux")]
 #![total]
 
 use core::cmp::Ordering;
 
-ghost { from Rattle.bigspec.specs use Adds, AddsScaled, AddsTo, Multiplies, Scales, ShiftsRight, Squares, Subtracts, SubtractsFrom, SubtractsScaled, value };
+ghost { from Rattle.bigspec.specs use Adds, AddsScaled, AddsTo, Multiplies, Scales, ShiftsRight, Squares, Subtracts, SubtractsFrom, SubtractsScaled, radix, value };
+ghost { from native.List use take };
+ghost { from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less };
+
+pub mod exact;
 ghost { use Rattle.limbs.specs.Code as Code };
 
 /// `r = a + b`. Returns the carry, which is 0 or 1.
@@ -263,9 +267,12 @@ pub fn shr_assign(r: &mut [u64], count: u32) -> u64
     carry >> (64 - count)
 }
 
-/// Which of two numbers of one length is the larger. `Claims.Compares` is what this is to meet.
+/// Which of two numbers of one length is the larger.
 pub fn compare(a: &[u64], b: &[u64]) -> Ordering
     requires lengths { length a.now ≡ length b.now }
+    ensures less { result ≡ Less → value a.now < value b.now }
+    ensures equal { result ≡ Equal → value a.now ≡ value b.now }
+    ensures greater { result ≡ Greater → value b.now < value a.now }
 {
     let mut i = a.len();
     'limbs: while i > 0 {
@@ -283,6 +290,8 @@ pub fn compare(a: &[u64], b: &[u64]) -> Ordering
 /// How many limbs are left without the zero limbs on top.
 pub fn significant(a: &[u64]) -> usize
     ensures bound { result ≤ length a.now }
+    ensures same { value (take result a.now) ≡ value a.now }
+    ensures top { 0 < result → radix result ≤ 2 ^ 64 * value a.now }
 {
     let mut length = a.len();
     'limbs: while length > 0 && a[length - 1] == 0 {

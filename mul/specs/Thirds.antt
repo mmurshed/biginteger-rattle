@@ -1,0 +1,133 @@
+-- What Toom-3 puts together, and its exact division by 3.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use radix-add, value-split, value-take-set, value-take-suc
+from Rattle.bigspec.specs.Number use radix, value
+from native.List use drop, get_or, length, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- The division by 3
+
+-- The product with the inverse of 3 is the limb's third modulo 2^64, whatever the limb is.
+pub third :
+    (limb quotient k low high : ℕ) → limb < 2 ^ 64 → low < 2 ^ 64 →
+    limb * 12297829382473034411 ≡ quotient + 2 ^ 64 * k → low + 2 ^ 64 * high ≡ quotient * 3 + 0 →
+    quotient * 3 ≡ limb + 2 ^ 64 * high
+third limb quotient k low high hl hw inverse back = omega
+
+pub third-step :
+    (old r : List ℕ) (i x limb quotient borrow under high : ℕ) → i < length r → length r ≡ length old →
+    get_or old i 0 ≡ x → limb + borrow ≡ x + under * 2 ^ 64 → quotient * 3 ≡ limb + 2 ^ 64 * high →
+    3 * value (take i r) ≡ value (take i old) + borrow * radix i →
+    3 * value (take (suc i) (set r i quotient)) ≡ value (take (suc i) old) + (high + under) * radix (suc i)
+third-step old r i x limb quotient borrow under high inside same is taken by kept =
+    let one : quotient * 3 + borrow ≡ get_or old i 0 + (high + under) * 2 ^ 64 = omega (is, taken, by) in
+    omega (value-take-set r i quotient inside, value-take-suc old i omega, kept, ap (λ (t : ℕ). radix i * t) one)
+
+-- ---- The interpolation
+
+-- The product of the values at -1: `s` is an operand's even part, and `o` its odd one.
+pub at-minus-one :
+    (am sa oa bm sb ob wm : ℕ) (na nb negative : Bool) →
+    am + cond na sa oa ≡ cond na oa sa → bm + cond nb sb ob ≡ cond nb ob sb → wm ≡ am * bm →
+    negative ≡ cond na (cond nb false true) nb →
+    wm + cond negative (sa * sb + oa * ob) (sa * ob + oa * sb) ≡ cond negative (sa * ob + oa * sb) (sa * sb + oa * ob)
+at-minus-one am sa oa bm sb ob wm false false false ha hb hw hn =
+    omega (hw, ap (λ (t : ℕ). t * ob) ha, ap (λ (t : ℕ). oa * t) hb, ap₂ (λ (s t : ℕ). s * t) ha hb)
+at-minus-one am sa oa bm sb ob wm true true false ha hb hw hn =
+    omega (hw, ap (λ (t : ℕ). t * sb) ha, ap (λ (t : ℕ). sa * t) hb, ap₂ (λ (s t : ℕ). s * t) ha hb)
+at-minus-one am sa oa bm sb ob wm false true true ha hb hw hn =
+    omega (hw, ap (λ (t : ℕ). t * sb) ha, ap (λ (t : ℕ). oa * t) hb, ap₂ (λ (s t : ℕ). s * t) ha hb)
+at-minus-one am sa oa bm sb ob wm true false true ha hb hw hn =
+    omega (hw, ap (λ (t : ℕ). t * ob) ha, ap (λ (t : ℕ). sa * t) hb, ap₂ (λ (s t : ℕ). s * t) ha hb)
+at-minus-one am sa oa bm sb ob wm false false true ha hb hw hn = absurd grind
+at-minus-one am sa oa bm sb ob wm true true true ha hb hw hn = absurd grind
+at-minus-one am sa oa bm sb ob wm false true false ha hb hw hn = absurd grind
+at-minus-one am sa oa bm sb ob wm true false false ha hb hw hn = absurd grind
+
+-- The steps of the sequence, on numbers alone. The names are the code's, with a prime for each new value.
+pub interpolated :
+    (c0 c1 c2 c3 c4 one minus two : ℕ) (negative : Bool) →
+    one ≡ c0 + c1 + c2 + c3 + c4 → two ≡ c0 + 2 * c1 + 4 * c2 + 8 * c3 + 16 * c4 →
+    minus + cond negative (c0 + c2 + c4) (c1 + c3) ≡ cond negative (c1 + c3) (c0 + c2 + c4) →
+    (two' q half' m one' p p' p'' p''' one'' one''' m' : ℕ) →
+    cond negative (two' ≡ two + minus) (two' + minus ≡ two) → 3 * q ≡ two' →
+    cond negative (half' ≡ minus + one) (half' + minus ≡ one) → 2 * m ≡ half' →
+    one' + c0 ≡ one → p + one' ≡ q → 2 * p' ≡ p → p'' + c4 ≡ p' → p''' + c4 ≡ p'' →
+    one'' + m ≡ one' → one''' + c4 ≡ one'' → m' + p''' ≡ m →
+    (m' ≡ c1) × (one''' ≡ c2) × (p''' ≡ c3)
+interpolated c0 c1 c2 c3 c4 one minus two true h1 h2 hm two' q half' m one' p p' p'' p''' one'' one''' m'
+    a b c d e f g h i j k l = (omega, omega, omega)
+interpolated c0 c1 c2 c3 c4 one minus two false h1 h2 hm two' q half' m one' p p' p'' p''' one'' one''' m'
+    a b c d e f g h i j k l = (omega, omega, omega)
+
+-- The five coefficients at their places.
+pub placed :
+    (a0 a1 a2 b0 b1 b2 x r : ℕ) →
+    r ≡ a0 * b0 + x * x * (x * x * (a2 * b2)) + x * (a0 * b1 + a1 * b0) + x * x * (a0 * b2 + a1 * b1 + a2 * b0)
+        + x * x * x * (a1 * b2 + a2 * b1) →
+    r ≡ (a0 + x * (a1 + x * a2)) * (b0 + x * (b1 + x * b2))
+placed a0 a1 a2 b0 b1 b2 x r h = omega
+
+-- The values at 1 and at 2 in terms of the coefficients, from those of the operands.
+pub at-one :
+    (a0 a1 a2 b0 b1 b2 a b w low high : ℕ) →
+    a ≡ a0 + a1 + a2 → b ≡ b0 + b1 + b2 → w ≡ a * b → low ≡ a0 * b0 → high ≡ a2 * b2 →
+    w ≡ low + (a0 * b1 + a1 * b0) + (a0 * b2 + a1 * b1 + a2 * b0) + (a1 * b2 + a2 * b1) + high
+at-one a0 a1 a2 b0 b1 b2 a b w low high ha hb hw hl hh =
+    hw ∙ ap₂ (λ (x y : ℕ). x * y) ha hb ∙ omega (hl, hh)
+
+pub at-two :
+    (a0 a1 a2 b0 b1 b2 a b w low high : ℕ) →
+    a ≡ a0 + 2 * a1 + 4 * a2 → b ≡ b0 + 2 * b1 + 4 * b2 → w ≡ a * b → low ≡ a0 * b0 → high ≡ a2 * b2 →
+    w ≡ low + 2 * (a0 * b1 + a1 * b0) + 4 * (a0 * b2 + a1 * b1 + a2 * b0) + 8 * (a1 * b2 + a2 * b1) + 16 * high
+at-two a0 a1 a2 b0 b1 b2 a b w low high ha hb hw hl hh =
+    hw ∙ ap₂ (λ (x y : ℕ). x * y) ha hb ∙ omega (hl, hh)
+
+pub at-minus :
+    (a0 a1 a2 b0 b1 b2 a b w low high : ℕ) (na nb negative : Bool) →
+    a + cond na (a0 + a2) a1 ≡ cond na a1 (a0 + a2) → b + cond nb (b0 + b2) b1 ≡ cond nb b1 (b0 + b2) →
+    w ≡ a * b → negative ≡ cond na (cond nb false true) nb → low ≡ a0 * b0 → high ≡ a2 * b2 →
+    w + cond negative (low + (a0 * b2 + a1 * b1 + a2 * b0) + high) ((a0 * b1 + a1 * b0) + (a1 * b2 + a2 * b1))
+        ≡ cond negative ((a0 * b1 + a1 * b0) + (a1 * b2 + a2 * b1)) (low + (a0 * b2 + a1 * b1 + a2 * b0) + high)
+at-minus a0 a1 a2 b0 b1 b2 a b w low high na nb negative ha hb hw hn hl hh =
+    let found = at-minus-one a (a0 + a2) a1 b (b0 + b2) b1 w na nb negative ha hb hw hn in
+    let even : low + (a0 * b2 + a1 * b1 + a2 * b0) + high ≡ (a0 + a2) * (b0 + b2) + a1 * b1 = omega (hl, hh) in
+    let odd : (a0 * b1 + a1 * b0) + (a1 * b2 + a2 * b1) ≡ (a0 + a2) * b1 + a1 * (b0 + b2) = omega in
+    rw (even, odd) found
+
+-- An operand from its thirds.
+pub thirds :
+    (a rest a0 a1 a2 : List ℕ) (k : ℕ) → k ≤ length a → k ≤ length rest →
+    a0 ≡ take k a → rest ≡ drop k a → a1 ≡ take k rest → a2 ≡ drop k rest →
+    value a ≡ value a0 + radix k * (value a1 + radix k * value a2)
+thirds a rest a0 a1 a2 k fits fits' h0 hr h1 h2 =
+    value-split a k fits
+    ∙ ap₂ (λ (x y : List ℕ). value x + radix k * value y) (sym h0) (sym hr)
+    ∙ ap (λ (t : ℕ). value a0 + radix k * t)
+        (value-split rest k fits' ∙ ap₂ (λ (x y : List ℕ). value x + radix k * value y) (sym h1) (sym h2))
+
+-- All five coefficients at their places, as the code adds them.
+pub assembled :
+    (a0 a1 a2 b0 b1 b2 k low high middle upper kept r1 r2 r3 c1 c2 c3 : ℕ) →
+    low ≡ a0 * b0 → high ≡ a2 * b2 → middle ≡ 0 →
+    kept ≡ low + radix (2 * k) * upper → upper ≡ middle + radix (2 * k) * high →
+    c1 ≡ a0 * b1 + a1 * b0 → c2 ≡ a0 * b2 + a1 * b1 + a2 * b0 → c3 ≡ a1 * b2 + a2 * b1 →
+    r1 ≡ kept + radix k * c1 → r2 ≡ r1 + radix (2 * k) * c2 → r3 ≡ r2 + radix (3 * k) * c3 →
+    r3 ≡ (a0 + radix k * (a1 + radix k * a2)) * (b0 + radix k * (b1 + radix k * b2))
+assembled a0 a1 a2 b0 b1 b2 k low high middle upper kept r1 r2 r3 c1 c2 c3 hl hh hm hk hu h1 h2 h3 e1 e2 e3 =
+    let two : radix (2 * k) ≡ radix k * radix k = ap radix omega ∙ radix-add k k in
+    let three : radix (3 * k) ≡ radix k * radix k * radix k =
+        ap radix omega ∙ radix-add (2 * k) k ∙ ap (λ (t : ℕ). t * radix k) two in
+    let top : upper ≡ radix k * radix k * (a2 * b2) =
+        hu ∙ ap₂ (λ (x y : ℕ). x + y) hm (ap₂ (λ (x y : ℕ). x * y) two hh) ∙ omega in
+    let base : kept ≡ a0 * b0 + radix k * radix k * (radix k * radix k * (a2 * b2)) =
+        hk ∙ ap₂ (λ (x y : ℕ). x + y) hl (ap₂ (λ (x y : ℕ). x * y) two top) in
+    placed a0 a1 a2 b0 b1 b2 (radix k) r3
+        (e3 ∙ ap₂ (λ (x y : ℕ). x + y)
+            (e2 ∙ ap₂ (λ (x y : ℕ). x + y)
+                (e1 ∙ ap₂ (λ (x y : ℕ). x + radix k * y) base h1)
+                (ap₂ (λ (x y : ℕ). x * y) two h2))
+            (ap₂ (λ (x y : ℕ). x * y) three h3))

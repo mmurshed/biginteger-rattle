@@ -3,7 +3,7 @@
 -- A goal gives an element as `get_elem? xs i ≡ some x` and the next index as an equation, so these take both so.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.bigspec.specs.Laws use value-take-set
+from Rattle.bigspec.specs.Laws use value-take-set, value-take-suc
 from Rattle.bigspec.specs.Number use radix, value
 from Rattle.limbs.specs.Steps use
     add-step-flags, addmul-step, flag-weight, mul-step, sub-step-flags, submul-step, tail-head, tail-step
@@ -252,3 +252,14 @@ pub copy-done :
     (a r s : List ℕ) (i : ℕ) → s ≡ r → length r ≤ i → length a ≤ i → take i r ≡ take i a → s ≡ a
 copy-done a r s i end high la kept =
     end ∙ sym (take_of_length-le r high) ∙ kept ∙ take_of_length-le a la
+
+-- ---- `significant`
+
+-- A prefix whose last limb is zero stands for the same number without it. `j` is `i - 1`.
+pub zero-on-top :
+    (a : List ℕ) (i j x : ℕ) → suc j ≡ i → i ≤ length a → x ≡ 0 → get_elem? a j ≡ some x →
+    value (take j a) ≡ value (take i a)
+zero-on-top a i j x next fits none read =
+    let limb : get_or a j 0 ≡ 0 = element a j x read ∙ none in
+    let grown = value-take-suc a j omega in
+    sym (ap (λ (n : ℕ). value (take n a)) (sym next) ∙ grown ∙ omega (ap (λ (t : ℕ). radix j * t) limb))

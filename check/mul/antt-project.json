@@ -1,0 +1,20 @@
+{
+  "name": "MulCheck",
+  "mounts": {
+    "Rattle.mul.specs": ".",
+    "Rattle.bigspec.specs": "../bigspec",
+    "RattleIntegers": "../../.toolchain/rattle/rattle/logic/semantics/integers",
+    "std": "../../.toolchain/rattle/antt/lib",
+    "native": "../../.toolchain/rattle/antt/lib/native",
+    "RattleFloats": "../../.toolchain/rattle/rattle/logic/floats",
+    "RattleIeee": "../../.toolchain/rattle/rattle/logic/semantics/ieee",
+    "RattleSep": "../../.toolchain/rattle/rattle/logic/sep",
+    "RattleTriples": "../../.toolchain/rattle/rattle/logic/triples",
+    "reals": "../../.toolchain/rattle/antt/lib/reals"
+  },
+  "native-extensions": [
+    "nat",
+    "char",
+    "string"
+  ]
+}

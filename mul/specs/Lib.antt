@@ -1,0 +1,8 @@
+-- The laws that the proofs of the products cite. None cites a goal of a function.
+pub mod Parts
+pub mod Thirds
+pub mod Field
+pub mod Residues
+pub mod Polys
+pub mod Levels
+pub mod Values

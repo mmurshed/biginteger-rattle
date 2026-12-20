@@ -6,7 +6,9 @@
 
 #![dialect(Rust)]
 
-use limbs::{copy, decrement, increment, sub_assign, submul_1};
+use limbs::{copy, decrement, increment, significant, sub_assign, submul_1};
+
+ghost { from Rattle.bigspec.specs use DividesExactly, radix, value };
 
 /// With a shorter divisor or quotient than this, the quotient comes a limb at a time.
 const BLOCK_THRESHOLD: usize = 600;
@@ -23,8 +25,16 @@ fn inverse_limb(d: u64) -> u64 {
     inverse
 }
 
-/// `q = work / d` modulo the length of `q`, a limb at a time. `work` is as long as `q` and is used up.
-fn schoolbook(q: &mut [u64], work: &mut [u64], d: &[u64]) {
+/// `q = work / d` modulo the length of `q`, a limb at a time. `work` is as long as `q` and is used up, and
+/// `d` is no longer.
+///
+/// That nothing is left of `work` shows that each limb of the quotient was right.
+fn schoolbook(q: &mut [u64], work: &mut [u64], d: &[u64])
+    ensures quotient {
+        (over : ℕ) × (value q.new * value d.now ≡ value work.old + over * radix (length q.old))
+    }
+{
+    assert!(work.len() == q.len() && d.len() <= q.len());
     let n = q.len();
     let inverse = inverse_limb(d[0]);
     let mut i = 0;
@@ -36,28 +46,42 @@ fn schoolbook(q: &mut [u64], work: &mut [u64], d: &[u64]) {
         decrement(&mut work[i + size..], borrow);
         i += 1;
     }
+    assert!(significant(work) == 0);
 }
 
-/// The inverse of an odd number modulo `n` limbs, by Newton's step.
+/// `r = -a`, modulo their length.
+fn negate(r: &mut [u64], a: &[u64])
+    requires lengths { length a.now ≡ length r.old }
+    ensures negated { (over : ℕ) × (value r.new + value a.now ≡ over * radix (length r.old)) }
+{
+    let mut i = 0;
+    while i < r.len() {
+        r[i] = !a[i];
+        i += 1;
+    }
+    // Every bit turned and one more is the number with its sign turned.
+    increment(r, 1);
+}
+
+/// The inverse of an odd number modulo `n` limbs, where it has at least `n`, by Newton's step.
 ///
 /// Where `v` is right in `have` limbs, `d · v` is 1 there with some `h` above, and the next limbs of
 /// the inverse are those of `-v · h`.
-fn inverse(d: &[u64], n: usize) -> Vec<u64> {
+fn inverse(d: &[u64], n: usize) -> Vec<u64>
+    ensures length { length result ≡ n }
+    ensures inverse { (over : ℕ) × (value result * value d.now ≡ 1 + over * radix n) }
+{
+    assert!(d.len() >= n);
     let mut v = vec![0; n];
     v[0] = inverse_limb(d[0]);
+    assert!(v[0].wrapping_mul(d[0]) == 1);
     let mut have = 1;
     while have < n {
         let next = (2 * have).min(n);
-        let mut error = mul::mul(&d[..d.len().min(next)], &v[..have]);
-        error.resize(next.max(error.len()), 0);
+        let error = mul::mul(&d[..next], &v[..have]);
+        assert!(error[0] == 1 && significant(&error[1..have]) == 0);
         let product = mul::mul(&v[..next - have], &error[have..next]);
-        let mut i = 0;
-        while i < next - have {
-            v[have + i] = !product[i];
-            i += 1;
-        }
-        // Every bit turned and one more is the number with its sign turned.
-        increment(&mut v[have..next], 1);
+        negate(&mut v[have..next], &product[..next - have]);
         have = next;
     }
     v
@@ -65,8 +89,13 @@ fn inverse(d: &[u64], n: usize) -> Vec<u64> {
 
 /// `schoolbook`, a block of limbs at a time: each block of the quotient is one product with the
 /// inverse, and one product with the divisor takes it off what is left.
-fn blockwise(q: &mut [u64], work: &mut [u64], d: &[u64]) {
+fn blockwise(q: &mut [u64], work: &mut [u64], d: &[u64])
+    ensures quotient {
+        (over : ℕ) × (value q.new * value d.now ≡ value work.old + over * radix (length q.old))
+    }
+{
     let n = q.len();
+    assert!(work.len() == n);
     // Half of a short quotient, so that the inverse is of half its length.
     let block = d.len().min((n + 1) / 2);
     let v = inverse(d, block);
@@ -79,6 +108,7 @@ fn blockwise(q: &mut [u64], work: &mut [u64], d: &[u64]) {
             let product = mul::mul(&q[at..at + size], &d[..d.len().min(n - at)]);
             let reach = (n - at).min(product.len());
             sub_assign(&mut work[at..], &product[..reach]);
+            assert!(significant(&work[..at + size]) == 0);
         }
         at += size;
     }
@@ -86,7 +116,11 @@ fn blockwise(q: &mut [u64], work: &mut [u64], d: &[u64]) {
 
 /// The quotient of `a` by an odd `d` that divides it, where neither has a zero limb on top and `a` is
 /// no shorter than `d`.
-pub(crate) fn divide(a: &[u64], d: &[u64]) -> Vec<u64> {
+pub(crate) fn divide(a: &[u64], d: &[u64]) -> Vec<u64>
+    requires top { radix (length d.now) ≤ 2 ^ 64 * value d.now }
+    ensures exact { DividesExactly a.now d.now result }
+{
+    assert!(d[0] & 1 == 1);
     let n = a.len() - d.len() + 1;
     let mut q = vec![0; n];
     let mut work = a[..n].to_vec();

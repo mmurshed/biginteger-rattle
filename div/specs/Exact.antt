@@ -1,0 +1,282 @@
+-- Division from the lowest limb up, where every number counts modulo a power of the limb.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use radix-add, radix-pos, radix-pow, value-append, value-split, value-take-set, value-take-suc
+from Rattle.bigspec.specs.Number use radix, value
+from Rattle.div.specs.Parts use cancelled
+from native.Nat use div-add-mod', mul-le-mul, pow-add
+from Rattle.limbs.specs.Loops use element, whole
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use drop, drop_left, get_elem?, length, length-append, length-drop, length-take_of_le, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+split : (x y : ℕ) → (x ≤ y) ⊎ (y < x)
+split x y = omega
+
+-- A limb's worth that lies at the end of the number, or is nothing.
+pub beyond : (i s n t : ℕ) → (i + s ≡ n) ⊎ (t ≡ 0) → radix i * (radix s * t) ≡ t * radix n
+beyond i s n t (inl end) = omega (ap (λ (w : ℕ). w * t) (sym (radix-add i s) ∙ ap radix end))
+beyond i s n t (inr none) =
+    omega (ap (λ (x : ℕ). radix i * (radix s * x)) none, ap (λ (x : ℕ). x * radix n) none)
+
+-- One limb of the quotient, `x` at place `i`. The divisor is `ds` and `dt` above its first `s` limbs.
+pub limb-off :
+    (i s n x d ds dt t t' w0 w1 w2 start over borrow c : ℕ) → d ≡ ds + radix s * dt → (i + s ≡ n) ⊎ (dt ≡ 0) →
+    w1 + radix i * (ds * x) ≡ w0 + radix i * (borrow * radix s) →
+    w2 + radix (i + s) * borrow ≡ w1 + c * radix n →
+    t' ≡ t + radix i * x → t * d + w0 ≡ start + over * radix n →
+    t' * d + w2 ≡ start + (over + c + dt * x) * radix n
+limb-off i s n x d ds dt t t' w0 w1 w2 start over borrow c parts end first second more kept =
+    let top : radix i * (radix s * (dt * x)) ≡ dt * x * radix n = beyond i s n (dt * x) (elim end [ inl here ↦ inl here | inr none ↦ inr (omega (ap (λ (u : ℕ). u * x) none)) ]) in
+    omega (first, second, kept, top, ap (λ (u : ℕ). u * d) more, ap (λ (u : ℕ). radix i * x * u) parts,
+      ap (λ (u : ℕ). u * borrow) (radix-add i s))
+
+-- One block of the quotient, `g` at place `at`, whose product has `pt` above its first `r` limbs.
+pub block-off :
+    (i s r n g d ds dt p pl pt t t' w0 w1 start over b : ℕ) → d ≡ ds + radix s * dt → (i + s ≡ n) ⊎ (dt ≡ 0) →
+    p ≡ g * ds → p ≡ pl + radix r * pt → (i + r ≡ n) ⊎ (pt ≡ 0) →
+    w1 + radix i * pl ≡ w0 + b * radix n →
+    t' ≡ t + radix i * g → t * d + w0 ≡ start + over * radix n →
+    t' * d + w1 ≡ start + (over + b + dt * g + pt) * radix n
+block-off i s r n g d ds dt p pl pt t t' w0 w1 start over b parts end product parts' end' taken more kept =
+    let top : radix i * (radix s * (dt * g)) ≡ dt * g * radix n =
+        beyond i s n (dt * g) (elim end [ inl here ↦ inl here | inr none ↦ inr (omega (ap (λ (u : ℕ). u * g) none)) ]) in
+    let top' : radix i * (radix r * pt) ≡ pt * radix n = beyond i r n pt end' in
+    omega (taken, kept, top, top', ap (λ (u : ℕ). u * d) more, ap (λ (u : ℕ). radix i * g * u) parts,
+      ap (λ (u : ℕ). radix i * u) product, ap (λ (u : ℕ). radix i * u) parts')
+
+-- Equal but for multiples of `m`, where `x` is too small for the multiples to be more on its side.
+pub over-by : (x y a c m : ℕ) → x < m → y + a * m ≡ x + c * m → (k : ℕ) × (y ≡ x + k * m)
+over-by x y a c m small same = elim (split a c) [
+      inl order ↦ (c - a, let whole : (c - a) + a ≡ c = omega in omega (same, ap (λ (t : ℕ). t * m) whole))
+    | inr order ↦ absurd (omega (mul-le-mul {n₁ = suc c} {m₁ = m} {n₂ = a} {m₂ = m} order omega, same, small))
+    ]
+
+-- The last block: `w` is all that is left, at place `i`, and `v` an inverse of the divisor.
+pub last-block :
+    (i s n w v vl vh d g ph o more start over t t' : ℕ) → i + s ≡ n → w < radix s →
+    v ≡ vl + radix s * vh → v * d ≡ 1 + o * (radix s * more) → w * vl ≡ g + radix s * ph →
+    t' ≡ t + radix i * g → t * d + radix i * w ≡ start + over * radix n →
+    (k : ℕ) × (t' * d ≡ start + k * radix n)
+last-block i s n w v vl vh d g ph o more start over t t' place small parts inverse product step kept =
+    let same : g * d + (ph * d + w * vh * d) * radix s ≡ w + (w * o * more) * radix s =
+        omega (ap (λ (u : ℕ). u * d) product, ap (λ (u : ℕ). w * u) inverse, ap (λ (u : ℕ). w * d * u) parts) in
+    let found = over-by w (g * d) (ph * d + w * vh * d) (w * o * more) (radix s) small same in
+    let k = found.0 in
+    let weight : radix n ≡ radix i * radix s = ap radix (sym place) ∙ radix-add i s in
+    (over + k, omega (kept, ap (λ (u : ℕ). u * d) step, ap (λ (u : ℕ). radix i * u) found.1, ap (λ (u : ℕ). k * u) weight))
+
+-- A multiple of `m` with a multiple taken off is one.
+pub less-multiple : (x a c m : ℕ) → 0 < m → x + a * m ≡ c * m → (k : ℕ) × (x ≡ k * m)
+less-multiple x a c m positive same = elim (split a c) [
+      inl order ↦ (c - a, let whole : (c - a) + a ≡ c = omega in omega (same, ap (λ (t : ℕ). t * m) whole))
+    | inr order ↦ absurd (omega (mul-le-mul {n₁ = suc c} {m₁ = m} {n₂ = a} {m₂ = m} order omega, same))
+    ]
+
+-- Newton's step. `v` is an inverse in `have` limbs, whose product with the divisor's first `have + m` is
+-- `1 + x^have · (h + x^m · e)`, and `n` is `-v · h` in `m` limbs.
+pub newton-step :
+    (have m more v vl vh d dl dt h e n pl ph c v' : ℕ) → have ≡ m + more → v ≡ vl + radix m * vh →
+    d ≡ dl + radix (have + m) * dt → dl * v ≡ 1 + radix have * (h + radix m * e) →
+    vl * h ≡ pl + radix m * ph → n + pl ≡ c * radix m → v' ≡ v + radix have * n →
+    (k : ℕ) × (v' * d ≡ 1 + k * radix (have + m))
+newton-step have m more v vl vh d dl dt h e n pl ph c v' size low parts product below negated next =
+    let x = radix m in
+    let y = radix more in
+    let wide : radix have ≡ x * y = ap radix size ∙ radix-add m more in
+    let all : radix (have + m) ≡ radix have * x = radix-add have m in
+    let z = h + x * e + x * (v * dt) in
+    let whole : v * d ≡ 1 + radix have * z =
+        omega (product, ap (λ (u : ℕ). v * u) parts, ap (λ (u : ℕ). u * (v * dt)) all) in
+    let same : (n * d + h) + (y * z * h + ph * d * 0) * x ≡ (n * d + h) + (y * z * h) * x = omega in
+    let turned : (n * d + h) + (y * z * h) * x ≡ (c * d + ph * d + vh * h * d) * x =
+        omega (ap (λ (u : ℕ). u * d) negated, ap (λ (u : ℕ). u * d) below, ap (λ (u : ℕ). h * u) whole,
+          ap (λ (u : ℕ). u * (h * d)) low, ap (λ (u : ℕ). u * (z * h)) wide) in
+    let found = less-multiple (n * d + h) (y * z * h) (c * d + ph * d + vh * h * d) x (radix-pos m) turned in
+    let k = found.0 in
+    (k + e + v * dt, omega (ap (λ (u : ℕ). u * d) next, whole, ap (λ (u : ℕ). radix have * u) found.1,
+      ap (λ (u : ℕ). (k + e + v * dt) * u) all))
+
+-- ---- An odd divisor comes off both sides
+
+power : (n : ℕ) → 0 < 2 ^ n
+power zero = omega
+power (suc n) = omega (power n, pow-add 2 n 1)
+
+odd-divides : (m y c d h : ℕ) → d ≡ 2 * h + 1 → y * d ≡ c * 2 ^ m → (k : ℕ) × (y ≡ k * 2 ^ m)
+odd-divides zero y c d h odd same = (y, omega)
+odd-divides (suc m) y c d h odd same =
+    let double : 2 ^ suc m ≡ 2 * 2 ^ m = omega (pow-add 2 m 1) in
+    let before = odd-divides m y (2 * c) d h odd (omega (same, ap (λ (t : ℕ). c * t) double)) in
+    let k = before.0 in
+    let positive : 0 < 2 ^ m = power m in
+    let twice : k * d ≡ 2 * c =
+        cancelled (k * d) (2 * c) (2 ^ m) positive
+          (omega (same, ap (λ (t : ℕ). c * t) double, ap (λ (t : ℕ). t * d) before.1)) in
+    let half : k ≡ 2 * (c - k * h) = omega (twice, ap (λ (t : ℕ). k * t) odd) in
+    (c - k * h, before.1 ∙ omega (ap (λ (t : ℕ). t * 2 ^ m) half, ap (λ (t : ℕ). (c - k * h) * t) double))
+
+none-left : (n y c d h : ℕ) → d ≡ 2 * h + 1 → y < radix n → y * d ≡ c * radix n → y ≡ 0
+none-left n y c d h odd small same =
+    let weight = radix-pow n in
+    let found = odd-divides (64 * n) y c d h odd (same ∙ ap (λ (t : ℕ). c * t) weight) in
+    elim (split 1 found.0) [
+      inl more ↦ absurd (omega (mul-le-mul {n₁ = 1} {m₁ = 2 ^ (64 * n)} {n₂ = found.0} {m₂ = 2 ^ (64 * n)} more omega, found.1, small, weight))
+    | inr none ↦ let zero-is : found.0 ≡ 0 = omega in omega (found.1, ap (λ (t : ℕ). t * 2 ^ (64 * n)) zero-is)
+    ]
+
+pub one-quotient :
+    (n q k x y d h : ℕ) → d ≡ 2 * h + 1 → q < radix n → k < radix n → q * d + x * radix n ≡ k * d + y * radix n → q ≡ k
+one-quotient n q k x y d h odd small small' same = elim (split q k) [
+      inl order ↦
+        let whole : (k - q) + q ≡ k = omega in
+        let times = ap (λ (t : ℕ). t * d) whole in
+        let found = less-multiple ((k - q) * d) y x (radix n) (radix-pos n) (omega (same, times)) in
+        omega (none-left n (k - q) found.0 d h odd omega found.1)
+    | inr order ↦
+        let whole : (q - k) + k ≡ q = omega in
+        let times = ap (λ (t : ℕ). t * d) whole in
+        let found = less-multiple ((q - k) * d) x y (radix n) (radix-pos n) (omega (same, times)) in
+        omega (none-left n (q - k) found.0 d h odd omega found.1)
+    ]
+
+-- The quotient has no more limbs than the operands' lengths say.
+pub quotient-size :
+    (a k d la ld n : ℕ) → la + 1 ≡ n + ld → a < radix la → radix ld ≤ 2 ^ 64 * d → a ≡ k * d → k < radix n
+quotient-size a k d la ld n size small top is = elim (split (radix n) k) [
+      inl more ↦
+        let one : radix n * radix ld ≤ k * (2 ^ 64 * d) = mul-le-mul more top in
+        let weight : 2 ^ 64 * radix la ≡ radix n * radix ld =
+            let next : suc la ≡ n + ld = omega in ap radix next ∙ radix-add n ld in
+        absurd (omega (one, weight, small, is))
+    | inr fewer ↦ fewer
+    ]
+
+-- The whole of it: `q · dm` is the dividend's first `n` limbs, modulo those.
+pub exact-quotient :
+    (n m q k over d dm dt a w at h la ld : ℕ) → d ≡ 2 * h + 1 → d ≡ dm + radix m * dt → (0 + m ≡ n) ⊎ (dt ≡ 0) →
+    a ≡ w + radix n * at → q * dm ≡ w + over * radix n → q < radix n →
+    la + 1 ≡ n + ld → a < radix la → radix ld ≤ 2 ^ 64 * d → a ≡ k * d → q ≡ k
+exact-quotient n m q k over d dm dt a w at h la ld odd parts end whole found small size fits top is =
+    let above : radix 0 * (radix m * dt) ≡ dt * radix n = beyond 0 m n dt end in
+    one-quotient n q k at (over + q * dt) d h odd small (quotient-size a k d la ld n size fits top is)
+      (omega (found, whole, is, ap (λ (t : ℕ). q * t) parts, ap (λ (t : ℕ). q * t) above))
+
+-- ---- What comes off both operands before
+
+-- Zero limbs, or zero bits, at the low end: `p` is their weight.
+pub low-off : (a b low a' b' k p : ℕ) → low < p → a ≡ low + p * a' → b ≡ p * b' → a ≡ k * b → a' ≡ k * b'
+low-off a b low a' b' k p small a-is b-is same =
+    let whole : low + a' * p ≡ 0 + (k * b') * p = omega (a-is, same, ap (λ (t : ℕ). k * t) b-is) in
+    elim (split a' (k * b')) [
+      inl order ↦ elim (split (k * b') a') [
+          inl back ↦ omega
+        | inr less ↦ absurd (omega (mul-le-mul {n₁ = suc a'} {m₁ = p} {n₂ = k * b'} {m₂ = p} less omega, whole, small))
+        ]
+    | inr more ↦ absurd (omega (mul-le-mul {n₁ = suc (k * b')} {m₁ = p} {n₂ = a'} {m₂ = p} more omega, whole, small))
+    ]
+
+pub top-off : (z l b b' lb : ℕ) → lb ≡ z + l → b ≡ radix z * b' → radix lb ≤ 2 ^ 64 * b → radix l ≤ 2 ^ 64 * b'
+top-off z l b b' lb size is top = elim (split (radix l) (2 ^ 64 * b')) [
+      inl fine ↦ fine
+    | inr more ↦
+        absurd (omega (mul-le-mul {n₁ = radix z} {m₁ = suc (2 ^ 64 * b')} {n₂ = radix z} {m₂ = radix l} omega more,
+          ap radix size, radix-add z l, top, is, radix-pos z))
+    ]
+
+-- A smaller number is no multiple but zero.
+pub no-multiple : (a b k : ℕ) → a < b → a ≡ k * b → 0 ≡ k
+no-multiple a b k less is = elim (split 1 k) [
+      inl more ↦ absurd (omega (mul-le-mul {n₁ = 1} {m₁ = b} {n₂ = k} {m₂ = b} more omega, is, less))
+    | inr none ↦ omega
+    ]
+
+-- ---- Over the lists
+
+pub negate-step :
+    (r a : List ℕ) (i j x y : ℕ) → j ≡ i + 1 → i < length r → i < length a → get_elem? a i ≡ some x → y + x + 1 ≡ 2 ^ 64 →
+    value (take i r) + value (take i a) + 1 ≡ radix i → value (take j (set r i y)) + value (take j a) + 1 ≡ radix j
+negate-step r a i j x y next inside inside' is all kept =
+    let same : j ≡ suc i = omega in
+    rw same (omega (value-take-set r i y inside, value-take-suc a i inside', kept, ap (λ (t : ℕ). radix i * t) (element a i x is),
+      ap (λ (t : ℕ). radix i * t) all))
+
+pub past : (l : List ℕ) (n : ℕ) → length l ≤ n → value (drop n l) ≡ 0
+past [] zero h = refl
+past [] (suc n) h = refl
+past (x ∷ xs) zero h = absurd omega
+past (x ∷ xs) (suc n) h = past xs n omega
+
+-- The divisor's limbs that count end with the number, or with the divisor.
+pub ends : (d : List ℕ) (i s n : ℕ) → (i + s ≡ n) ⊎ (length d ≤ s) → (i + s ≡ n) ⊎ (value (drop s d) ≡ 0)
+ends d i s n (inl here) = inl here
+ends d i s n (inr all) = inr (past d s all)
+
+take-take : (m n : ℕ) (l : List ℕ) → m ≤ n → take m (take n l) ≡ take m l
+take-take zero n l h = refl
+take-take (suc m) zero l h = absurd omega
+take-take (suc m) (suc n) [] h = refl
+take-take (suc m) (suc n) (x ∷ l) h = ap (λ (t : List ℕ). x ∷ t) (take-take m n l omega)
+
+take-front : (a b : List ℕ) (n : ℕ) → length a ≡ n → take n (a ++ b) ≡ a
+take-front [] b zero h = refl
+take-front [] b (suc n) h = absurd omega
+take-front (x ∷ a) b zero h = absurd omega
+take-front (x ∷ a) b (suc n) h = ap (λ (t : List ℕ). x ∷ t) (take-front a b n omega)
+
+-- `new` is written at `s` up to `e`: the list's first `e` limbs, and the limbs at `s`, after that.
+pub filled :
+    (r new lent : List ℕ) (s e : ℕ) → s ≤ e → e ≤ length r → length new ≡ e - s →
+    lent ≡ (take s (take e r) ++ new) ++ drop e r →
+    (value (take e lent) ≡ value (take s r) + radix s * value new) × (drop s (take e lent) ≡ new) × (length lent ≡ length r)
+filled r new lent s e order fits size back =
+    let front = take s (take e r) in
+    let front-size : length front ≡ s = length-take_of_le s (take e r) (omega (length-take_of_le e r fits)) in
+    let whole-size : length (front ++ new) ≡ e = omega (length-append front new, front-size, size) in
+    let top : take e lent ≡ front ++ new = ap (take e) back ∙ take-front (front ++ new) (drop e r) e whole-size in
+    (ap value top ∙ omega (value-append front new, ap value (take-take s e r order), ap (λ (k : ℕ). radix k * value new) front-size),
+      ap (drop s) top ∙ ap (λ (k : ℕ). drop k (front ++ new)) (sym front-size) ∙ drop_left front new,
+      omega (ap length back, length-append (front ++ new) (drop e r), whole-size, length-drop e r))
+
+-- The first `m` limbs of the first `n`, and those above them.
+pub nested : (l : List ℕ) (m n : ℕ) → m ≤ n → n ≤ length l →
+    value (take n l) ≡ value (take m l) + radix m * value (drop m (take n l))
+nested l m n order fits =
+    let size = length-take_of_le n l fits in
+    value-split (take n l) m omega ∙ ap (λ (t : List ℕ). value t + radix m * value (drop m (take n l))) (take-take m n l order)
+
+pub starts-with-one : (l : List ℕ) (have : ℕ) → 0 < have → get_elem? l 0 ≡ some 1 → value (drop 1 (take have l)) ≡ 0 → value (take have l) ≡ 1
+starts-with-one l zero positive is none = absurd omega
+starts-with-one [] (suc h) positive is none = absurd (grind only (is))
+starts-with-one (x ∷ l) (suc h) positive is none = let one : x ≡ 1 = grind only (is) in omega (one, none)
+
+pub inverse-start : (v d : List ℕ) (x y : ℕ) → get_elem? v 0 ≡ some x → get_elem? d 0 ≡ some y → x * y % 2 ^ 64 ≡ 1 →
+    (over : ℕ) × (value (take 1 v) * value d ≡ 1 + over * radix 1)
+inverse-start [] d x y v-is d-is one = absurd (grind only (v-is))
+inverse-start (a ∷ v) [] x y v-is d-is one = absurd (grind only (d-is))
+inverse-start (a ∷ v) (b ∷ d) x y v-is d-is one =
+    let a-is : a ≡ x = grind only (v-is) in
+    let b-is : b ≡ y = grind only (d-is) in
+    let parts = div-add-mod' (x * y) (2 ^ 64) in
+    (x * y / 2 ^ 64 + x * value d, omega (parts, one, ap (λ (t : ℕ). t * (b + 2 ^ 64 * value d)) a-is, ap (λ (t : ℕ). x * t) b-is))
+
+pub nothing : (l : List ℕ) → length l ≡ 0 → value l ≡ 0
+nothing [] h = refl
+nothing (x ∷ l) h = absurd omega
+
+pub is-odd : (d : List ℕ) (x : ℕ) → get_elem? d 0 ≡ some x → bit_and x 1 ≡ 1 → (h : ℕ) × (value d ≡ 2 * h + 1)
+is-odd [] x is odd = absurd (grind only (is))
+is-odd (y ∷ d) x is odd =
+    let same : y ≡ x = grind only (is) in
+    let low : x % 2 ≡ 1 = sym (bit_and-two-pow-sub-one 1 x) ∙ odd in
+    (x / 2 + 2 ^ 63 * value d, omega (same, low, div-add-mod' x 2))
+
+-- A further zero limb at the low end.
+pub zeros-step : (l : List ℕ) (i j x : ℕ) → j ≡ i + 1 → i < length l → get_elem? l i ≡ some x → x ≡ 0 →
+    value (take i l) ≡ 0 → value (take j l) ≡ 0
+zeros-step l i j x next inside is none kept =
+    let same : j ≡ suc i = omega in
+    rw same (omega (value-take-suc l i inside, kept, ap (λ (t : ℕ). radix i * t) (element l i x is ∙ none)))

@@ -1,0 +1,108 @@
+-- Polynomials as lists of coefficients, lowest first, and their values modulo `m`. Both transforms cite this.
+
+from Prim.Native.Nat use suc, zero, ℕ
+use Prim.Native.Nat as N
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from Rattle.mul.specs.Residues use Alike, Whole
+from native.List use length
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Rational.RatLaws use nat-add, nat-mul
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub eval : List ℚ → ℚ → ℚ
+eval [] z = 𝟘
+eval (x ∷ l) z = x + z * eval l z
+
+abbrev pub power : ℚ → ℕ → ℚ
+power z zero = 𝟙
+power z (suc n) = z * power z n
+
+abbrev pub plus : List ℚ → List ℚ → List ℚ
+plus [] b = b
+plus (x ∷ a) [] = x ∷ a
+plus (x ∷ a) (y ∷ b) = (x + y) ∷ plus a b
+
+abbrev pub scaled : ℚ → List ℚ → List ℚ
+scaled c [] = []
+scaled c (x ∷ l) = (c * x) ∷ scaled c l
+
+abbrev pub times : List ℚ → List ℚ → List ℚ
+times [] b = []
+times (x ∷ a) b = plus (scaled x b) (𝟘 ∷ times a b)
+
+pub eval-append : (a b : List ℚ) (z : ℚ) → eval (a ++ b) z ≡ eval a z + power z (length a) * eval b z
+eval-append [] b z = ring (reify atom) unfold alike in tt
+eval-append (x ∷ a) b z = lin (multiple z (eval-append a b z)) (reify atom) unfold follows in tt
+
+pub eval-plus : (a b : List ℚ) (z : ℚ) → eval (plus a b) z ≡ eval a z + eval b z
+eval-plus [] b z = ring (reify atom) unfold alike in tt
+eval-plus (x ∷ a) [] z = ring (reify atom) unfold alike in tt
+eval-plus (x ∷ a) (y ∷ b) z = lin (multiple z (eval-plus a b z)) (reify atom) unfold follows in tt
+
+pub eval-scaled : (c : ℚ) (l : List ℚ) (z : ℚ) → eval (scaled c l) z ≡ c * eval l z
+eval-scaled c [] z = ring (reify atom) unfold alike in tt
+eval-scaled c (x ∷ l) z = lin (multiple z (eval-scaled c l z)) (reify atom) unfold follows in tt
+
+-- The value of a product is the product of the values.
+pub eval-times : (a b : List ℚ) (z : ℚ) → eval (times a b) z ≡ eval a z * eval b z
+eval-times [] b z = ring (reify atom) unfold alike in tt
+eval-times (x ∷ a) b z =
+    lin (eval-plus (scaled x b) (𝟘 ∷ times a b) z & eval-scaled x b z & multiple z (eval-times a b z)) (reify atom) unfold follows in tt
+
+-- ---- Congruence
+
+pub alike-refl : (m : ℕ) (x : ℚ) → Alike m x x
+alike-refl m x = (0, 0, ring (reify atom) unfold alike in tt)
+
+pub alike-same : (m : ℕ) (x y : ℚ) → x ≡ y → Alike m x y
+alike-same m x y is = (0, 0, lin is (reify atom) unfold follows in tt)
+
+pub alike-sym : (m : ℕ) (x y : ℚ) → Alike m x y → Alike m y x
+alike-sym m x y (p , n , is) = (n, p, lin is (reify atom) unfold follows in tt)
+
+pub alike-trans : (m : ℕ) (x y z : ℚ) → Alike m x y → Alike m y z → Alike m x z
+alike-trans m x y z (p , n , u) (q , k , v) =
+    (p N.+ q, n N.+ k,
+      lin (u & v & multiple (nat m) (nat-add p q) & multiple (nat m) (nat-add n k)) (reify atom) unfold follows in tt)
+
+pub alike-add : (m : ℕ) (x y z w : ℚ) → Alike m x y → Alike m z w → Alike m (x + z) (y + w)
+alike-add m x y z w (p , n , u) (q , k , v) =
+    (p N.+ q, n N.+ k,
+      lin (u & v & multiple (nat m) (nat-add p q) & multiple (nat m) (nat-add n k)) (reify atom) unfold follows in tt)
+
+pub alike-neg : (m : ℕ) (x y : ℚ) → Alike m x y → Alike m (neg x) (neg y)
+alike-neg m x y (p , n , u) = (n, p, lin u (reify atom) unfold follows in tt)
+
+pub alike-scale : (m : ℕ) (c x y : ℚ) → Whole c → Alike m x y → Alike m (c * x) (c * y)
+alike-scale m c x y (q , k , v) (p , n , u) =
+    (p N.* q N.+ n N.* k, p N.* k N.+ n N.* q,
+      lin (u' & multiple ((nat p - nat n) * nat m) v
+          & multiple (nat m) (nat-add (p N.* q) (n N.* k)) & multiple (nat m) (nat-add (p N.* k) (n N.* q))
+          & multiple (nat m) (nat-mul p q) & multiple (nat m) (nat-mul n k) & multiple (nat m) (nat-mul p k) & multiple (nat m) (nat-mul n q))
+        (reify atom) unfold follows in tt)
+  where
+    u' : x * c ≡ (y + (nat p - nat n) * nat m) * c
+    u' = multiple c u
+
+-- ---- One level of a transform and what undoes it, for a root `w` and its inverse `w'`
+
+-- The sum gives twice the first entry.
+pub undone-low :
+    (m : ℕ) (u v w w' : ℚ) → Whole (u - v) → Alike m (w * w') 𝟙 → Alike m ((u + v) + (u - v) * w * w') (nat 2 * u)
+undone-low m u v w w' whole one =
+    alike-trans m _ ((u + v) + (u - v) * 𝟙) _
+      (alike-trans m _ ((u + v) + (u - v) * (w * w')) _
+        (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+        (alike-add m _ _ _ _ (alike-refl m (u + v)) (alike-scale m (u - v) _ _ whole one)))
+      (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+
+-- And the difference twice the second.
+pub undone-high :
+    (m : ℕ) (u v w w' : ℚ) → Whole (u - v) → Alike m (w * w') 𝟙 → Alike m ((u + v) - (u - v) * w * w') (nat 2 * v)
+undone-high m u v w w' whole one =
+    alike-trans m _ ((u + v) + neg ((u - v) * 𝟙)) _
+      (alike-trans m _ ((u + v) + neg ((u - v) * (w * w'))) _
+        (alike-same m _ _ (ring (reify atom) unfold alike in tt))
+        (alike-add m _ _ _ _ (alike-refl m (u + v)) (alike-neg m _ _ (alike-scale m (u - v) _ _ whole one))))
+      (alike-same m _ _ (ring (reify atom) unfold alike in tt))

@@ -15,6 +15,9 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use crate::parallel;
 use limbs::clear;
 
+ghost { from Rattle.bigspec.specs use Multiplies, Squares };
+ghost { from Rattle.mul.specs.Field use Same };
+
 /// From this length of the shorter transform, a product of at most one and a half times that many
 /// terms is taken modulo `x^H + 1` and modulo `x^(H/2) - 1` in place of one transform of length `2H`.
 const TRUNCATED_MIN: usize = 2048;
@@ -65,6 +68,9 @@ pub(crate) struct Field {
     square: u64,
     /// The generator, in the form.
     generator: u64,
+    ghost odd: { (c : ℕ) × (prime * negated_inverse + 1 ≡ c * 2 ^ 64) },
+    ghost size: { prime < 2 ^ 62 },
+    ghost least: { 1 < prime },
 }
 
 impl Field {
@@ -76,7 +82,9 @@ impl Field {
             inverse = inverse.wrapping_mul(2u64.wrapping_sub(prime.wrapping_mul(inverse)));
             step += 1;
         }
-        let mut field = Field { prime, negated_inverse: inverse.wrapping_neg(), square: 0, generator: 0 };
+        let negated_inverse = inverse.wrapping_neg();
+        assert!(prime > 1 && prime < 1 << 62 && prime.wrapping_mul(negated_inverse) == u64::MAX);
+        let mut field = Field { prime, negated_inverse, square: 0, generator: 0 };
         // 2^64 modulo the prime, doubled 64 times.
         let mut square = 0u64.wrapping_sub(prime) % prime;
         let mut bit = 0;
@@ -93,7 +101,9 @@ impl Field {
         self.prime
     }
 
-    pub(crate) fn add(&self, a: u64, b: u64) -> u64 {
+    pub(crate) fn add(&self, a: u64, b: u64) -> u64
+        ensures sum { a < self.now.prime → b < self.now.prime → (result < self.now.prime) × Same self.now.prime result (a + b) }
+    {
         // Both are below the prime, so none of the sums here overflows. They are written as wrapping
         // ones since a check on each keeps the loops from being vectorized.
         self.lift(a.wrapping_add(b).wrapping_sub(self.prime))
@@ -104,17 +114,24 @@ impl Field {
     ///
     /// The sign is as good as random, so a branch on it would be mispredicted half the time, and an
     /// `if` here does become a branch on x86-64. This mask does not.
-    fn lift(&self, difference: u64) -> u64 {
+    fn lift(&self, difference: u64) -> u64
+        ensures stays { difference < 2 ^ 63 → result ≡ difference }
+        ensures lifted { 2 ^ 63 ≤ difference → result ≡ (difference + self.now.prime) % 2 ^ 64 }
+    {
         let mask = 0u64.wrapping_sub(difference >> 63);
         difference.wrapping_add(self.prime & mask)
     }
 
-    pub(crate) fn sub(&self, a: u64, b: u64) -> u64 {
+    pub(crate) fn sub(&self, a: u64, b: u64) -> u64
+        ensures difference { a < self.now.prime → b < self.now.prime → (result < self.now.prime) × Same self.now.prime (result + b) a }
+    {
         self.lift(a.wrapping_sub(b))
     }
 
     /// `a · b / 2^64` modulo the prime, where `b` is below the prime and `a` is any limb.
-    pub(crate) fn mul(&self, a: u64, b: u64) -> u64 {
+    pub(crate) fn mul(&self, a: u64, b: u64) -> u64
+        ensures product { b < self.now.prime → (result < self.now.prime) × Same self.now.prime (result * 2 ^ 64) (a * b) }
+    {
         let (low, high) = a.carrying_mul(b, 0);
         let factor = low.wrapping_mul(self.negated_inverse);
         // `factor · prime + low` is a multiple of 2^64, and this is its other limb.
@@ -156,7 +173,9 @@ impl Field {
     }
 
     /// Half of a residue.
-    pub(crate) fn half(&self, a: u64) -> u64 {
+    pub(crate) fn half(&self, a: u64) -> u64
+        ensures half { a < self.now.prime → (result < self.now.prime) × Same self.now.prime (2 * result) a }
+    {
         if a % 2 == 0 { a / 2 } else { (a + self.prime) / 2 }
     }
 
@@ -530,11 +549,17 @@ fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
 }
 
 /// `r = a · b`, where `r` has as many limbs as `a` and `b` together.
-pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64]) {
+pub(crate) fn mul(r: &mut [u64], a: &[u64], b: &[u64])
+    requires room { length r.old ≡ length a.now + length b.now }
+    ensures product { Multiplies a.now b.now r.new }
+{
     product(r, a, Some(b));
 }
 
 /// `r = a · a`, where `r` has twice as many limbs as `a`.
-pub(crate) fn sqr(r: &mut [u64], a: &[u64]) {
+pub(crate) fn sqr(r: &mut [u64], a: &[u64])
+    requires room { length r.old ≡ length a.now + length a.now }
+    ensures square { Squares a.now r.new }
+{
     product(r, a, None);
 }

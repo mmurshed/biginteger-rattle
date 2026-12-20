@@ -1,0 +1,318 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from Prim.Native.Nat use bit_and, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs use radix, value
+from Rattle.bigspec.specs.Laws use value-split, value-append
+from native.List use drop, length, length-drop, length-set, length-take_of_le, set, take, take_of_length-le
+from std.Bool use Bool, beq, cond, false, not, true
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+use Rattle.mul.specs.Parts as Parts
+use Rattle.mul.specs.Field as Field
+use Rattle.mul.specs.Thirds as Thirds
+use Rattle.limbs.specs.Loops as Loops
+use Rattle.limbs.specs.Steps as Steps
+use Rattle.mul.crate.needs as needs
+
+pub karatsuba-difference-returns-clause-size {𝓁} : needs.karatsuba-difference-returns-clause-size-goal {𝓁}
+karatsuba-difference-returns-clause-size known =
+    let end = known.after-if-significant-eq0 in
+    elim end.branch [
+      inl way ↦
+        let halves = way.split_at_mut-low.ensures in
+        let out : value known.args.d.new ≡ value way.borrow-split_at_mut.new = ap value (known.end-d ∙ way.d-is) in
+        let parts = Parts.written known.args.d.old way.borrow-split_at_mut.new _ _ known.len-n.result halves.fits
+                (ap length way.end-low ∙ way.borrow-sub_n.length ∙ ap length halves.front) halves.writes_back in
+        let high : value way.split_at_mut-low.result.1.new ≡ 0 = ap value way.end-high ∙ way.clear.ensures.zero in
+        let low : value way.split_at_mut-low.result.0.new ≡ value way.borrow-sub_n.new = ap value way.end-low in
+        let whole : value known.args.d.new ≡ value way.borrow-sub_n.new =
+            omega only (out, parts, low, ap (λ (t : ℕ). radix known.len-n.result * t) high) in
+        let top : value (drop known.len-n.result known.args.x.now) ≡ 0 =
+            ap value (sym known.checked_subslice.ensures.picks)
+            ∙ sym known.significant.ensures.same
+            ∙ ap (λ (n : ℕ). value (take n known.checked_subslice.result.now)) way.if-significant-eq0.is in
+        let split = value-split known.args.x.now known.len-n.result known.checked_subslice.ensures.fits in
+        rw (way.value-is) (omega (whole, split, way.sub_n-borrow.ensures.difference,
+            ap (λ (t : ℕ). radix known.len-n.result * t) top,
+            ap value way.checked_subslice-then-eq.ensures.picks,
+            ap (λ (t : ℕ). t * radix (length known.args.y.now)) way.assert!if-borrow-eq0.is))
+    | inr way ↦
+        rw (way.value-is) (omega (ap value (known.end-d ∙ way.d-is), way.subtract.ensures.difference,
+            ap value way.copy.ensures.same))
+    ]
+
+pub karatsuba-recombine-returns-clause-put_together {𝓁} : needs.karatsuba-recombine-returns-clause-put_together-goal {𝓁}
+karatsuba-recombine-returns-clause-put_together known =
+    let size = length-take_of_le (2 * known.args.half) known.args.r.old known.split_at-low.ensures.fits in
+    let n : length known.borrow-copy.new ≡ 2 * known.args.half = omega (known.borrow-copy.length, known.requires.sum) in
+    let m : length known.borrow-add_assign.new ≡ 2 * known.args.half = omega (known.borrow-add_assign.length, n) in
+    let first : value known.borrow-add_assign.new + known.add_assign-carry.result * radix (2 * known.args.half)
+          ≡ value (take (2 * known.args.half) known.args.r.old) + value (drop (2 * known.args.half) known.args.r.old) =
+        ap (λ (k : ℕ). value known.borrow-add_assign.new + known.add_assign-carry.result * radix k) (sym n)
+        ∙ known.add_assign-carry.ensures.sum
+        ∙ ap₂ (λ (x y : List ℕ). value x + value y)
+            (known.copy.ensures.same ∙ known.split_at-low.ensures.front) known.split_at-low.ensures.rest in
+    let upper = known.split_at_mut-upper.ensures in
+    let top = known.split_at_mut-top.ensures in
+    let up : value known.borrow-split_at_mut.new ≡ value known.args.r.old + radix known.args.half * value known.if-subtract.sum =
+        Parts.raised known.args.r.old known.borrow-split_at_mut.new _ _ _ known.args.half (value known.if-subtract.sum)
+            upper.fits upper.front known.end-value-field-0 upper.writes_back
+            (ap value known.end-upper ∙ known.add.ensures.sum
+              ∙ ap (λ (l : List ℕ). value l + value known.if-subtract.sum) upper.rest) in
+    let over : value known.borrow-increment.new ≡ value (drop (3 * known.args.half) known.borrow-split_at_mut.new) + known.if-subtract.carry =
+        omega only (known.increment-over.ensures.sum, ap value top.rest,
+            ap (λ (t : ℕ). t * radix (length known.split_at_mut-top.result.1.old)) known.assert!if-over-eq0.is) in
+    let last : value known.args.r.new ≡ value known.borrow-split_at_mut.new + radix (3 * known.args.half) * known.if-subtract.carry =
+        ap value known.end-r
+        ∙ Parts.raised known.borrow-split_at_mut.new known.borrow-split_at_mut-2.new _ _ _ (3 * known.args.half) known.if-subtract.carry
+            top.fits top.front known.end-value-field-0-2 top.writes_back (ap value known.end-top ∙ over) in
+    elim known.if-subtract.branch [
+      inl way ↦
+        let second : value known.if-subtract.sum + value known.args.third.now
+              ≡ value known.borrow-add_assign.new + way.sub_assign.result * radix (2 * known.args.half) =
+            ap (λ (l : List ℕ). value l + value known.args.third.now) way.sum-is
+            ∙ way.sub_assign.ensures.difference
+            ∙ ap (λ (k : ℕ). value known.borrow-add_assign.new + way.sub_assign.result * radix k) m in
+        rw (way.if-subtract.is) (Parts.recombined _ _ (value known.args.third.now) _ _ _ _ _ _ _ known.if-subtract.carry known.args.half true
+            first (second, omega (way.carry-is, way.carry.is, way.sub-carry.passed)) up last)
+    | inr way ↦
+        let second : value known.if-subtract.sum + way.add_assign.result * radix (2 * known.args.half)
+              ≡ value known.borrow-add_assign.new + value known.args.third.now =
+            ap (λ (l : List ℕ). value l + way.add_assign.result * radix (2 * known.args.half)) way.sum-is
+            ∙ ap (λ (k : ℕ). value way.borrow-add_assign-else-subtract.new + way.add_assign.result * radix k) (sym m)
+            ∙ way.add_assign.ensures.sum in
+        rw (way.if-subtract.is) (Parts.recombined _ _ (value known.args.third.now) _ _ _ _ _ _ _ known.if-subtract.carry known.args.half false
+            first (second, omega (way.carry-is, way.carry.is)) up last)
+    ]
+
+pub toom3-set-returns-clause-same {𝓁} : needs.toom3-set-returns-clause-same-goal {𝓁}
+toom3-set-returns-clause-same known =
+    let halves = known.split_at_mut-low.ensures in
+    ap value known.end-r
+    ∙ Parts.written known.args.r.old known.borrow-split_at_mut.new _ _ known.len.result halves.fits
+        (ap length known.end-low ∙ known.borrow-copy.length ∙ ap length halves.front) halves.writes_back
+    ∙ omega (ap value known.end-low, ap value known.copy.ensures.same,
+        ap (λ (t : ℕ). radix known.len.result * t) (ap value known.end-high ∙ known.clear.ensures.zero))
+
+pub toom3-add_at-returns-clause-sum {𝓁} : needs.toom3-add_at-returns-clause-sum-goal {𝓁}
+toom3-add_at-returns-clause-sum known =
+    let halves = known.split_at_mut-high.ensures in
+    ap value known.end-r
+    ∙ Parts.raised known.args.r.old known.borrow-split_at_mut.new _ _ _ known.args.at (value known.args.c.now)
+        halves.fits halves.front known.end-value-field-0 halves.writes_back
+        (omega (ap value known.end-high, known.add.ensures.sum, ap value halves.rest,
+            ap value known.checked_subslice.ensures.picks, known.significant-count.ensures.same))
+
+pub karatsuba-unbalanced-loop-at-preserved {𝓁} : needs.karatsuba-unbalanced-loop-at-preserved-goal {𝓁}
+karatsuba-unbalanced-loop-at-preserved known =
+    let halves = known.split_at_mut-upper.ensures in
+    let inside : known.loop-at.at + known.min-size.result ≤ length known.args.a.now = grind_qf in
+    let step = Parts.raised known.loop-at.r known.borrow-split_at_mut-2.new _ _ _ known.loop-at.at (value known.borrow-mul_rec-2.new)
+        halves.fits halves.front known.end-value-field-0 halves.writes_back
+        (ap value known.end-upper ∙ known.add-3.ensures.sum
+          ∙ ap (λ (l : List ℕ). value l + value known.borrow-mul_rec-2.new) halves.rest) in
+    rw (known.at.is) (inside, Parts.unbalanced-step known.args.a.now known.checked_subslice.result.now known.loop-at.at known.min-size.result
+        (value known.args.b.now) _ _ _ inside known.checked_subslice.ensures.picks known.mul_rec.ensures.product
+        known.loop-at.invariant.1 step)
+
+pub karatsuba-unbalanced-returns-clause-product {𝓁} : needs.karatsuba-unbalanced-returns-clause-product-goal {𝓁}
+karatsuba-unbalanced-returns-clause-product known =
+    ap value known.end-r ∙ known.loop-at.invariant.1
+    ∙ ap (λ (t : ℕ). t * value known.args.b.now) (Loops.whole known.args.a.now known.loop-at.at omega)
+
+pub toom3-div_exact_3-returns-clause-quotient {𝓁} : needs.toom3-div_exact_3-returns-clause-quotient-goal {𝓁}
+toom3-div_exact_3-returns-clause-quotient known =
+    let i = known.loop-i.i in
+    omega only (ap value known.end-r, Loops.whole known.loop-i.r i omega, Loops.whole known.args.r.old i omega,
+        known.loop-i.invariant.3, ap (λ (t : ℕ). t * radix i) known.assert!if-borrow-eq0.is)
+
+pub toom3-div_exact_3-loop-i-preserved {𝓁} : needs.toom3-div_exact_3-loop-i-preserved-goal {𝓁}
+toom3-div_exact_3-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let q = known.wrapping_mul-quotient.result in
+    let limb = known.overflowing_sub-limb.result.0 in
+    let under : ℕ = (cond known.overflowing_sub-limb.result.1 1 0) in
+    let size = length-set known.loop-i.r i q in
+    let next : known.i.result ≡ suc i = omega (known.i.is) in
+    let read = Loops.above known.loop-i.r known.args.r.old i known.element-r.value known.loop-i.invariant.2 known.element-r.is in
+    let taken : limb + known.loop-i.borrow ≡ known.element-r.value + under * 2 ^ 64 = grind_qf only (known.overflowing_sub-limb.ensures.value, known.overflowing_sub-limb.ensures.overflow, known.ranges-r, known.ranges-loop-i, known.overflowing_sub-limb.range-field-0) in
+    let by : q * 3 ≡ limb + 2 ^ 64 * known.carrying_mul-high.result.1 =
+        Thirds.third limb q (limb * 12297829382473034411 / 2 ^ 64) known.carrying_mul-high.result.0 known.carrying_mul-high.result.1
+            known.overflowing_sub-limb.range-field-0 known.carrying_mul-high.range-field-0 (grind only (known.wrapping_mul-quotient.ensures.value)) (omega (known.carrying_mul-high.ensures.value)) in
+    rw (next) (omega, omega, Steps.tail-step known.loop-i.r known.args.r.old i q known.loop-i.invariant.2,
+        Thirds.third-step known.args.r.old known.loop-i.r i known.element-r.value limb q known.loop-i.borrow under
+            known.carrying_mul-high.result.1 omega omega read taken by known.loop-i.invariant.3)
+
+pub same-sign : (x y : Bool) → beq x y ≡ cond x y (cond y false true)
+same-sign x y = grind_qf
+
+pub karatsuba-mul-returns-clause-product {𝓁} : needs.karatsuba-mul-returns-clause-product-goal {𝓁}
+karatsuba-mul-returns-clause-product known =
+    let half = known.half.result in
+    let a = known.split_at-a0.ensures in
+    let b = known.split_at-b0.ensures in
+    let r = known.split_at_mut-low.ensures in
+    let a0 = known.split_at-a0.result.0.now in
+    let a1 = known.split_at-a0.result.1.now in
+    let b0 = known.split_at-b0.result.0.now in
+    let b1 = known.split_at-b0.result.1.now in
+    let kept = known.borrow-split_at_mut-4.new in
+    let low = known.split_at_mut-low.result.0.new in
+    let high = known.split_at_mut-low.result.1.new in
+    let size : length low ≡ 2 * half =
+        ap length known.end-low ∙ known.borrow-mul_rec-4.length ∙ ap length r.front
+        ∙ length-take_of_le (2 * half) known.args.r.old r.fits in
+    let halves = Parts.halves kept low high (2 * half) size r.writes_back in
+    let first : value low ≡ value a0 * value b0 = ap value known.end-low ∙ known.mul_rec-2.ensures.product in
+    let last : value high ≡ value a1 * value b1 = ap value known.end-high ∙ known.mul_rec-3.ensures.product in
+    ap value known.end-r
+    ∙ Parts.karatsuba-parts (value a0) (value a1) (value b0) (value b1) (value known.borrow-difference.new)
+        (value known.borrow-difference-2.new) half (value known.borrow-mul_rec-2.new) (value known.borrow-recombine.new)
+        (value kept) (value (take (2 * half) kept)) (value (drop (2 * half) kept))
+        known.difference-negative_a.result known.difference-negative_b.result _
+        known.difference-negative_a.ensures.size known.difference-negative_b.ensures.size known.mul_rec.ensures.product
+        (same-sign known.difference-negative_a.result known.difference-negative_b.result)
+        (Parts.whole-split kept _ _ half halves.0 halves.1 halves.2) (halves.1 ∙ first) (halves.2 ∙ last) known.recombine.ensures.put_together
+    ∙ ap₂ (λ (x y : ℕ). x * y)
+        (ap₂ (λ (x y : List ℕ). value x + radix half * value y) a.front a.rest ∙ sym (value-split known.args.a.now half a.fits))
+        (ap₂ (λ (x y : List ℕ). value x + radix half * value y) b.front b.rest ∙ sym (value-split known.args.b.now half b.fits))
+
+pub karatsuba-sqr-returns-clause-square {𝓁} : needs.karatsuba-sqr-returns-clause-square-goal {𝓁}
+karatsuba-sqr-returns-clause-square known =
+    let half = known.half.result in
+    let a = known.split_at-a0.ensures in
+    let r = known.split_at_mut-low.ensures in
+    let a0 = known.split_at-a0.result.0.now in
+    let a1 = known.split_at-a0.result.1.now in
+    let kept = known.borrow-split_at_mut-4.new in
+    let low = known.split_at_mut-low.result.0.new in
+    let high = known.split_at_mut-low.result.1.new in
+    let size : length low ≡ 2 * half =
+        ap length known.end-low ∙ known.borrow-sqr_rec-4.length ∙ ap length r.front
+        ∙ length-take_of_le (2 * half) known.args.r.old r.fits in
+    let halves = Parts.halves kept low high (2 * half) size r.writes_back in
+    let first : value low ≡ value a0 * value a0 = ap value known.end-low ∙ known.sqr_rec-2.ensures.square in
+    let last : value high ≡ value a1 * value a1 = ap value known.end-high ∙ known.sqr_rec-3.ensures.square in
+    let whole = ap₂ (λ (x y : List ℕ). value x + radix half * value y) a.front a.rest ∙ sym (value-split known.args.a.now half a.fits) in
+    ap value known.end-r
+    ∙ Parts.karatsuba-parts (value a0) (value a1) (value a0) (value a1) (value known.borrow-difference.new)
+        (value known.borrow-difference.new) half (value known.borrow-sqr_rec-2.new) (value known.borrow-recombine.new)
+        (value kept) (value (take (2 * half) kept)) (value (drop (2 * half) kept))
+        known.difference.result known.difference.result true
+        known.difference.ensures.size known.difference.ensures.size known.sqr_rec.ensures.square
+        (Parts.same-as-itself known.difference.result)
+        (Parts.whole-split kept _ _ half halves.0 halves.1 halves.2) (halves.1 ∙ first) (halves.2 ∙ last) known.recombine.ensures.put_together
+    ∙ ap₂ (λ (x y : ℕ). x * y) whole whole
+
+pub other-sign : (x y : Bool) → not (beq x y) ≡ cond x (cond y false true) y
+other-sign x y = grind_qf
+
+-- A vector that was written through a slice, and then read through one.
+pub same : {x y z : List ℕ} → x ≡ y → z ≡ y → value x ≡ value z
+same p q = ap value (p ∙ sym q)
+
+pub toom3-mul-returns-clause-product {𝓁} : needs.toom3-mul-returns-clause-product-goal {𝓁}
+toom3-mul-returns-clause-product known =
+    let k = known.piece.result in
+    let a0 = value known.split_at-a0.result.0.now in
+    let a1 = value known.split_at-a1.result.0.now in
+    let a2 = value known.split_at-a1.result.1.now in
+    let b0 = value known.split_at-b0.result.0.now in
+    let b1 = value known.split_at-b1.result.0.now in
+    let b2 = value known.split_at-b1.result.1.now in
+    let low = value known.borrow-product-5.new in
+    let high = value known.borrow-product-7.new in
+    let a-whole = Thirds.thirds known.args.a.now known.split_at-a0.result.1.now _ _ _ k known.split_at-a0.ensures.fits
+        known.split_at-a1.ensures.fits known.split_at-a0.ensures.front known.split_at-a0.ensures.rest
+        known.split_at-a1.ensures.front known.split_at-a1.ensures.rest in
+    let b-whole = Thirds.thirds known.args.b.now known.split_at-b0.result.1.now _ _ _ k known.split_at-b0.ensures.fits
+        known.split_at-b1.ensures.fits known.split_at-b0.ensures.front known.split_at-b0.ensures.rest
+        known.split_at-b1.ensures.front known.split_at-b1.ensures.rest in
+    let a-one = same known.deref.ensures.value known.deref_mut.ensures.after ∙ known.evaluate-a_negative.ensures.one in
+    let b-one = same known.deref-2.ensures.value known.deref_mut-4.ensures.after ∙ known.evaluate-b_negative.ensures.one in
+    let a-minus = same known.deref-3.ensures.value known.deref_mut-2.ensures.after in
+    let b-minus = same known.deref-4.ensures.value known.deref_mut-5.ensures.after in
+    let a-two = same known.deref-5.ensures.value known.deref_mut-3.ensures.after ∙ known.evaluate-a_negative.ensures.two in
+    let b-two = same known.deref-6.ensures.value known.deref_mut-6.ensures.after ∙ known.evaluate-b_negative.ensures.two in
+    let w-one = same known.deref_mut-10.ensures.before known.deref_mut-7.ensures.after ∙ known.product.ensures.product in
+    let w-minus = same known.deref_mut-11.ensures.before known.deref_mut-8.ensures.after ∙ known.product-2.ensures.product in
+    let w-two = same known.deref_mut-12.ensures.before known.deref_mut-9.ensures.after ∙ known.product-3.ensures.product in
+    let first = known.product-4.ensures.product in
+    let last = known.product-5.ensures.product in
+    let found = known.coefficients.ensures.found (a0 * b1 + a1 * b0) (a0 * b2 + a1 * b1 + a2 * b0) (a1 * b2 + a2 * b1)
+        (Thirds.at-one a0 a1 a2 b0 b1 b2 _ _ _ low high a-one b-one w-one first last)
+        (Thirds.at-two a0 a1 a2 b0 b1 b2 _ _ _ low high a-two b-two w-two first last)
+        (Thirds.at-minus a0 a1 a2 b0 b1 b2 (value known.deref-3.result.now) (value known.deref-4.result.now) _ low high
+            known.evaluate-a_negative.result known.evaluate-b_negative.result known.negative.result
+            (ap (λ (t : ℕ). t + cond known.evaluate-a_negative.result (a0 + a2) a1) a-minus ∙ known.evaluate-a_negative.ensures.minus)
+            (ap (λ (t : ℕ). t + cond known.evaluate-b_negative.result (b0 + b2) b1) b-minus ∙ known.evaluate-b_negative.ensures.minus)
+            w-minus (known.negative.is ∙ other-sign known.evaluate-a_negative.result known.evaluate-b_negative.result) first last) in
+    let outer = known.split_at_mut-low.ensures in
+    let inner = known.split_at_mut-middle.ensures in
+    let kept = Parts.written known.args.r.old known.borrow-split_at_mut.new _ _ (2 * k) outer.fits
+        (ap length known.end-low ∙ known.borrow-product-5.length ∙ ap length outer.front) outer.writes_back in
+    let upper = Parts.written known.split_at_mut-low.result.1.old known.borrow-split_at_mut-2.new _ _ (2 * k) inner.fits
+        (ap length known.end-middle ∙ known.borrow-clear.length ∙ ap length inner.front) inner.writes_back in
+    ap value known.end-r
+    ∙ Thirds.assembled a0 a1 a2 b0 b1 b2 k low high (value known.borrow-clear.new) (value known.borrow-split_at_mut-2.new)
+        (value known.borrow-split_at_mut.new) (value known.borrow-add_at.new) (value known.borrow-add_at-2.new)
+        (value known.borrow-add_at-3.new) (value known.deref-7.result.now) (value known.deref-8.result.now) (value known.deref-9.result.now)
+        first last known.clear.ensures.zero
+        (kept ∙ ap₂ (λ (x y : List ℕ). value x + radix (2 * k) * value y) known.end-low known.end-upper)
+        (upper ∙ ap₂ (λ (x y : List ℕ). value x + radix (2 * k) * value y) known.end-middle known.end-high)
+        (same known.deref-7.ensures.value known.deref_mut-11.ensures.after ∙ found.0)
+        (same known.deref-8.ensures.value known.deref_mut-10.ensures.after ∙ found.1)
+        (same known.deref-9.ensures.value known.deref_mut-12.ensures.after ∙ found.2)
+        known.add_at.ensures.sum known.add_at-2.ensures.sum known.add_at-3.ensures.sum
+    ∙ ap₂ (λ (x y : ℕ). x * y) (sym a-whole) (sym b-whole)
+
+-- ---- The field of the transform on whole numbers
+
+pub ntt-impl-Field-new-invariant_of-field {𝓁} : needs.ntt-impl-Field-new-invariant_of-field-goal {𝓁}
+ntt-impl-Field-new-invariant_of-field known = record {
+  odd = Field.all-ones known.args.prime known.wrapping_neg-negated_inverse.result
+      (sym known.assert!wrapping_mul-then-prime-shl.ensures.value ∙ known.assert!if-wrapping_mul-eq18446744073709551615-then-prime-shl.is);
+  size = omega;
+  least = omega;
+}
+
+pub ntt-impl-Field-lift-returns-clause-lifted {𝓁} : needs.ntt-impl-Field-lift-returns-clause-lifted-goal {𝓁}
+ntt-impl-Field-lift-returns-clause-lifted known = λ large.
+    let p = known.args.self.now.prime in
+    let d = known.args.difference in
+    let top : d / 2 ^ 63 ≡ 1 = omega in
+    let mask = ap (bit_and p) known.wrapping_sub-mask.ensures.value
+        ∙ Field.masked p (d / 2 ^ 63) omega omega ∙ ap (λ (t : ℕ). t * p) top in
+    omega (known.wrapping_add.ensures.value, mask)
+
+pub ntt-impl-Field-mul-returns-clause-product {𝓁} : needs.ntt-impl-Field-mul-returns-clause-product-goal {𝓁}
+ntt-impl-Field-mul-returns-clause-product known = λ less.
+    let field = known.args.self.now in
+    let p = field.prime in
+    let size = known.ranges.self-invariant.size in
+    let low = known.carrying_mul-low.result in
+    let up = known.carrying_mul-reduced.result in
+    let f = known.wrapping_mul-factor.result in
+    let first : low.0 + low.1 * 2 ^ 64 ≡ known.args.a * known.args.b = omega (known.carrying_mul-low.ensures.value) in
+    let odd = known.ranges.self-invariant.odd in
+    let second = Field.reduced p field.negated_inverse odd.0 low.0 f up.1 up.0 odd.1 known.wrapping_mul-factor.ensures.value
+        omega omega known.carrying_mul-reduced.ensures.value in
+    let twice = Field.below-twice p known.args.a known.args.b low.0 low.1 f up.1 omega less omega omega first second in
+    let sum : known.wrapping_add.result ≡ low.1 + up.1 = omega (known.wrapping_add.ensures.value) in
+    let either : ((known.lift.result ≡ low.1 + up.1) ⊎ (known.lift.result + p ≡ low.1 + up.1)) × (known.lift.result < p) =
+        grind_qf only (known.wrapping_sub.ensures.value, known.lift.ensures.stays, known.lift.ensures.lifted, sum, twice, size) in
+    Field.product-of p known.args.a known.args.b low.0 low.1 f up.1 known.lift.result size omega less omega omega first second either.0 either.1
+
+pub ntt-impl-Field-half-returns-clause-half {𝓁} : needs.ntt-impl-Field-half-returns-clause-half-goal {𝓁}
+ntt-impl-Field-half-returns-clause-half known = λ less.
+    let p = known.args.self.now.prime in
+    let odd = known.ranges.self-invariant.odd in
+    let odd' = Field.prime-odd p known.args.self.now.negated_inverse odd.0 odd.1 in
+    Field.halved p known.args.a known.if-rem-eq0.value odd' less (elim known.if-rem-eq0.branch [
+      inl way ↦ inl (omega (way.value-is, way.if-rem-eq0.is))
+    | inr way ↦ inr (omega (way.value-is, way.if-rem-eq0.is, odd'))
+    ])

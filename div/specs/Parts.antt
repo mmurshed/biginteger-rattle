@@ -1,0 +1,215 @@
+-- A division takes multiples of the divisor from the dividend, at one place after another. Each law here
+-- says what such a step leaves.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use Limbs-take, Limbs_of, radix-add, radix-pos, value-append, value-bound, value-set, value-split, value-take-set
+from Rattle.bigspec.specs.Number use radix, value
+from Rattle.limbs.specs.Shifts use value-drop, value-drop-set
+from Rattle.limbs.specs.Loops use element
+from native.List use
+    drop, drop_left, get_elem?, get_or, length, length-append, length-drop, length-take_of_le, set, take
+from native.Nat use lt_of_mul-lt-mul_right, mul-div_cancel, mul-le-mul
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A slice that was lent goes from `part` to `new`, and the number goes with it.
+
+pub low-part :
+    (r part new lent : List ℕ) (e up down : ℕ) → e ≤ length r → part ≡ take e r → length new ≡ length part →
+    lent ≡ new ++ drop e r → value new + down ≡ value part + up → value lent + down ≡ value r + up
+low-part r part new lent e up down fits is size back step =
+    let n : length new ≡ e = size ∙ ap length is ∙ length-take_of_le e r fits in
+    omega (ap value back, value-append new (drop e r), ap (λ (k : ℕ). radix k * value (drop e r)) n,
+      value-split r e fits, ap value is, step)
+
+pub high-part :
+    (r part new lent : List ℕ) (s up down : ℕ) → s ≤ length r → part ≡ drop s r →
+    lent ≡ take s r ++ new → value new + down ≡ value part + up →
+    value lent + radix s * down ≡ value r + radix s * up
+high-part r part new lent s up down fits is back step =
+    omega (ap value back, value-append (take s r) new,
+      ap (λ (k : ℕ). radix k * value new) (length-take_of_le s r fits),
+      value-split r s fits, ap (λ (l : List ℕ). radix s * value l) is, ap (λ (t : ℕ). radix s * t) step)
+
+pub middle-part :
+    (r part new lent : List ℕ) (s e up down : ℕ) → s ≤ e → e ≤ length r → part ≡ drop s (take e r) →
+    length new ≡ length part → lent ≡ (take s (take e r) ++ new) ++ drop e r →
+    value new + down ≡ value part + up → value lent + radix s * down ≡ value r + radix s * up
+middle-part r part new lent s e up down order fits is size back step =
+    let front = take e r in
+    let front-size : length front ≡ e = length-take_of_le e r fits in
+    let inner = take s front ++ new in
+    let inner-size : length inner ≡ length front =
+        omega (length-append (take s front) new, length-take_of_le s front omega, size, ap length is, length-drop s front) in
+    low-part r front inner lent e (radix s * up) (radix s * down) fits refl inner-size back
+      (high-part front part new inner s up down omega is refl step)
+
+-- What is above a piece of the quotient stays, and the piece comes below it.
+pub piece-above :
+    (q part new lent : List ℕ) (s e : ℕ) → s ≤ e → e ≤ length q → part ≡ drop s (take e q) →
+    length new ≡ length part → lent ≡ (take s (take e q) ++ new) ++ drop e q →
+    value (drop s lent) ≡ value new + radix (e - s) * value (drop e q)
+piece-above q part new lent s e order fits is size back =
+    let front = take e q in
+    let front-size : length front ≡ e = length-take_of_le e q fits in
+    let low = take s front in
+    let low-size : length low ≡ s = length-take_of_le s front omega in
+    let new-size : length new ≡ e - s = omega (size, ap length is, length-drop s front) in
+    let lent-is : lent ≡ low ++ (new ++ drop e q) = back ∙ append_assoc low new (drop e q) in
+    ap value (ap (drop s) lent-is ∙ ap (λ (k : ℕ). drop k (low ++ (new ++ drop e q))) (sym low-size)
+        ∙ drop_left low (new ++ drop e q))
+    ∙ value-append new (drop e q) ∙ ap (λ (k : ℕ). value new + radix k * value (drop e q)) new-size
+
+-- ---- One step of a long division: `g` comes into the quotient at place `s`, below what is found from `t` on.
+
+pub long-step :
+    (a0 a a' d g h h' s t k : ℕ) → t ≡ s + k → h' ≡ g + radix k * h →
+    a' + radix s * (g * d) ≡ a → a0 ≡ radix t * (h * d) + a → a0 ≡ radix s * (h' * d) + a'
+long-step a0 a a' d g h h' s t k place above step kept =
+    let weight : radix t ≡ radix s * radix k = ap radix place ∙ radix-add s k in
+    omega (kept, step, ap (λ (w : ℕ). w * (h * d)) weight, ap (λ (w : ℕ). radix s * (w * d)) above)
+
+pub limb-step :
+    (q : List ℕ) (a0 a a' d g j i : ℕ) → j < length q → i ≡ j + 1 →
+    a' + radix j * (g * d) ≡ a → a0 ≡ radix i * (value (drop i q) * d) + a →
+    a0 ≡ radix j * (value (drop j (set q j g)) * d) + a'
+limb-step q a0 a a' d g j i inside next step kept =
+    let same : suc j ≡ i = omega in
+    long-step a0 a a' d g (value (drop i q)) (value (drop j (set q j g))) j i 1 next
+      (value-drop-set q j g inside ∙ ap (λ (k : ℕ). g + 2 ^ 64 * value (drop k q)) same)
+      step kept
+
+-- ---- A whole quotient in two parts
+
+pub two-parts :
+    (a0 a1 a2 d l h m : ℕ) → a1 + radix m * (h * d) ≡ a0 → a2 + l * d ≡ a1 → a0 ≡ (l + radix m * h) * d + a2
+two-parts a0 a1 a2 d l h m first second = omega (first, second)
+
+-- ---- The guess, and one taken back
+
+pub kept-guess :
+    (low low' top top' b g d w : ℕ) → low' + g * d ≡ low + b * w → top' + b ≡ top →
+    low' + w * top' + g * d ≡ low + w * top
+kept-guess low low' top top' b g d w first second = omega (first, ap (λ (t : ℕ). w * t) second)
+
+pub one-less :
+    (low low1 low2 top top1 top2 b c g d w B : ℕ) → 0 < g → low1 + g * d ≡ low + b * w → top1 + b ≡ top + B →
+    low2 + c * w ≡ low1 + d → top2 + B ≡ top1 + c →
+    low2 + w * top2 + (g - 1) * d ≡ low + w * top
+one-less low low1 low2 top top1 top2 b c g d w B positive first second third fourth =
+    let one : (g - 1) + 1 ≡ g = omega in
+    let less : ((g - 1) + 1) * d ≡ g * d = ap (λ (t : ℕ). t * d) one in
+    omega (first, third, less, ap (λ (t : ℕ). w * t) second, ap (λ (t : ℕ). w * t) fourth)
+
+-- ---- All ones
+
+pub ones-step : (q : List ℕ) (i j x : ℕ) → j ≡ i + 1 → i < length q → x + 1 ≡ 2 ^ 64 →
+    value (take i q) + 1 ≡ radix i → value (take j (set q i x)) + 1 ≡ radix j
+ones-step q i j x next inside all kept =
+    let same : j ≡ suc i = omega in
+    rw same (omega (value-take-set q i x inside, kept, ap (λ (t : ℕ). radix i * t) all))
+
+-- ---- The correction: the quotient goes down by one as the dividend goes up by one divisor
+
+pub corrected :
+    (q q' a a' d w negative left left' carry s : ℕ) → q' + 1 ≡ q → a' + carry * w ≡ a + d → left' + carry ≡ left →
+    q * d + a + negative * w ≡ s + left * w → q' * d + a' + negative * w ≡ s + left' * w
+corrected q q' a a' d w negative left left' carry s less more fewer kept =
+    omega (ap (λ (t : ℕ). t * d) less, more, ap (λ (t : ℕ). t * w) fewer, kept)
+
+-- ---- Lists in two parts
+
+pub joined :
+    (new low high : List ℕ) (k : ℕ) → length low ≡ k → new ≡ low ++ high → value new ≡ value low + radix k * value high
+joined new low high k size back =
+    ap value back ∙ value-append low high ∙ ap (λ (n : ℕ). value low + radix n * value high) size
+
+pub parted :
+    (old low high : List ℕ) (k : ℕ) → k ≤ length old → low ≡ take k old → high ≡ drop k old →
+    value old ≡ value low + radix k * value high
+parted old low high k fits low-is high-is =
+    value-split old k fits ∙ ap₂ (λ (x y : List ℕ). value x + radix k * value y) (sym low-is) (sym high-is)
+
+pub first-set : (l : List ℕ) (x v : ℕ) → get_elem? l 0 ≡ some x → value (set l 0 v) + x ≡ value l + v
+first-set [] x v is = absurd (grind only (is))
+first-set (y ∷ ys) x v is = let same : y ≡ x = grind only (is) in omega same
+
+pub nothing-above : (l : List ℕ) (n : ℕ) → value l ≡ 0 → value (drop n l) ≡ 0
+nothing-above l zero none = none
+nothing-above [] (suc n) none = refl
+nothing-above (x ∷ xs) (suc n) none = nothing-above xs n omega
+
+-- A limb goes on top of `new`, where there was a zero.
+pub on-top :
+    (z new lent : List ℕ) (n x over : ℕ) → value z ≡ 0 → n < length lent → length new ≡ n → lent ≡ new ++ drop n z →
+    get_elem? lent n ≡ some x → value (set lent n over) ≡ value new + radix n * over
+on-top z new lent n x over none inside size back is =
+    let rest = nothing-above z n none in
+    let whole = joined lent new (drop n z) n size back in
+    let above : value (drop n lent) ≡ 0 =
+        ap value (ap (drop n) back ∙ ap (λ (k : ℕ). drop k (new ++ drop n z)) (sym size) ∙ drop_left new (drop n z)) ∙ rest in
+    let zero-there : x ≡ 0 = omega (value-drop lent n x inside is, above) in
+    let there : get_or lent n 0 ≡ x = element lent n x is in
+    omega (value-set lent n over inside, whole, ap (λ (t : ℕ). radix n * t) rest,
+      ap (λ (t : ℕ). radix n * t) (there ∙ zero-there))
+
+-- ---- The shift that both operands had comes off
+
+pub cancelled : (x y p : ℕ) → 0 < p → x * p ≡ y * p → x ≡ y
+cancelled x y p positive same =
+    sym (mul-div_cancel x positive) ∙ ap (λ (t : ℕ). t / p) same ∙ mul-div_cancel y positive
+
+pub unshifted :
+    (a b q r d p : ℕ) → 0 < p → d ≡ b * p → a * p ≡ q * d + r * p → r * p < d → (a ≡ q * b + r) × (r < b)
+unshifted a b q r d p positive is kept less =
+    ( cancelled a (q * b + r) p positive (kept ∙ omega (ap (λ (t : ℕ). q * t) is)), lt_of_mul-lt-mul_right p (omega (less, is)))
+
+-- ---- `piece` and `tops`
+
+pub replaced :
+    (q q1 q2 h l : List ℕ) (m : ℕ) → m ≤ length q → q1 ≡ take m q ++ h → length l ≡ m → q2 ≡ l ++ drop m q1 →
+    value q2 ≡ value l + radix m * value h
+replaced q q1 q2 h l m fits first size second =
+    let front : length (take m q) ≡ m = length-take_of_le m q fits in
+    let rest : drop m q1 ≡ h =
+        ap (drop m) first ∙ ap (λ (k : ℕ). drop k (take m q ++ h)) (sym front) ∙ drop_left (take m q) h in
+    joined q2 l (drop m q1) m size second ∙ ap (λ (t : List ℕ). value l + radix m * value t) rest
+
+pub ones-guess :
+    (a0 a1 a2 a' ones q' d b c rest m n len : ℕ) → len ≡ m + n → rest + c ≡ b → ones + 1 ≡ radix m →
+    a1 + radix m * d ≡ a0 + radix m * (b * radix n) → a2 + c * radix len ≡ a1 + d →
+    q' * d + a' + rest * radix len ≡ ones * d + a2 → a0 ≡ q' * d + a'
+ones-guess a0 a1 a2 a' ones q' d b c rest m n len size borrow all first second third =
+    let weight : radix len ≡ radix m * radix n = ap radix size ∙ radix-add m n in
+    omega (first, second, third, ap (λ (t : ℕ). t * d) all, ap (λ (t : ℕ). b * t) weight,
+      ap (λ (t : ℕ). t * radix len) borrow)
+
+pub tops-guess :
+    (a0 a1 a3 q q' d dl dh negative w low : ℕ) → d ≡ dl + radix low * dh →
+    a1 + radix low * (q * dh) ≡ a0 →
+    a3 + (q' * d + negative * w + q * dl) ≡ a1 + (negative * w + q * d) → a0 ≡ q' * d + a3
+tops-guess a0 a1 a3 q q' d dl dh negative w low whole first second =
+    omega (first, second, ap (λ (t : ℕ). q * t) whole)
+
+-- ---- The entries
+
+radix-up : (s k : ℕ) → radix s ≤ radix (s + k)
+radix-up s k =
+    let step : radix s * 1 ≤ radix s * radix k = mul-le-mul omega (radix-pos k) in
+    omega (radix-add s k, step)
+
+-- A number of `s` limbs is below one that has a limb on top of at least as many.
+pub shorter-below :
+    (a : List ℕ) (s t b : ℕ) → ((i x : ℕ) → get_elem? a i ≡ some x → x < 2 ^ 64) → s ≤ length a →
+    value (take s a) ≡ value a → s < t → radix t ≤ 2 ^ 64 * b → value a < b
+shorter-below a s t b each fits same less top =
+    let bound = value-bound (take s a) (Limbs-take s a (Limbs_of a each)) in
+    let size = ap radix (length-take_of_le s a fits) in
+    let up = radix-up (suc s) (t - suc s) in
+    let there : suc s + (t - suc s) ≡ t = omega in
+    omega (bound, size, up, ap radix there, same, top)
+
+pub remainder-shifted :
+    (a q d left above rest p w : ℕ) → left + w * above ≡ rest → above ≡ 0 → a * p ≡ q * d + rest → a * p ≡ q * d + left
+remainder-shifted a q d left above rest p w split none kept = omega (split, kept, ap (λ (t : ℕ). w * t) none)
