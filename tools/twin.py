@@ -94,7 +94,11 @@ def generate():
         for source in sorted((folder / "src").rglob("*")):
             if source.suffix in (".rt", ".rs"):
                 twin = target / "src" / source.relative_to(folder / "src").with_suffix(".rs")
-                write(twin, plain(source.read_text()))
+                text = plain(source.read_text())
+                if source.stem in ("lib", "main") and any("std::simd" in other.read_text() for other in source.parent.rglob("*.r[ts]")):
+                    # Vectors are stable in Rattle and not yet in Rust.
+                    text = text.replace("\n\n", "\n\n#![feature(portable_simd)]\n\n", 1)
+                write(twin, text)
                 kept.add(twin)
         manifest = [f'[package]\nname = "{name}"\nversion = "0.0.0"\nedition = "2024"\n']
         manifest.append("[dependencies]")

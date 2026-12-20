@@ -20,52 +20,168 @@ fn product_of_range(low: u64, high: u64) -> BigInt {
     product_of_range(low, middle).mul(&product_of_range(middle + 1, high))
 }
 
+/// A list of at most this many limbs is multiplied one limb at a time.
+const LEAF: usize = 16;
+
 /// The product of a list of limbs, which is 1 for an empty list.
 fn product_of_list(list: &[u64]) -> BigInt {
-    if list.len() <= 8 {
-        let mut product = BigInt::one();
+    if list.len() <= LEAF {
+        let mut product = [0u64; LEAF];
+        product[0] = 1;
+        let mut length = 1;
         let mut i = 0;
         while i < list.len() {
-            product = product.mul_u64(list[i]);
+            let mut carry = 0;
+            let mut j = 0;
+            while j < length {
+                let (low, high) = product[j].carrying_mul(list[i], carry);
+                product[j] = low;
+                carry = high;
+                j += 1;
+            }
+            // The product of `i + 1` limbs has at most that many, so a carry has room.
+            if carry != 0 {
+                product[length] = carry;
+                length += 1;
+            }
             i += 1;
         }
-        return product;
+        return BigInt::from_slice(false, &product[..length]);
     }
     let (left, right) = list.split_at(list.len() / 2);
     product_of_list(left).mul(&product_of_list(right))
 }
 
-/// `n!`, where `0!` is 1.
-pub fn factorial(n: u64) -> BigInt {
-    if n < 2 {
-        return BigInt::one();
-    }
-    // The factors of two are a shift: there are `n` less the count of ones in `n` of them.
-    let mut odd = Vec::new();
-    let mut factor = 3;
-    while factor <= n {
-        odd.push(factor >> factor.trailing_zeros());
-        factor += 1;
-    }
-    product_of_list(&odd).shl(n - n.count_ones() as u64)
+/// Factors that wait to be multiplied, with as many in each limb as fit.
+struct Factors {
+    full: Vec<u64>,
+    last: u64,
 }
 
-/// The primes up to `n`, by Eratosthenes's sieve.
-fn primes(n: u64) -> Vec<u64> {
-    let size = n as usize + 1;
-    let mut composite = vec![false; size];
-    let mut list = Vec::new();
-    let mut p = 2;
-    while p < size {
-        if !composite[p] {
-            list.push(p as u64);
-            let mut multiple = p * p;
-            while multiple < size {
-                composite[multiple] = true;
-                multiple += p;
+impl Factors {
+    fn new() -> Factors {
+        Factors { full: Vec::with_capacity(LEAF), last: 1 }
+    }
+
+    /// Takes one more factor, which is not zero.
+    fn push(&mut self, factor: u64) {
+        let (both, over) = self.last.overflowing_mul(factor);
+        if over {
+            self.full.push(self.last);
+            self.last = factor;
+        } else {
+            self.last = both;
+        }
+    }
+
+    fn product(mut self) -> BigInt {
+        self.full.push(self.last);
+        product_of_list(&self.full)
+    }
+}
+
+/// The factorials that fit a limb.
+const SMALL_FACTORIALS: [u64; 21] = [
+    1,
+    1,
+    2,
+    6,
+    24,
+    120,
+    720,
+    5040,
+    40320,
+    362880,
+    3628800,
+    39916800,
+    479001600,
+    6227020800,
+    87178291200,
+    1307674368000,
+    20922789888000,
+    355687428096000,
+    6402373705728000,
+    121645100408832000,
+    2432902008176640000,
+];
+
+/// From this `n`, a factorial is put together from the primes.
+const SWING_LEAST: u64 = 512;
+
+/// The odd part of `n!`, as the product of the odd parts of its factors.
+fn odd_part_by_factors(n: u64) -> BigInt {
+    let mut factors = Factors::new();
+    let mut factor = 3;
+    while factor <= n {
+        factors.push(factor >> factor.trailing_zeros());
+        factor += 1;
+    }
+    factors.product()
+}
+
+/// The odd part of `n!`, given at least the primes up to `n`, lowest first.
+///
+/// It is the square of the odd part of `(n / 2)!`, times the odd part of the swing `n! / (n / 2)!^2`. By
+/// Legendre's formula a prime `p` divides the swing once for each odd number among `n / p`, `n / p^2`
+/// and so on. So the swing has few factors, and most of the work is in squares.
+fn odd_part(n: u64, primes: &[u64]) -> BigInt {
+    if n < SWING_LEAST {
+        return odd_part_by_factors(n);
+    }
+    let half = odd_part(n / 2, primes);
+    let mut swing = Factors::new();
+    // The first prime is 2, which is left out.
+    let mut i = 1;
+    while i < primes.len() && primes[i] <= n {
+        let p = primes[i];
+        if p > n / 2 {
+            swing.push(p);
+        } else {
+            let mut quotient = n / p;
+            while quotient != 0 {
+                if quotient % 2 == 1 {
+                    swing.push(p);
+                }
+                quotient /= p;
             }
         }
-        p += 1;
+        i += 1;
+    }
+    half.sqr().mul(&swing.product())
+}
+
+/// `n!`, where `0!` is 1.
+pub fn factorial(n: u64) -> BigInt {
+    if n < SMALL_FACTORIALS.len() as u64 {
+        return BigInt::from_u64(SMALL_FACTORIALS[n as usize]);
+    }
+    let odd = if n < SWING_LEAST { odd_part_by_factors(n) } else { odd_part(n, &primes(n)) };
+    // The factors of two are a shift: there are `n` less the count of ones in `n` of them.
+    odd.shl(n - n.count_ones() as u64)
+}
+
+/// The primes up to `n`, which is at least 2, by Eratosthenes's sieve of the odd numbers.
+fn primes(n: u64) -> Vec<u64> {
+    // Place `i` is for the number `2i + 1`.
+    let size = (n as usize + 1) / 2;
+    let mut composite = vec![false; size];
+    let mut list = Vec::new();
+    list.push(2);
+    let mut i = 1;
+    while i < size {
+        if !composite[i] {
+            let p = 2 * i + 1;
+            list.push(p as u64);
+            // A step of `p` places is one of `2p` in the numbers.
+            if p <= n as usize / p {
+                let mut multiple = p * p / 2;
+                while multiple < size {
+                    composite[multiple] = true;
+                    multiple += p;
+                }
+            }
+        }
+        i += 1;
     }
     list
 }
@@ -89,7 +205,7 @@ pub fn binomial(n: u64, k: u64) -> BigInt {
     // Kummer's theorem: a prime divides the coefficient as often as there are carries when `k` and
     // `n - k` are added in that prime's base. Each such power is at most `n`.
     let list = primes(n);
-    let mut powers = Vec::new();
+    let mut powers = Factors::new();
     let mut i = 0;
     while i < list.len() {
         let p = list[i];
@@ -110,5 +226,5 @@ pub fn binomial(n: u64, k: u64) -> BigInt {
         }
         i += 1;
     }
-    product_of_list(&powers)
+    powers.product()
 }

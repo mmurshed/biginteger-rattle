@@ -24,11 +24,11 @@ pub use schoolbook::divide_1;
 /// With fewer limbs than this in the divisor or the quotient, the schoolbook division is used.
 pub const RECURSIVE_THRESHOLD: usize = 52;
 /// From this many limbs in the divisor and the quotient, the reciprocal is used. On one thread it was
-/// slower for a single division at every length timed, up to 65,536 limbs. A divisor that is kept has
-/// its reciprocal from the last of these.
-pub const NEWTON_THRESHOLD: usize = 100000;
+/// slower for a single division of 32,768 limbs and faster for one of 65,536. A divisor that is kept
+/// has its reciprocal from the last of these.
+pub const NEWTON_THRESHOLD: usize = 50000;
 /// The same where more than one thread may work: the reciprocal's products are longer, and share more.
-pub const NEWTON_THREADED_THRESHOLD: usize = 24000;
+pub const NEWTON_THREADED_THRESHOLD: usize = 8000;
 /// From this many limbs, a divisor that is kept for many divisions keeps its reciprocal.
 pub const KEPT_RECIPROCAL_THRESHOLD: usize = 200;
 

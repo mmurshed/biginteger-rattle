@@ -521,6 +521,27 @@ namespace
             PowModLine(Signed(random, 3), Small(exponent), Small(1));
             PowModLine(Small(0), Small(exponent), BigMath::Add(Unsigned(random, 3), Unsigned(random, 3)));
         }
+        // Exponents around the lengths where the port's window widens, and with few ones or nothing but ones.
+        for (std::size_t length : {7, 8, 23, 24, 79, 80, 239, 240, 671, 672, 1791, 1792})
+            for (std::size_t lm : {1, 2, 5})
+            {
+                const BigInteger modulus = BigMath::Add(BigMath::Multiply(Unsigned(random, lm), Small(2)), Small(1));
+                const BigInteger power = PowerOfTwo(length);
+                PowModLine(Signed(random, lm), BigMath::Subtract(power, Small(1)), modulus);
+                PowModLine(Signed(random, lm), BigMath::Add(power, Small(1)), modulus);
+                PowModLine(Signed(random, lm), BigMath::Divide(BigMath::Multiply(power, Small(random.Below(1u << 30) + (1u << 30))), Small(1u << 31)), modulus);
+            }
+        // Odd moduli just below a power of the radix, where sums carry out of the top limb.
+        for (std::size_t lm : {1, 2, 3, 5, 15, 16, 17, 18, 20})
+            for (int repeat = 0; repeat < 4; ++repeat)
+                PowModLine(Signed(random, lm), Unsigned(random, 2), BigMath::Subtract(PowerOfTwo(64 * lm), Small(2 * random.Below(1u << 30) + 1)));
+        // A long random exponent, whose windows take every entry of the widest table.
+        for (std::size_t lm : {1, 2, 5, 17})
+            PowModLine(Signed(random, lm), Unsigned(random, 30), BigMath::Subtract(PowerOfTwo(64 * lm), Small(59)));
+        // Moduli around the length up to which the port reduces a product as it computes it.
+        for (std::size_t lm = 14; lm <= 18; ++lm)
+            for (int repeat = 0; repeat < 4; ++repeat)
+                PowModLine(Signed(random, lm), Unsigned(random, 2), BigMath::Add(BigMath::Multiply(Unsigned(random, lm), Small(2)), Small(1)));
         if (most >= 40)
         {
             PowModLine(Signed(random, 40), Unsigned(random, 2), BigMath::Add(BigMath::Multiply(Unsigned(random, 40), Small(2)), Small(1)));
@@ -652,7 +673,8 @@ namespace
 
         for (unsigned n = 0; n <= 30; ++n)
             std::printf("fact %u %s\n", n, Text(BigMath::Factorial(n)).c_str());
-        for (unsigned n : {50u, 100u, 255u, 256u, 257u, 1000u, 5000u, 20000u})
+        // The port goes over to the primes at 512.
+        for (unsigned n : {50u, 100u, 255u, 256u, 257u, 511u, 512u, 513u, 1000u, 1023u, 1024u, 5000u, 20000u})
             std::printf("fact %u %s\n", n, Text(BigMath::Factorial(n)).c_str());
 
         for (unsigned n = 0; n <= 12; ++n)

@@ -68,7 +68,7 @@ pub(crate) struct Field {
 }
 
 impl Field {
-    fn new(prime: u64, generator: u64) -> Field {
+    pub(crate) fn new(prime: u64, generator: u64) -> Field {
         // The prime is its own inverse to three bits, and each step doubles the bits that are right.
         let mut inverse = prime;
         let mut step = 0;
@@ -87,6 +87,10 @@ impl Field {
         field.square = square;
         field.generator = field.enter(generator);
         field
+    }
+
+    pub(crate) fn prime(&self) -> u64 {
+        self.prime
     }
 
     pub(crate) fn add(&self, a: u64, b: u64) -> u64 {

@@ -64,7 +64,9 @@ Where the C++ library throws, this panics, but for `BigDecimal::parse`, `reconst
 
 `is_probable_prime` draws its bases from a generator seeded by the number, so a number has one answer. The C++ library draws them at random.
 
-The thresholds were set from times of Rattle's own code on an AMD EPYC 9B14, in a build without proofs. The transform and Newton's division start at shorter lengths where threads may work. `BENCHMARK.md` has the times: on one thread, products take 0.99 times as long as the C++ library's on average and quotients 1.09 times, against 1.71 and 1.49 times GNU MP's. A proved build runs the machine code, which is faster, so the thresholds of Karatsuba's product and of division are to be measured again then.
+Long products use a transform on vectors of doubles (`mul/src/lanes.rt`), which the C++ library does not have. The transform on whole numbers (`mul/src/ntt.rt`) serves those too long for it.
+
+Most thresholds were set from times of Rattle's own code on an AMD EPYC 9B14, in a build without proofs. The transform's are from the port through rustc on an AMD EPYC 9V45. Those of Newton's division and of `numtheory/src/modular.rt` are from an emulated x86-64 processor and are to be measured again on a real one. `BENCHMARK.md` has the times. A proved build runs the machine code, which is faster, so the thresholds of Karatsuba's product and of division are to be measured again then.
 
 ## To go on from here
 

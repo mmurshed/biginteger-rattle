@@ -1,0 +1,1015 @@
+//! The product by three transforms on vectors of floating-point numbers.
+//!
+//! AVX2 has no product of 64-bit integers, but it has fused products of doubles. So the primes here are
+//! below 2^50, and a residue is a whole number in a double. A product `a · w` modulo `p` takes the
+//! rounded product `h`, a whole number `q` near `h / p`, and the sum of `h - q · p` and the error of
+//! `h`, both of which a fused product gives without rounding.
+//!
+//! Residues are kept near zero and not always reduced. In the comments, sizes are in units of `p`. A
+//! double holds every whole number up to 8. `Lanes::mul` takes a product of sizes of at most 2, and
+//! gives at most `1/2 + s/4` for a product of sizes `s`. With a root of unity, of size 1/2, that is
+//! `1/2 + s/8` for a number of size `s`, which is at most 4.
+//!
+//! The coefficients of a product are below `n · 2^128`, for `n` terms in the shorter operand, so three
+//! such primes are enough up to `TERMS_MOST` terms. `ntt` has the transform for longer ones.
+
+#![dialect(Rust)]
+
+use crate::ntt::Field;
+use core::sync::atomic::{AtomicUsize, Ordering};
+use pool::Job;
+use std::simd::prelude::*;
+use std::simd::{simd_swizzle, StdFloat};
+use std::sync::Arc;
+
+/// Primes that are 1 more than a multiple of 2^26, each with a generator of its group.
+const PRIMES: [(u64, u64); 3] = [(1050501621743617, 5), (1050500883546113, 3), (1050497595211777, 13)];
+/// The inverse of the first prime modulo the second, and those of the first two modulo the third, near zero.
+const INVERSE_12: f64 = -95500081745436.0;
+const INVERSE_13: f64 = -315149278824427.0;
+const INVERSE_23: f64 = -214387264648396.0;
+/// The shorter operand has at most this many limbs.
+pub(crate) const TERMS_MOST: usize = 3_000_000;
+/// The product has at most this many limbs, as the primes have roots of unity of this order.
+pub(crate) const LENGTH_MOST: usize = 1 << 26;
+/// Added to a small number and taken off again, this rounds it to a whole one: 3 · 2^51.
+const ROUNDER: f64 = 6755399441055744.0;
+/// 2^52: added to a whole number below it, this puts that number in the lowest bits.
+const WHOLE: f64 = 4503599627370496.0;
+/// How many vectors a block has that fits the nearest cache, where a transform goes level by level.
+const BLOCK: usize = 256;
+/// The shortest transform, in vectors.
+const SHORTEST: usize = 4;
+/// A product is taken modulo at most this many polynomials.
+const PIECES_MOST: usize = 4;
+/// From this many terms, a product runs on threads.
+const THREADED_MIN: usize = 5000;
+
+/// The length above, which tests set lower.
+static THREADED_FROM: AtomicUsize = AtomicUsize::new(THREADED_MIN);
+
+/// Sets the length from which a product runs on threads, or 0 for what it starts as.
+pub(crate) fn set_threaded(length: usize) {
+    THREADED_FROM.store(if length == 0 { THREADED_MIN } else { length }, Ordering::Relaxed);
+}
+
+/// What arithmetic modulo one prime needs, in every lane.
+#[derive(Clone, Copy)]
+struct Lanes {
+    prime: f64x4,
+    minus_prime: f64x4,
+    inverse: f64x4,
+    rounder: f64x4,
+}
+
+impl Lanes {
+    /// `a · b` modulo the prime.
+    #[inline(always)]
+    fn mul(self, a: f64x4, b: f64x4) -> f64x4 {
+        let high = a * b;
+        let low = a.mul_add(b, -high);
+        let quotient = high.mul_add(self.inverse, self.rounder) - self.rounder;
+        quotient.mul_add(self.minus_prime, high) + low
+    }
+
+    /// The same residue, of size 1/2 at most but for a rounding.
+    #[inline(always)]
+    fn reduce(self, a: f64x4) -> f64x4 {
+        let quotient = a.mul_add(self.inverse, self.rounder) - self.rounder;
+        quotient.mul_add(self.minus_prime, a)
+    }
+
+    /// The same residue, from 0 to below the prime.
+    #[inline(always)]
+    fn plain(self, a: f64x4) -> f64x4 {
+        let near = self.reduce(a);
+        near + near.simd_lt(f64x4::splat(0.0)).select(self.prime, f64x4::splat(0.0))
+    }
+
+    /// Two levels of the transform. Takes sizes up to 2.2 and gives at most that.
+    ///
+    /// `a0 + a1·y + a2·y^2 + a3·y^3` is taken modulo `y - r` for the four fourth roots `r` of `s^2`,
+    /// where `y` is the power of `x` that the quarters are apart: `t`, `-t`, `it` and `-it`, for `t^2 = s`.
+    #[inline(always)]
+    fn split(self, a: [f64x4; 4], s: f64x4, t: f64x4, it: f64x4) -> [f64x4; 4] {
+        let near = self.reduce(a[0]);
+        let y2 = self.mul(a[2], s);
+        let y3 = self.mul(a[3], s);
+        let (b0, b2) = (near + y2, near - y2);
+        let b1 = self.mul(a[1] + y3, t);
+        let b3 = self.mul(a[1] - y3, it);
+        [b0 + b1, b0 - b1, b2 + b3, b2 - b3]
+    }
+
+    /// Four times what `split` undoes, with the inverse roots. Takes and gives sizes up to 1.
+    #[inline(always)]
+    fn join(self, c: [f64x4; 4], s: f64x4, t: f64x4, it: f64x4) -> [f64x4; 4] {
+        let b0 = c[0] + c[1];
+        let b1 = self.mul(c[0] - c[1], t);
+        let b2 = c[2] + c[3];
+        let b3 = self.mul(c[2] - c[3], it);
+        [self.reduce(b0 + b2), self.reduce(b1 + b3), self.mul(b0 - b2, s), self.mul(b1 - b3, s)]
+    }
+}
+
+/// Rows to columns.
+#[inline(always)]
+fn turned(a: [f64x4; 4]) -> [f64x4; 4] {
+    let p = simd_swizzle!(a[0], a[1], [0, 4, 2, 6]);
+    let q = simd_swizzle!(a[0], a[1], [1, 5, 3, 7]);
+    let r = simd_swizzle!(a[2], a[3], [0, 4, 2, 6]);
+    let s = simd_swizzle!(a[2], a[3], [1, 5, 3, 7]);
+    [
+        simd_swizzle!(p, r, [0, 1, 4, 5]),
+        simd_swizzle!(q, s, [0, 1, 4, 5]),
+        simd_swizzle!(p, r, [2, 3, 6, 7]),
+        simd_swizzle!(q, s, [2, 3, 6, 7]),
+    ]
+}
+
+/// The even lanes of both, and the odd ones.
+#[inline(always)]
+fn evens_odds(a: f64x4, b: f64x4) -> (f64x4, f64x4) {
+    (simd_swizzle!(a, b, [0, 2, 4, 6]), simd_swizzle!(a, b, [1, 3, 5, 7]))
+}
+
+/// The arithmetic of one prime, with its roots of unity.
+///
+/// Root `j` is the one by which node `j` of the transform splits: that node has a polynomial modulo
+/// `x^(2m) - root(j)^2`, and its halves, nodes `2j` and `2j + 1` of the next level, have it modulo
+/// `x^m - root(j)` and `x^m + root(j)`. So `root(2j)^2` is `root(j)`, and `root(2j + 1)` is `root(2j)`
+/// times root 1, whose square is -1. One table serves every level. Node 0 of a level is for `x^(2m) - 1`
+/// and node 1 for `x^(2m) + 1`.
+struct Transform {
+    field: Field,
+    lanes: Lanes,
+    roots: Vec<f64x4>,
+    roots_back: Vec<f64x4>,
+}
+
+/// A residue in Montgomery's form as a double near zero.
+fn near(field: &Field, residue: u64) -> f64 {
+    let plain = field.leave(residue);
+    if plain > field.prime() / 2 { -((field.prime() - plain) as f64) } else { plain as f64 }
+}
+
+/// The first `4 · count` roots, or their inverses.
+fn roots(field: &Field, lanes: Lanes, count: usize, inverted: bool) -> Vec<f64x4> {
+    // Place `k` has a root of order `2^k`, each the square of the next.
+    let mut turns = [0u64; 32];
+    let mut k = 3;
+    while 1 << (k - 1) < 8 * count {
+        k += 1;
+    }
+    let root = field.root(1 << k);
+    turns[k] = if inverted { field.inverse(root) } else { root };
+    while k > 2 {
+        k -= 1;
+        turns[k] = field.mul(turns[k + 1], turns[k + 1]);
+    }
+    let (quarter, eighth) = (turns[2], turns[3]);
+    let mut table = Vec::with_capacity(count);
+    table.push(f64x4::from_array([
+        1.0,
+        near(field, quarter),
+        near(field, eighth),
+        near(field, field.mul(eighth, quarter)),
+    ]));
+    // Root `size + i` is root `i` times one root of unity, for a power of two `size` above `i`.
+    while table.len() < count {
+        let size = table.len();
+        let factor = f64x4::splat(near(field, turns[size.trailing_zeros() as usize + 4]));
+        let mut i = 0;
+        while i < size {
+            table.push(lanes.reduce(lanes.mul(table[i], factor)));
+            i += 1;
+        }
+    }
+    table
+}
+
+/// Two levels for a node of any length, whose quarters are apart by `x.len() / 4` vectors.
+#[inline(always)]
+fn split_node(lanes: Lanes, x: &mut [f64x4], s: f64, t: f64, it: f64) {
+    let (s, t, it) = (f64x4::splat(s), f64x4::splat(t), f64x4::splat(it));
+    let quarter = x.len() / 4;
+    let (x0, rest) = x.split_at_mut(quarter);
+    let (x1, rest) = rest.split_at_mut(quarter);
+    let (x2, x3) = rest.split_at_mut(quarter);
+    let mut i = 0;
+    while i < x0.len() && i < x1.len() && i < x2.len() && i < x3.len() {
+        let c = lanes.split([x0[i], x1[i], x2[i], x3[i]], s, t, it);
+        x0[i] = c[0];
+        x1[i] = c[1];
+        x2[i] = c[2];
+        x3[i] = c[3];
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn join_node(lanes: Lanes, x: &mut [f64x4], s: f64, t: f64, it: f64) {
+    let (s, t, it) = (f64x4::splat(s), f64x4::splat(t), f64x4::splat(it));
+    let quarter = x.len() / 4;
+    let (x0, rest) = x.split_at_mut(quarter);
+    let (x1, rest) = rest.split_at_mut(quarter);
+    let (x2, x3) = rest.split_at_mut(quarter);
+    let mut i = 0;
+    while i < x0.len() && i < x1.len() && i < x2.len() && i < x3.len() {
+        let a = lanes.join([x0[i], x1[i], x2[i], x3[i]], s, t, it);
+        x0[i] = a[0];
+        x1[i] = a[1];
+        x2[i] = a[2];
+        x3[i] = a[3];
+        i += 1;
+    }
+}
+
+/// The last four levels, for nodes of four vectors from this one on. The values stay turned, as the
+/// products of values do not mind and `join_leaves` expects.
+#[inline(never)]
+fn split_leaves(lanes: Lanes, x: &mut [f64x4], first: usize, roots: &[f64x4]) {
+    let mut node = first;
+    let mut at = 0;
+    while at + 4 <= x.len() {
+        let leaf = &mut x[at..at + 4];
+        let one = roots[node / 4][node % 4];
+        let two = roots[node / 2];
+        let k = 2 * (node % 2);
+        let rows = lanes.split(
+            [leaf[0], leaf[1], leaf[2], leaf[3]],
+            f64x4::splat(one),
+            f64x4::splat(two[k]),
+            f64x4::splat(two[k + 1]),
+        );
+        let (t, it) = evens_odds(roots[2 * node], roots[2 * node + 1]);
+        let c = lanes.split(turned(rows), roots[node], t, it);
+        leaf[0] = c[0];
+        leaf[1] = c[1];
+        leaf[2] = c[2];
+        leaf[3] = c[3];
+        at += 4;
+        node += 1;
+    }
+}
+
+#[inline(never)]
+fn join_leaves(lanes: Lanes, x: &mut [f64x4], first: usize, roots: &[f64x4]) {
+    let mut node = first;
+    let mut at = 0;
+    while at + 4 <= x.len() {
+        let leaf = &mut x[at..at + 4];
+        let (t, it) = evens_odds(roots[2 * node], roots[2 * node + 1]);
+        let rows = turned(lanes.join([leaf[0], leaf[1], leaf[2], leaf[3]], roots[node], t, it));
+        let one = roots[node / 4][node % 4];
+        let two = roots[node / 2];
+        let k = 2 * (node % 2);
+        let a = lanes.join(rows, f64x4::splat(one), f64x4::splat(two[k]), f64x4::splat(two[k + 1]));
+        leaf[0] = a[0];
+        leaf[1] = a[1];
+        leaf[2] = a[2];
+        leaf[3] = a[3];
+        at += 4;
+        node += 1;
+    }
+}
+
+/// Root `j` of a table.
+#[inline(always)]
+fn root(table: &[f64x4], j: usize) -> f64 {
+    table[j / 4][j % 4]
+}
+
+/// Two levels of every node of `size` vectors, from this node on.
+#[inline(never)]
+fn split_level(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &[f64x4]) {
+    let mut node = first;
+    let mut at = 0;
+    while at < x.len() {
+        split_node(lanes, &mut x[at..at + size], root(roots, node), root(roots, 2 * node), root(roots, 2 * node + 1));
+        at += size;
+        node += 1;
+    }
+}
+
+#[inline(never)]
+fn join_level(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &[f64x4]) {
+    let mut node = first;
+    let mut at = 0;
+    while at < x.len() {
+        join_node(lanes, &mut x[at..at + size], root(roots, node), root(roots, 2 * node), root(roots, 2 * node + 1));
+        at += size;
+        node += 1;
+    }
+}
+
+/// One level of a node, for a length that is not a power of four times the shortest.
+#[inline(never)]
+fn split_once(lanes: Lanes, x: &mut [f64x4], s: f64) {
+    let s = f64x4::splat(s);
+    let half = x.len() / 2;
+    let (low, high) = x.split_at_mut(half);
+    let mut i = 0;
+    while i < low.len() && i < high.len() {
+        let near = lanes.reduce(low[i]);
+        let y = lanes.mul(high[i], s);
+        low[i] = near + y;
+        high[i] = near - y;
+        i += 1;
+    }
+}
+
+#[inline(never)]
+fn join_once(lanes: Lanes, x: &mut [f64x4], s: f64) {
+    let s = f64x4::splat(s);
+    let half = x.len() / 2;
+    let (low, high) = x.split_at_mut(half);
+    let mut i = 0;
+    while i < low.len() && i < high.len() {
+        let (u, v) = (low[i], high[i]);
+        low[i] = lanes.reduce(u + v);
+        high[i] = lanes.mul(u - v, s);
+        i += 1;
+    }
+}
+
+/// Whether a length is twice a power of four times the shortest.
+fn odd_level(length: usize) -> bool {
+    (length / SHORTEST).trailing_zeros() % 2 == 1
+}
+
+impl Transform {
+    /// For pieces whose roots are below `4 · count`.
+    fn new(prime: (u64, u64), count: usize) -> Transform {
+        let field = Field::new(prime.0, prime.1);
+        let p = prime.0 as f64;
+        let lanes = Lanes {
+            prime: f64x4::splat(p),
+            minus_prime: f64x4::splat(-p),
+            inverse: f64x4::splat(1.0 / p),
+            rounder: f64x4::splat(ROUNDER),
+        };
+        let table = roots(&field, lanes, count, false);
+        let back = roots(&field, lanes, count, true);
+        Transform { field, lanes, roots: table, roots_back: back }
+    }
+
+    /// The transform of what one node has.
+    fn forward(&self, x: &mut [f64x4], node: usize) {
+        let length = x.len();
+        if odd_level(length) {
+            split_once(self.lanes, x, root(&self.roots, node));
+            let (low, high) = x.split_at_mut(length / 2);
+            self.forward(low, 2 * node);
+            self.forward(high, 2 * node + 1);
+            return;
+        }
+        if length > BLOCK {
+            split_level(self.lanes, x, length, node, &self.roots);
+            let quarter = length / 4;
+            let mut i = 0;
+            while i < 4 {
+                self.forward(&mut x[i * quarter..(i + 1) * quarter], 4 * node + i);
+                i += 1;
+            }
+            return;
+        }
+        let mut size = length;
+        let mut first = node;
+        while size > SHORTEST {
+            split_level(self.lanes, x, size, first, &self.roots);
+            size /= 4;
+            first *= 4;
+        }
+        split_leaves(self.lanes, x, first, &self.roots);
+    }
+
+    /// What undoes `forward`, but for a division by the number of entries.
+    fn backward(&self, x: &mut [f64x4], node: usize) {
+        let length = x.len();
+        if odd_level(length) {
+            let (low, high) = x.split_at_mut(length / 2);
+            self.backward(low, 2 * node);
+            self.backward(high, 2 * node + 1);
+            join_once(self.lanes, x, root(&self.roots_back, node));
+            return;
+        }
+        if length > BLOCK {
+            let quarter = length / 4;
+            let mut i = 0;
+            while i < 4 {
+                self.backward(&mut x[i * quarter..(i + 1) * quarter], 4 * node + i);
+                i += 1;
+            }
+            join_level(self.lanes, x, length, node, &self.roots_back);
+            return;
+        }
+        let blocks = length / SHORTEST;
+        join_leaves(self.lanes, x, node * blocks, &self.roots_back);
+        let mut size = 4 * SHORTEST;
+        while size <= length {
+            join_level(self.lanes, x, size, node * (length / size), &self.roots_back);
+            size *= 4;
+        }
+    }
+
+    /// The first levels of `forward`, down to nodes of `stop` vectors, where `stop` is any length that
+    /// divides `x` into a power of two.
+    fn forward_to(&self, x: &mut [f64x4], node: usize, stop: usize) {
+        let mut size = x.len();
+        let mut first = node;
+        while size / stop >= 4 {
+            split_level(self.lanes, x, size, first, &self.roots);
+            size /= 4;
+            first *= 4;
+        }
+        if size > stop {
+            let mut at = 0;
+            while at < x.len() {
+                split_once(self.lanes, &mut x[at..at + size], root(&self.roots, first));
+                at += size;
+                first += 1;
+            }
+        }
+    }
+
+    /// What undoes `forward_to`, but for a division by the number of nodes.
+    fn backward_from(&self, x: &mut [f64x4], node: usize, stop: usize) {
+        let nodes = x.len() / stop;
+        let mut size = stop;
+        if nodes.trailing_zeros() % 2 == 1 {
+            size *= 2;
+            let mut first = node * (nodes / 2);
+            let mut at = 0;
+            while at < x.len() {
+                join_once(self.lanes, &mut x[at..at + size], root(&self.roots_back, first));
+                at += size;
+                first += 1;
+            }
+        }
+        while size < x.len() {
+            size *= 4;
+            join_level(self.lanes, x, size, node * (x.len() / size), &self.roots_back);
+        }
+    }
+
+    /// `x = x · y / n` for each value, where `n` is the number of entries, a power of two, of which the
+    /// prime less 1 is a multiple. It gives sizes up to 1.
+    fn products(&self, x: &mut [f64x4], y: Option<&[f64x4]>, n: usize) {
+        let lanes = self.lanes;
+        // Times `n`, this is `1 - p`.
+        let scale = f64x4::splat(-((self.field.prime() / n as u64) as f64));
+        match y {
+            Some(y) => {
+                let mut i = 0;
+                while i < x.len() && i < y.len() {
+                    x[i] = lanes.mul(lanes.mul(x[i], scale), y[i]);
+                    i += 1;
+                }
+            }
+            None => {
+                let mut i = 0;
+                while i < x.len() {
+                    x[i] = lanes.mul(lanes.mul(x[i], scale), x[i]);
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    /// The product's coefficients, one piece after another, each piece modulo its polynomial.
+    fn pieces(&self, a: &[f64x4], b: Option<&[f64x4]>, pieces: &[Piece]) -> Vec<f64x4> {
+        let mut x = vec![f64x4::splat(0.0); total(pieces)];
+        let mut y = vec![f64x4::splat(0.0); if b.is_some() { pieces[0].length } else { 0 }];
+        let mut at = 0;
+        let mut i = 0;
+        while i < pieces.len() {
+            let Piece { length, node } = pieces[i];
+            let part = &mut x[at..at + length];
+            fold(self.lanes, part, a, node == 1);
+            self.forward(part, node);
+            match b {
+                Some(b) => {
+                    let other = &mut y[..length];
+                    other.fill(f64x4::splat(0.0));
+                    fold(self.lanes, other, b, node == 1);
+                    self.forward(other, node);
+                    self.products(part, Some(other), 4 * length);
+                }
+                None => self.products(part, None, 4 * length),
+            }
+            self.backward(part, node);
+            at += length;
+            i += 1;
+        }
+        x
+    }
+
+    /// Puts the pieces together, so that `x` has the coefficients themselves.
+    ///
+    /// Let `x^h + 1` be a piece's polynomial, and `low + high · x^h` the number that it and the pieces
+    /// after it are for, so that the piece is `low - high`. The polynomial of each later piece divides
+    /// `x^h - 1`, modulo which that number is `low + high`. So such a piece, less the folded
+    /// `low - high`, is twice `high`.
+    fn recover(&self, x: &mut [f64x4], pieces: &[Piece]) {
+        let lanes = self.lanes;
+        let half = f64x4::splat(-((self.field.prime() / 2) as f64));
+        let mut at = 0;
+        let mut i = 0;
+        while i + 1 < pieces.len() {
+            let (known, rest) = x[at..].split_at_mut(pieces[i].length);
+            let mut start = 0;
+            let mut j = i + 1;
+            while j < pieces.len() {
+                let Piece { length, node } = pieces[j];
+                let part = &mut rest[start..start + length];
+                unfold(lanes, part, known, node == 1);
+                let mut k = 0;
+                while k < part.len() {
+                    part[k] = lanes.mul(part[k], half);
+                    k += 1;
+                }
+                start += length;
+                j += 1;
+            }
+            at += pieces[i].length;
+            i += 1;
+        }
+        while i > 0 {
+            i -= 1;
+            at -= pieces[i].length;
+            let (low, high) = x[at..].split_at_mut(pieces[i].length);
+            let mut k = 0;
+            while k < low.len() && k < high.len() {
+                low[k] = lanes.reduce(low[k] + high[k]);
+                k += 1;
+            }
+        }
+    }
+}
+
+/// A polynomial `x^n - 1`, where `node` is 0, or `x^n + 1`, where it is 1, for `n` of 4 times `length`.
+#[derive(Clone, Copy)]
+struct Piece {
+    length: usize,
+    node: usize,
+}
+
+/// Adds `a` to `x`, modulo `x^n - 1` or `x^n + 1`.
+fn fold(lanes: Lanes, x: &mut [f64x4], a: &[f64x4], negative: bool) {
+    let mut start = 0;
+    let mut turned = false;
+    while start < a.len() {
+        let line = &a[start..a.len().min(start + x.len())];
+        let sign = f64x4::splat(if turned { -1.0 } else { 1.0 });
+        let mut i = 0;
+        while i < line.len() && i < x.len() {
+            x[i] = lanes.reduce(line[i].mul_add(sign, x[i]));
+            i += 1;
+        }
+        turned = negative && !turned;
+        start += x.len();
+    }
+}
+
+/// Takes `a` from `x`, modulo `x^n - 1` or `x^n + 1`.
+fn unfold(lanes: Lanes, x: &mut [f64x4], a: &[f64x4], negative: bool) {
+    let mut start = 0;
+    let mut turned = true;
+    while start < a.len() {
+        let line = &a[start..a.len().min(start + x.len())];
+        let sign = f64x4::splat(if turned { -1.0 } else { 1.0 });
+        let mut i = 0;
+        while i < line.len() && i < x.len() {
+            x[i] = lanes.reduce(line[i].mul_add(sign, x[i]));
+            i += 1;
+        }
+        turned = !(negative && turned);
+        start += x.len();
+    }
+}
+
+fn total(pieces: &[Piece]) -> usize {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < pieces.len() {
+        sum += pieces[i].length;
+        i += 1;
+    }
+    sum
+}
+
+/// Polynomials whose product has at least this many terms, and not many more.
+///
+/// Each but the last is `x^h + 1`, and all after it divide `x^h - 1`, so that `recover` can put the
+/// pieces together. Each length is at least `least`, a power of two.
+fn plan(terms: usize, least: usize) -> Vec<Piece> {
+    let mut left = (terms + 3) / 4;
+    let mut pieces = Vec::with_capacity(PIECES_MOST);
+    loop {
+        let mut length = least;
+        while length < left {
+            length *= 2;
+        }
+        if length < 2 * least || pieces.len() + 1 == PIECES_MOST || left > length / 8 * 7 {
+            pieces.push(Piece { length, node: 0 });
+            return pieces;
+        }
+        pieces.push(Piece { length: length / 2, node: 1 });
+        left -= length / 2;
+    }
+}
+
+/// The residues of some limbs for each prime, of a size a little above 1/2 at most.
+fn residues(a: &[u64], lanes: [Lanes; 3]) -> [Vec<f64x4>; 3] {
+    let count = (a.len() + 3) / 4;
+    let mut x0 = Vec::with_capacity(count);
+    let mut x1 = Vec::with_capacity(count);
+    let mut x2 = Vec::with_capacity(count);
+    let mut i = 0;
+    while i < a.len() {
+        let mut four = [0u64; 4];
+        if i + 4 <= a.len() {
+            four = [a[i], a[i + 1], a[i + 2], a[i + 3]];
+        } else {
+            let mut j = 0;
+            while i + j < a.len() {
+                four[j] = a[i + j];
+                j += 1;
+            }
+        }
+        // The upper half times 2^32 is a double without rounding.
+        let up = f64x4::splat(4294967296.0);
+        let high = halves(four, 32) * up;
+        let low = halves(four, 0);
+        x0.push(lanes[0].reduce(high) + low);
+        x1.push(lanes[1].reduce(high) + low);
+        x2.push(lanes[2].reduce(high) + low);
+        i += 4;
+    }
+    [x0, x1, x2]
+}
+
+/// 32 bits of each limb as doubles.
+#[inline(always)]
+fn halves(four: [u64; 4], shift: u32) -> f64x4 {
+    f64x4::from_array([
+        (four[0] >> shift) as u32 as f64,
+        (four[1] >> shift) as u32 as f64,
+        (four[2] >> shift) as u32 as f64,
+        (four[3] >> shift) as u32 as f64,
+    ])
+}
+
+/// Plain residues as limbs.
+#[inline(always)]
+fn limbs_of(plain: f64x4) -> [u64; 4] {
+    let shifted = (plain + f64x4::splat(WHOLE)).to_array();
+    let mask = (1u64 << 52) - 1;
+    [
+        shifted[0].to_bits() & mask,
+        shifted[1].to_bits() & mask,
+        shifted[2].to_bits() & mask,
+        shifted[3].to_bits() & mask,
+    ]
+}
+
+/// The limbs of the number whose coefficients have these residues, as many as `r` has. Returns what is
+/// above them.
+///
+/// A coefficient is `v1 + p1·v2 + p1·p2·v3`, with each `v` from 0 to below its prime.
+fn combine(r: &mut [u64], x: [&[f64x4]; 3], transforms: &[Transform; 3]) -> [u64; 3] {
+    let [first, second, third] = transforms;
+    let (p1, p2) = (first.field.prime(), second.field.prime());
+    let inverse_12 = f64x4::splat(INVERSE_12);
+    let inverse_13 = f64x4::splat(INVERSE_13);
+    let inverse_23 = f64x4::splat(INVERSE_23);
+    let (low_12, high_12) = p1.carrying_mul(p2, 0);
+    let (l1, l2, l3) = (first.lanes, second.lanes, third.lanes);
+    let [x1, x2, x3] = x;
+    let mut carry = [0u64; 3];
+    let mut i = 0;
+    while 4 * i < r.len() {
+        let v1 = l1.plain(x1[i]);
+        let v2 = l2.plain(l2.mul(x2[i] - v1, inverse_12));
+        let v3 = l3.plain(l3.mul(l3.mul(x3[i] - v1, inverse_13) - v2, inverse_23));
+        let (v1, v2, v3) = (limbs_of(v1), limbs_of(v2), limbs_of(v3));
+        let mut j = 0;
+        while j < 4 && 4 * i + j < r.len() {
+            let (t0, t1) = p1.carrying_mul(v2[j], v1[j]);
+            let (u0, middle) = low_12.carrying_mul(v3[j], t0);
+            let (u1, u2) = high_12.carrying_mul_add(v3[j], t1, middle);
+            let (s0, k0) = carry[0].carrying_add(u0, false);
+            let (s1, k1) = carry[1].carrying_add(u1, k0);
+            let (s2, k2) = carry[2].carrying_add(u2, k1);
+            r[4 * i + j] = s0;
+            carry = [s1, s2, k2 as u64];
+            j += 1;
+        }
+        i += 1;
+    }
+    carry
+}
+
+/// Whether this file can take a product of operands of these lengths.
+pub(crate) fn takes(a: usize, b: usize) -> bool {
+    a.min(b) >= 1 && a.min(b) <= TERMS_MOST && a + b <= LENGTH_MOST
+}
+
+/// The three primes' transforms, with roots enough for these pieces.
+fn transforms_for(pieces: &[Piece]) -> [Transform; 3] {
+    // Node `j` of `n` vectors uses the roots below `2n · (j + 1)`.
+    let mut count = 2;
+    let mut i = 0;
+    while i < pieces.len() {
+        count = count.max(pieces[i].length * (pieces[i].node + 1) / 2);
+        i += 1;
+    }
+    [Transform::new(PRIMES[0], count), Transform::new(PRIMES[1], count), Transform::new(PRIMES[2], count)]
+}
+
+/// `r = a · b`, or `a · a` without `b`, where `r` has as many limbs as both and `takes` takes them.
+pub(crate) fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>) {
+    let other = match b {
+        Some(b) => b.len(),
+        None => a.len(),
+    };
+    let terms = a.len() + other - 1;
+    if terms >= THREADED_FROM.load(Ordering::Relaxed) {
+        let threads = pool::threads();
+        if threads > 1 {
+            threaded(r, a, b, terms, threads);
+            return;
+        }
+    }
+    let pieces = plan(terms, SHORTEST);
+    let transforms = transforms_for(&pieces);
+    let lanes = [transforms[0].lanes, transforms[1].lanes, transforms[2].lanes];
+    let of_a = residues(a, lanes);
+    let of_b = match b {
+        Some(b) => residues(b, lanes),
+        None => [Vec::new(), Vec::new(), Vec::new()],
+    };
+    let run = |k: usize| {
+        let mut x = transforms[k].pieces(&of_a[k], if b.is_some() { Some(&of_b[k][..]) } else { None }, &pieces);
+        transforms[k].recover(&mut x, &pieces);
+        x
+    };
+    let (x1, x2, x3) = (run(0), run(1), run(2));
+    let carry = combine(&mut r[..terms], [&x1, &x2, &x3], &transforms);
+    r[terms] = carry[0];
+    assert!(carry[1] == 0 && carry[2] == 0);
+}
+
+/// What the jobs of a threaded product share.
+///
+/// Every piece is a number of rows of `row` vectors, and its first levels, down to nodes of one row,
+/// never mix columns. So the columns are cut into ranges, and the steps are these, each of many jobs
+/// with nothing between them: those levels for a range of columns of both operands; the rest of the
+/// transforms, the products and the way back for one row; and the first levels undone, the pieces and
+/// primes put together and the carries done, for a range of columns.
+struct Shared {
+    a: Vec<u64>,
+    b: Option<Vec<u64>>,
+    terms: usize,
+    transforms: [Transform; 3],
+    pieces: Vec<Piece>,
+    row: usize,
+    /// Range `i` is from column `bounds[i]` to column `bounds[i + 1]`.
+    bounds: Vec<usize>,
+}
+
+impl Shared {
+    /// The pieces, as they are for a range of so many columns.
+    fn narrow(&self, width: usize) -> Vec<Piece> {
+        let mut pieces = self.pieces.clone();
+        let mut i = 0;
+        while i < pieces.len() {
+            pieces[i].length = pieces[i].length / self.row * width;
+            i += 1;
+        }
+        pieces
+    }
+
+    /// One range of columns of an operand, row after row, with the first levels done, for each prime.
+    fn columns_forward(&self, a: &[u64], range: usize) -> [Vec<f64x4>; 3] {
+        let (from, to) = (self.bounds[range], self.bounds[range + 1]);
+        let width = to - from;
+        let mut gathered = Vec::with_capacity(a.len() / (4 * self.row) * 4 * width + 4 * width);
+        let mut start = 0;
+        while start < a.len() {
+            let length = gathered.len();
+            gathered.extend_from_slice(&a[a.len().min(start + 4 * from)..a.len().min(start + 4 * to)]);
+            gathered.resize(length + 4 * width, 0);
+            start += 4 * self.row;
+        }
+        let transforms = &self.transforms;
+        let of_a = residues(&gathered, [transforms[0].lanes, transforms[1].lanes, transforms[2].lanes]);
+        let pieces = self.narrow(width);
+        let run = |k: usize| {
+            let transform = &transforms[k];
+            let mut x = vec![f64x4::splat(0.0); total(&pieces)];
+            let mut at = 0;
+            let mut i = 0;
+            while i < pieces.len() {
+                let Piece { length, node } = pieces[i];
+                let part = &mut x[at..at + length];
+                fold(transform.lanes, part, &of_a[k], node == 1);
+                transform.forward_to(part, node, width);
+                at += length;
+                i += 1;
+            }
+            x
+        };
+        [run(0), run(1), run(2)]
+    }
+
+    /// Row `index` of the pieces taken together, from the ranges of an operand.
+    fn gather(&self, ranges: &[[Vec<f64x4>; 3]], prime: usize, index: usize) -> Vec<f64x4> {
+        let mut entries = Vec::with_capacity(self.row);
+        let mut i = 0;
+        while i < ranges.len() {
+            let width = self.bounds[i + 1] - self.bounds[i];
+            entries.extend_from_slice(&ranges[i][prime][index * width..(index + 1) * width]);
+            i += 1;
+        }
+        entries
+    }
+
+    /// One row of the product, transformed back to where the first levels are to be undone.
+    fn row_product(&self, x: &[[Vec<f64x4>; 3]], y: Option<&[[Vec<f64x4>; 3]]>, prime: usize, index: usize) -> Vec<f64x4> {
+        let transform = &self.transforms[prime];
+        let mut i = 0;
+        let mut first = 0;
+        while index >= first + self.pieces[i].length / self.row {
+            first += self.pieces[i].length / self.row;
+            i += 1;
+        }
+        let Piece { length, node } = self.pieces[i];
+        let node = node * (length / self.row) + index - first;
+        let mut entries = self.gather(x, prime, index);
+        transform.forward(&mut entries, node);
+        match y {
+            Some(y) => {
+                let mut other = self.gather(y, prime, index);
+                transform.forward(&mut other, node);
+                transform.products(&mut entries, Some(&other), 4 * length);
+            }
+            None => transform.products(&mut entries, None, 4 * length),
+        }
+        transform.backward(&mut entries, node);
+        entries
+    }
+
+    /// The product's limbs at one range of columns, row after row, with what each row carries out.
+    fn columns_back(&self, rows: &[Vec<f64x4>], range: usize) -> (Vec<u64>, Vec<[u64; 3]>) {
+        let (from, to) = (self.bounds[range], self.bounds[range + 1]);
+        let width = to - from;
+        let pieces = self.narrow(width);
+        let count = total(&self.pieces) / self.row;
+        let run = |k: usize| {
+            let transform = &self.transforms[k];
+            let mut x = Vec::with_capacity(count * width);
+            let mut i = 0;
+            while i < count {
+                x.extend_from_slice(&rows[k * count + i][from..to]);
+                i += 1;
+            }
+            let mut at = 0;
+            let mut i = 0;
+            while i < pieces.len() {
+                let Piece { length, node } = pieces[i];
+                transform.backward_from(&mut x[at..at + length], node, width);
+                at += length;
+                i += 1;
+            }
+            transform.recover(&mut x, &pieces);
+            x
+        };
+        let (x1, x2, x3) = (run(0), run(1), run(2));
+        let mut out = vec![0; 4 * count * width];
+        let mut carries = Vec::with_capacity(count);
+        let mut i = 0;
+        while i < count {
+            let (start, end) = (i * width, (i + 1) * width);
+            let row = &mut out[4 * start..4 * end];
+            carries.push(combine(row, [&x1[start..end], &x2[start..end], &x3[start..end]], &self.transforms));
+            i += 1;
+        }
+        (out, carries)
+    }
+}
+
+/// `product` for `terms` terms, on about `threads` threads.
+fn threaded(r: &mut [u64], a: &[u64], b: Option<&[u64]>, terms: usize, threads: usize) {
+    // A row has this part of a power of two, so that there are a few jobs for each thread.
+    let mut length = SHORTEST;
+    while 4 * length < terms {
+        length *= 2;
+    }
+    let mut row = (length / 16).max(SHORTEST);
+    while row > 1024 && 6 * length / row < 4 * threads {
+        row /= 2;
+    }
+    let pieces = plan(terms, row);
+    let ranges = (2 * threads).min(row / SHORTEST).max(1);
+    let mut bounds = Vec::with_capacity(ranges + 1);
+    let mut i = 0;
+    while i <= ranges {
+        bounds.push(row * i / ranges);
+        i += 1;
+    }
+    let shared = Arc::new(Shared {
+        a: a.to_vec(),
+        b: b.map(|b| b.to_vec()),
+        terms,
+        transforms: transforms_for(&pieces),
+        pieces,
+        row,
+        bounds,
+    });
+
+    let mut jobs: Vec<Job<[Vec<f64x4>; 3]>> = Vec::new();
+    let mut i = 0;
+    while i < ranges {
+        let own = shared.clone();
+        jobs.push(Box::new(move || own.columns_forward(&own.a, i)));
+        i += 1;
+    }
+    if b.is_some() {
+        let mut i = 0;
+        while i < ranges {
+            let own = shared.clone();
+            jobs.push(Box::new(move || match &own.b {
+                Some(b) => own.columns_forward(b, i),
+                None => [Vec::new(), Vec::new(), Vec::new()],
+            }));
+            i += 1;
+        }
+    }
+    let columns = Arc::new(pool::run(jobs, threads));
+
+    let count = total(&shared.pieces) / row;
+    let mut jobs: Vec<Job<Vec<f64x4>>> = Vec::new();
+    let mut i = 0;
+    while i < 3 * count {
+        let (own, columns) = (shared.clone(), columns.clone());
+        jobs.push(Box::new(move || {
+            let (x, y) = columns.split_at(ranges);
+            own.row_product(x, if y.is_empty() { None } else { Some(y) }, i / count, i % count)
+        }));
+        i += 1;
+    }
+    let rows = Arc::new(pool::run(jobs, threads));
+
+    let mut jobs: Vec<Job<(Vec<u64>, Vec<[u64; 3]>)>> = Vec::new();
+    let mut i = 0;
+    while i < ranges {
+        let (own, rows) = (shared.clone(), rows.clone());
+        jobs.push(Box::new(move || own.columns_back(&rows, i)));
+        i += 1;
+    }
+    let parts = pool::run(jobs, threads);
+
+    // Each part of a row is a number of its own, and what it carries out belongs to the limbs after it.
+    // The coefficients from `terms` on are zero, so those limbs have nothing but such carries.
+    r.fill(0);
+    let mut carry = [0u64; 3];
+    let mut i = 0;
+    while i < count {
+        let mut part = 0;
+        while part < ranges {
+            let (from, to) = (4 * shared.bounds[part], 4 * shared.bounds[part + 1]);
+            let (limbs, carries) = &parts[part];
+            let start = 4 * row * i + from;
+            let size = (to - from).min(r.len() - r.len().min(start));
+            if size > 0 {
+                let line = &limbs[i * (to - from)..i * (to - from) + size];
+                carry = add_after(&mut r[start..start + size], line, carry, carries[i]);
+            }
+            part += 1;
+        }
+        i += 1;
+    }
+    // The rows may end just before the top limb.
+    if 4 * row * count < r.len() {
+        r[4 * row * count] = carry[0];
+        carry[0] = 0;
+    }
+    assert!(carry[0] == 0 && carry[1] == 0 && carry[2] == 0);
+}
+
+/// `r = line + carry`, where `line` carried `out` already. Returns all that is carried out.
+fn add_after(r: &mut [u64], line: &[u64], carry: [u64; 3], out: [u64; 3]) -> [u64; 3] {
+    let mut over = false;
+    let mut i = 0;
+    while i < r.len() && i < line.len() {
+        let (sum, more) = line[i].carrying_add(if i < 3 { carry[i] } else { 0 }, over);
+        r[i] = sum;
+        over = more;
+        i += 1;
+    }
+    let (low, over) = out[0].carrying_add(0, over);
+    let (middle, over) = out[1].carrying_add(0, over);
+    [low, middle, out[2] + over as u64]
+}
