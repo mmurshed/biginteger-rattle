@@ -1,12 +1,10 @@
 //! Quotients and remainders of any length: schoolbook, divide and conquer, and Newton's reciprocal,
 //! behind one entry.
 //!
-//! Every routine here is to meet `Divides` of `bigspec`. Each of the fast ones guesses a quotient,
+//! Every routine here meets `Divides` of `bigspec`. Each of the fast ones guesses a quotient,
 //! takes its product with the divisor from the dividend, and then corrects the guess by ones until
 //! the remainder is in range. So a wrong guess costs time and never a wrong answer, and the proof of
 //! each needs only that the corrections keep `dividend = quotient · divisor + remainder`.
-//!
-//! NOT YET CHECKED: no Rattle compiler has run on this crate.
 
 #![dialect(Rust)]
 

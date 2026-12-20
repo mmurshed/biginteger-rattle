@@ -1,0 +1,605 @@
+-- The jobs over the columns: what their blocks hold, and the states of their loops.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul.specs.Blocks use after-entry, front-entry, middle-entry, piece-entry
+from Rattle.mul.specs.Cycles use Plain, cleared, cycle, power-one, sign, spin, whole-sign, whole-spin
+from Rattle.mul.specs.Folds use coefficients, folded-product, folds, past-end, product-poly, product_of, spun, wholes-folds, wholes-spun
+from Rattle.mul.specs.Forms use power-mul, whole-power
+from Rattle.mul.specs.Grids use Grid, Scattered, Twos, place-inside, places, root_of
+from Rattle.mul.specs.Matrix use turned
+from Rattle.mul.specs.Polys use alike-same, alike-trans, power
+from Rattle.mul.specs.Residues use Alike, Whole, whole-mul, whole-nat
+from Rattle.mul.specs.Stages use IsProduct, Wholes, block-at, product-stage, stage, turns-back, wholes-stage
+from Rattle.mul.specs.States use Held, Stands, held-same, read
+from Rattle.mul.specs.Rows use Shape, column-turned, row-finished
+from Rattle.mul.specs.Walks use column-power, line-fold, next-line, place-less, turned-less, turned-twice, walk-ended
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌
+from native.Nat use div-add-mod', mod-lt, mul-le-mul
+from RattleFloats.Support.Numbers use pow_pos
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-drop, length-take_of_le, set, take
+from std.Option use Option, none, none-ne-some, some, some_inj
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, neg, ℚ, 𝟙
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from reals.Rational.RatLaws use nat-mul
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- An operand folded to the length of the transform and weighted.
+abbrev pub operand : (p : ℕ) (g : ℚ) (n : ℕ) (negative : Bool) (l : List ℕ) → ℕ → ℚ
+operand p g n negative l = spun (sign negative) (spin p g n negative) n (length l) (coefficients l)
+
+-- And after the levels that go over whole rows.
+abbrev pub halfway : (p : ℕ) (g : ℚ) (n bits : ℕ) (negative : Bool) (l : List ℕ) → ℕ → ℚ
+halfway p g n bits negative l = stage bits (n / 2) (root_of p g n) (operand p g n negative l)
+
+-- The product, folded and weighted.
+abbrev pub weighted : (p : ℕ) (g : ℚ) (n : ℕ) (negative : Bool) (a b : List ℕ) → ℕ → ℚ
+weighted p g n negative a b i = Q.◌*◌ (cycle negative n a b i) (power (spin p g n negative) i)
+
+-- A block has `width` columns of a matrix of `R` rows and `C` columns. The first `count` of them, from `first` on, are done.
+abbrev pub Laid : (K : ℕ → ℚ → Type 0) (block : List ℕ) (R C width count first : ℕ) (f : ℕ → ℚ) → Type 0
+Laid K block R C width count first f = (r j : ℕ) → r < R → j < count → K (get_or block (r * width + j) 0) (f (r * C + (first + j)))
+
+abbrev pub Blocked : (p : ℕ) (block : List ℕ) (R C width count first : ℕ) (f : ℕ → ℚ) → Type 0
+Blocked p = Laid (Held p)
+
+-- Eight columns, each in one piece.
+abbrev pub Upright : (p : ℕ) (l : List ℕ) (R C count first : ℕ) (f : ℕ → ℚ) → Type 0
+Upright p l R C count first f = (r j : ℕ) → r < R → j < count → Held p (get_or l (j * R + r) 0) (f (r * C + (first + j)))
+
+moved : {p x y : ℕ} {v : ℚ} → x ≡ y → Held p x v → Held p y v
+moved {p} {x} {y} {v} is = subst (λ (x : ℕ). Held p x v) is
+
+-- ---- The walk down the lines: after `m` lines, and in the next after `j` of its limbs
+
+abbrev pub Walked : (p : ℕ) (s : ℚ) (n R C first : ℕ) (a : List ℕ) (m : ℕ) (l : List ℕ) → Type 0
+Walked p s n R C first a m l = Upright p l R C 8 first (folds s n (m * C) (coefficients a))
+
+abbrev pub Walking : (p : ℕ) (s : ℚ) (n R C first : ℕ) (a : List ℕ) (m : ℕ) (l : List ℕ) (j : ℕ) → Type 0
+Walking p s n R C first a m l j = (r i : ℕ) → r < R → i < 8 →
+    ((r ≡ m % R) × (i < j) → Held p (get_or l (i * R + r) 0) (folds s n ((m + 1) * C) (coefficients a) (r * C + (first + i))))
+    × ((r ≢ m % R) ⊎ (j ≤ i) → Held p (get_or l (i * R + r) 0) (folds s n (m * C) (coefficients a) (r * C + (first + i))))
+
+-- Where the walk is: `start` is the first limb of line `m`.
+abbrev pub At : (R C first : ℕ) (negative : Bool) (m start row : ℕ) (turns : Bool) → Type 0
+At R C first negative m start row turns = (start ≡ first + m * C) × (row ≡ m % R) × (sign turns ≡ Q.◌*◌ 𝟙 (power (sign negative) (m / R)))
+
+pub walk-start : (p : ℕ) (s : ℚ) (n R C first : ℕ) (a l : List ℕ) → 0 < p → ((i : ℕ) → get_or l i 0 ≡ 0) → Walked p s n R C first a 0 l
+walk-start p s n R C first a l positive zeros r j hr hj =
+    let none : 0 * C ≡ 0 = omega in
+    subst (λ (x : ℕ). Held p x (folds s n (0 * C) (coefficients a) (r * C + (first + j)))) (sym (zeros (j * R + r)))
+      (subst (λ (m : ℕ). Held p 0 (folds s n m (coefficients a) (r * C + (first + j)))) (sym none) (positive, whole-nat 0, alike-same p _ _ (ring (reify atom) unfold alike in tt)))
+
+pub walking-start : (p : ℕ) (s : ℚ) (n R C first : ℕ) (a : List ℕ) (m : ℕ) (l : List ℕ) → Walked p s n R C first a m l → Walking p s n R C first a m l 0
+walking-start p s n R C first a m l all r i hr hi = (λ (is , never). absurd omega, λ _. all r i hr hi)
+
+pub walking-next :
+    (p : ℕ) (s : ℚ) (n R C first : ℕ) (a : List ℕ) (m : ℕ) (l : List ℕ) (j y : ℕ) → R * C ≡ n → 0 < R → first + 8 ≤ C → j < 8 → length l ≡ 8 * R → Whole s → m % R < R →
+    Held p y (Q.◌+◌ (folds s n (m * C) (coefficients a) (m % R * C + (first + j))) (Q.◌*◌ (power s (m / R)) (nat (get_or a (first + m * C + j) 0)))) →
+    Walking p s n R C first a m l j → Walking p s n R C first a m (set l (j * R + m % R) y) (j + 1)
+walking-next p s n R C first a m l j y size positive room hj long hs ht held all r i hr hi =
+    (λ (is , before). elim (side i j before) [
+        inl less ↦ moved (sym (get_or-set-ne l (j * R + t) (i * R + r) y 0 (λ same. absurd (omega ((places j i t r R ht hr same).0, less)))))
+            ((all r i hr hi).0 (is, less))
+      | inr here ↦
+          let at : j * R + t ≡ i * R + r = omega (ap (λ (x : ℕ). x * R) here, is) in
+          let there : j * R + t < length l = omega (place-inside j t R 8 hj ht, long) in
+          let value = (line-fold s n R C m t (first + j) (coefficients a) size ht (omega (room, hj))).0 refl in
+          let limb : m * C + (first + j) ≡ first + m * C + j = omega in
+          let now = held-same p y _ (folds s n ((m + 1) * C) (coefficients a) (t * C + (first + j)))
+                (alike-same p _ _ (sym (value ∙ ap (λ (x : ℕ). Q.◌+◌ (folds s n (m * C) (coefficients a) (t * C + (first + j))) (Q.◌*◌ (power s (m / R)) (nat (get_or a x 0)))) limb)))
+                (wholes-folds s n ((m + 1) * C) (coefficients a) hs (λ i. whole-nat _) _) held in
+          subst (λ (x : ℕ). Held p (get_or (set l (j * R + t) y) x 0) (folds s n ((m + 1) * C) (coefficients a) (r * C + (first + i)))) at
+            (subst (λ (x : ℕ). Held p x (folds s n ((m + 1) * C) (coefficients a) (r * C + (first + i)))) (sym (get_or-set_same l (j * R + t) y 0 there))
+              (subst (λ (r : ℕ). Held p y (folds s n ((m + 1) * C) (coefficients a) (r * C + (first + i)))) (sym is)
+                (subst (λ (i : ℕ). Held p y (folds s n ((m + 1) * C) (coefficients a) (t * C + (first + i)))) here now)))
+      ],
+     λ rest. moved (sym (get_or-set-ne l (j * R + t) (i * R + r) y 0 (λ same.
+          let (a-is, b-is) = places j i t r R ht hr same in
+          elim rest [ inl other ↦ other (sym b-is) | inr over ↦ absurd (omega (over, a-is)) ])))
+        ((all r i hr hi).1 (elim rest [ inl other ↦ inl other | inr over ↦ inr (omega over) ])))
+  where
+    t : ℕ
+    t = m % R
+    side : (i j : ℕ) → i < j + 1 → (i < j) ⊎ (j ≡ i)
+    side i j h = omega h
+
+-- Past the end of the operand, a line has nothing to add.
+pub walking-end :
+    (p : ℕ) (s : ℚ) (n R C first : ℕ) (a : List ℕ) (m : ℕ) (l : List ℕ) (j : ℕ) → R * C ≡ n → first + 8 ≤ C → Whole s → (8 ≤ j) ⊎ (length a ≤ first + m * C + j) →
+    Walking p s n R C first a m l j → Walked p s n R C first a (m + 1) l
+walking-end p s n R C first a m l j size room hs over all r i hr hi =
+    let (hit, miss) = line-fold s n R C m r (first + i) (coefficients a) size hr (omega (room, hi)) in
+    let (new, old) = all r i hr hi in
+    let keep : folds s n ((m + 1) * C) (coefficients a) (r * C + (first + i)) ≡ folds s n (m * C) (coefficients a) (r * C + (first + i)) → (r ≢ m % R) ⊎ (j ≤ i) →
+              Held p (get_or l (i * R + r) 0) (folds s n ((m + 1) * C) (coefficients a) (r * C + (first + i))) = λ (is : folds s n ((m + 1) * C) (coefficients a) (r * C + (first + i)) ≡ folds s n (m * C) (coefficients a) (r * C + (first + i))) rest.
+          held-same p _ _ _ (alike-same p _ _ (sym is)) (wholes-folds s n ((m + 1) * C) (coefficients a) hs (λ i. whole-nat _) _) (old rest) in
+    elim (row r (m % R)) [
+      inl is ↦ elim (side i j) [
+          inl less ↦ new (is, less)
+        | inr past ↦
+            let gone = past-end a (m * C + (first + i)) (elim over [ inl full ↦ absurd (omega (full, past, hi)) | inr end ↦ omega (end, past) ]) in
+            keep (hit is ∙ lin (multiple (power s (m / R)) (ap nat gone)) (reify atom) unfold follows in tt) (inr past)
+        ]
+    | inr other ↦ keep (miss other) (inl other)
+    ]
+  where
+    row : (x y : ℕ) → (x ≡ y) ⊎ (x ≢ y)
+    row x y = omega
+    side : (i j : ℕ) → (i < j) ⊎ (j ≤ i)
+    side i j = omega
+
+pub walked :
+    (p : ℕ) (s : ℚ) (n R C first : ℕ) (a : List ℕ) (m : ℕ) (l : List ℕ) → R * C ≡ n → first + 8 ≤ C → Whole s → length a ≤ first + m * C →
+    Walked p s n R C first a m l → Upright p l R C 8 first (folds s n (length a) (coefficients a))
+walked p s n R C first a m l size room hs over all r j hr hj =
+    held-same p _ _ _ (alike-same p _ _ (walk-ended s n R C m (length a) r (first + j) (coefficients a) size hr (omega (room, hj)) (omega over) (λ i from. ap nat (past-end a i from))))
+      (wholes-folds s n (length a) (coefficients a) hs (λ i. whole-nat _) _) (all r j hr hj)
+
+-- The line after this one.
+pub at-next :
+    (R C first : ℕ) (negative : Bool) (m start start' row row' : ℕ) (turns turns' : Bool) → 0 < R → At R C first negative m start row turns → start' ≡ start + C →
+    (row + 1 ≡ R → (row' ≡ 0) × (sign turns' ≡ Q.◌*◌ (sign turns) (sign negative))) → (row + 1 ≢ R → (row' ≡ row + 1) × (turns' ≡ turns)) → At R C first negative (m + 1) start' row' turns'
+at-next R C first negative m start start' row row' turns turns' positive (start-is , row-is , sign-is) next full more =
+    let (wrap, go) = next-line R m positive in
+    let rest : (row' ≡ (m + 1) % R) × (sign turns' ≡ Q.◌*◌ 𝟙 (power (sign negative) ((m + 1) / R))) = elim (side row R) [
+        inl end ↦
+          let (a, b) = wrap (omega (end, row-is)) in
+          let (c, d) = full end in
+          let up : (m + 1) / R ≡ suc (m / R) = omega b in
+          (omega (a, c), d ∙ lin (multiple (sign negative) sign-is & ap (power (sign negative)) (sym up)) (reify atom) unfold follows in tt)
+      | inr inside ↦
+          let (a, b) = go (omega (inside, row-is)) in
+          let (c, d) = more inside in
+          (omega (a, c, row-is), ap sign d ∙ sign-is ∙ ap (λ (x : ℕ). Q.◌*◌ 𝟙 (power (sign negative) x)) (sym b))
+      ] in
+    (omega (start-is, next), rest.0, rest.1)
+  where
+    side : (x y : ℕ) → (x + 1 ≡ y) ⊎ (x + 1 ≢ y)
+    side x y = omega
+
+-- ---- The factors of a column whose rows are in bit-reversed order, when those of the rows below `row` in the right order are done
+
+abbrev pub Twisting : (p bits R : ℕ) (l : List ℕ) (f : ℕ → ℚ) (t : ℚ) (row : ℕ) → Type 0
+Twisting p bits R l f t row = (b : ℕ) → b < R →
+    (turned bits b < row → Held p (get_or l b 0) (Q.◌*◌ (f b) (power t (turned bits b)))) × (row ≤ turned bits b → Held p (get_or l b 0) (f b))
+
+pub twisting-start : (p bits R : ℕ) (l : List ℕ) (f : ℕ → ℚ) (t : ℚ) → Wholes f → ((b : ℕ) → b < R → Held p (get_or l b 0) (f b)) → Twisting p bits R l f t 1
+twisting-start p bits R l f t hf all b hb =
+    (λ first.
+      let none : turned bits b ≡ 0 = omega first in
+      subst (λ (x : ℕ). Held p (get_or l b 0) (Q.◌*◌ (f b) (power t x))) (sym none) (held-same p _ (f b) _ (alike-same p _ _ (ring (reify atom) unfold alike in tt)) (whole-mul _ _ (hf b) (whole-nat 1)) (all b hb)), λ _. all b hb)
+
+pub twisting-next :
+    (p bits R : ℕ) (l : List ℕ) (f : ℕ → ℚ) (t : ℚ) (row y : ℕ) → R ≡ 2 ^ bits → length l ≡ R → row < R → Held p y (Q.◌*◌ (f (turned bits row)) (power t row)) →
+    Twisting p bits R l f t row → Twisting p bits R (set l (turned bits row) y) f t (row + 1)
+twisting-next p bits R l f t row y size long hr held all b hb =
+    (λ below. elim (side (turned bits b) row below) [
+        inl less ↦ moved (sym (get_or-set-ne l (turned bits row) b y 0 (λ same. absurd (omega (less, back same))))) ((all b hb).0 less)
+      | inr here ↦
+          let at : turned bits row ≡ b = ap (turned bits) (sym here) ∙ turned-twice bits b (omega (hb, size)) in
+          subst (λ (b : ℕ). Held p (get_or (set l (turned bits row) y) b 0) (Q.◌*◌ (f b) (power t (turned bits b)))) at
+            (moved (sym (get_or-set_same l (turned bits row) y 0 (omega (turned-less bits row, size, long))))
+              (subst (λ (x : ℕ). Held p y (Q.◌*◌ (f (turned bits row)) (power t x))) (sym (turned-twice bits row (omega (hr, size)))) held))
+      ],
+     λ from. moved (sym (get_or-set-ne l (turned bits row) b y 0 (λ same. absurd (omega (from, back same))))) ((all b hb).1 (omega from)))
+  where
+    side : (x y : ℕ) → x < y + 1 → (x < y) ⊎ (x ≡ y)
+    side x y h = omega h
+    back : turned bits row ≡ b → turned bits b ≡ row
+    back same = ap (turned bits) (sym same) ∙ turned-twice bits row (omega (hr, size))
+
+pub twisting-end :
+    (p bits R : ℕ) (l : List ℕ) (f : ℕ → ℚ) (t : ℚ) (row : ℕ) → R ≡ 2 ^ bits → R ≤ row → length l ≡ R → Twisting p bits R l f t row →
+    Stands p l (λ b. Q.◌*◌ (f b) (power t (turned bits b)))
+twisting-end p bits R l f t row size over long all b hb = (all b (omega (hb, long))).0 (omega (turned-less bits b, size, over))
+
+-- A column that is transformed and has its factors is one of the whole transform after as many levels.
+pub column-finished :
+    (p bits R C c n : ℕ) (w : ℚ) (l : List ℕ) (h : ℕ → ℚ) → R ≡ 2 ^ bits → R ≡ 2 * (R / 2) → R * C ≡ n → c < C → Whole w → Wholes h →
+    Stands p l (λ b. Q.◌*◌ (stage bits (R / 2) (power w C) (λ r. h (r * C + c)) b) (power (power w c) (turned bits b))) →
+    Stands p l (λ b. stage bits (n / 2) w h (b * C + c))
+column-finished p bits R C c n w l h size even whole hc hw hh all b hb =
+    let d = turned bits b in
+    let swap : c * d ≡ d * c = omega in
+    let powers : power (power w c) d ≡ power (power w d) c = sym (power-mul w c d) ∙ ap (power w) swap ∙ power-mul w d c in
+    let wide : R * C ≡ 2 * (R / 2 * C) = ap (λ (t : ℕ). t * C) even ∙ omega in
+    let half : R / 2 * C ≡ n / 2 = omega (wide, whole) in
+    held-same p _ _ _ (alike-same p _ _ (ap (λ (x : ℚ). Q.◌*◌ (stage bits (R / 2) (power w C) (λ r. h (r * C + c)) b) x) powers
+        ∙ column-turned bits b c C (R / 2) w h (omega (size, even)) hc ∙ ap (λ (t : ℕ). stage bits t w h (b * C + c)) half))
+      (wholes-stage bits (n / 2) w h hw hh _) (all b hb)
+
+-- The weights of a column are the powers that its places in the operand ask for.
+pub column-weighed :
+    (p C c : ℕ) (v : ℚ) (l : List ℕ) (f : ℕ → ℚ) → Whole v → Wholes f → Stands p l (λ r. Q.◌*◌ (f (r * C + c)) (Q.◌*◌ (power v c) (power (power v C) r))) →
+    Stands p l (λ r. Q.◌*◌ (f (r * C + c)) (power v (r * C + c)))
+column-weighed p C c v l f hv hf all r hr =
+    held-same p _ _ _ (alike-same p _ _ (ap (λ (x : ℚ). Q.◌*◌ (f (r * C + c)) x) (column-power v C c r))) (whole-mul _ _ (hf _) (whole-power v _ hv)) (all r hr)
+
+-- Where nothing turns, all the weights are 1.
+pub column-plain :
+    (p C c : ℕ) (v : ℚ) (l : List ℕ) (f : ℕ → ℚ) → v ≡ 𝟙 → Wholes f → Stands p l (λ r. f (r * C + c)) → Stands p l (λ r. Q.◌*◌ (f (r * C + c)) (power v (r * C + c)))
+column-plain p C c v l f one hf all r hr =
+    let is : Q.◌*◌ (f (r * C + c)) (power v (r * C + c)) ≡ f (r * C + c) =
+        ap (λ (x : ℚ). Q.◌*◌ (f (r * C + c)) (power x (r * C + c))) one ∙ ap (Q.◌*◌ (f (r * C + c))) (power-one (r * C + c)) ∙ ring (reify atom) unfold alike in tt in
+    subst (Held p (get_or l r 0)) (sym is) (all r hr)
+
+-- ---- Eight more columns of the block
+
+pub upright-rows : (p : ℕ) (l : List ℕ) (R C first : ℕ) (f : ℕ → ℚ) → Upright p l R C 8 first f → Grid p l 8 R (λ i r. f (r * C + (first + i)))
+upright-rows p l R C first f all i r hi hr = all r i hr hi
+
+pub laid-next :
+    (K : ℕ → ℚ → Type 0) (block out new : List ℕ) (R C width at first : ℕ) (f : ℕ → ℚ) → at + 8 ≤ width → Scattered block out new R width at 8 →
+    ((i r : ℕ) → i < 8 → r < R → K (get_or out (i * R + r) 0) (f (r * C + (first + at + i)))) →
+    Laid K block R C width at first f → Laid K new R C width (at + 8) first f
+laid-next K block out new R C width at first f room (put , kept) turned before r j hr hj = elim (side j at) [
+      inl less ↦ subst (λ (x : ℕ). K x (f (r * C + (first + j)))) (sym (kept r j hr (omega (less, room)) (inl less))) (before r j hr less)
+    | inr from ↦
+        let i : ℕ = j - at in
+        let is : at + i ≡ j = omega from in
+        let there : first + at + i ≡ first + j = omega from in
+        subst (λ (t : ℕ). K (get_or new (r * width + t) 0) (f (r * C + (first + j)))) is
+          (subst (λ (x : ℕ). K x (f (r * C + (first + j)))) (sym (put r i hr (omega (from, hj))))
+            (subst (λ (t : ℕ). K (get_or out (i * R + r) 0) (f (r * C + t))) there (turned i r (omega (from, hj)) hr)))
+    ]
+  where
+    side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    side x y = omega
+
+-- ---- What the code of the walk reads
+
+pub line-read :
+    (a line : List ℕ) (s e j x : ℕ) → line ≡ drop s (take e a) → s ≤ e → e ≤ length a → get_elem? line j ≡ some x → (s + j < e) × (get_or a (s + j) 0 ≡ x)
+line-read a line s e j x is order fits at =
+    let (inside, value) = read line j x at in
+    let size : length line ≡ e - s = ap length is ∙ length-drop s (take e a) ∙ ap (λ (t : ℕ). t - s) (length-take_of_le e a fits) in
+    let less : s + j < e = omega (inside, size, order) in
+    (less, sym (ap (λ (t : List ℕ). get_or t j 0) is ∙ piece-entry a s e j less) ∙ value)
+
+pub line-size : (a line : List ℕ) (s e : ℕ) → line ≡ drop s (take e a) → e ≤ length a → length line ≡ e - s
+line-size a line s e is fits = ap length is ∙ length-drop s (take e a) ∙ ap (λ (t : ℕ). t - s) (length-take_of_le e a fits)
+
+pub at-start : (R C first : ℕ) (negative : Bool) → 0 < R → At R C first negative 0 first 0 false
+at-start R C first negative positive =
+    let none : 0 * R + 0 ≡ 0 = omega in
+    let (d, r) = block-at 0 R 0 positive in
+    (omega, sym (ap (λ (t : ℕ). t % R) (sym none) ∙ r),
+      (ring (reify atom) unfold alike in tt) ∙ ap (λ (t : ℕ). Q.◌*◌ 𝟙 (power (sign negative) t)) (sym (ap (λ (t : ℕ). t / R) (sym none) ∙ d)))
+
+pub signed-in : (t : Bool) (x v e : ℚ) → sign t ≡ Q.◌*◌ 𝟙 e → (t ≡ true → Q.◌-◌ x v ≡ Q.◌+◌ x (Q.◌*◌ e v)) × (t ≡ false → Q.◌+◌ x v ≡ Q.◌+◌ x (Q.◌*◌ e v))
+signed-in t x v e is =
+    (λ on. lin (multiple v (sym is) & multiple v (ap sign on)) (reify atom) unfold follows in tt,
+     λ off. lin (multiple v (sym is) & multiple v (ap sign off)) (reify atom) unfold follows in tt)
+
+pub held-along : (p r : ℕ) (u v : ℚ) (i j : ℕ) → j ≡ i + 1 → Held p r (Q.◌*◌ (Q.◌*◌ u (power v i)) v) → Held p r (Q.◌*◌ u (power v j))
+held-along p r u v i j is held =
+    let next : suc i ≡ j = omega is in
+    subst (λ (t : ℕ). Held p r (Q.◌*◌ u (power v t))) next (subst (Held p r) (ring (reify atom) unfold alike in tt) held)
+
+pub held-along-first : (p r : ℕ) (u v : ℚ) → Held p r u → Held p r (Q.◌*◌ u (power v 0))
+held-along-first p r u v held = subst (Held p r) (ring (reify atom) unfold alike in tt) held
+
+-- The sign changes where the rows start again, if the product is the negative one.
+pub signs-over : (t negative t' : Bool) → ((negative ≡ true) × (t ≡ false) × (t' ≡ true)) ⊎ ((negative ≡ false) × (sign t ≡ 𝟙) × (t' ≡ false)) ⊎ ((negative ≡ true) × (t ≡ true) × (t' ≡ false)) →
+    sign t' ≡ Q.◌*◌ (sign t) (sign negative)
+signs-over t negative t' (inl (a , b , c)) = ap sign c ∙ (ring (reify atom) unfold alike in tt) ∙ ap₂ (λ (x y : Bool). Q.◌*◌ (sign x) (sign y)) (sym b) (sym a)
+signs-over t negative t' (inr (inl (a , b , c))) = ap sign c ∙ (ring (reify atom) unfold alike in tt) ∙ ap₂ Q.◌*◌ (sym b) (sym (ap sign a))
+signs-over t negative t' (inr (inr (a , b , c))) = ap sign c ∙ (ring (reify atom) unfold alike in tt) ∙ ap₂ (λ (x y : Bool). Q.◌*◌ (sign x) (sign y)) (sym b) (sym a)
+
+-- ---- The jobs over the rows
+
+-- The blocks of all columns, side by side.
+abbrev pub Abreast : (p : ℕ) (blocks : List (List ℕ)) (R C width : ℕ) (f : ℕ → ℚ) → Type 0
+Abreast p blocks R C width f = (b : ℕ) → b < length blocks → Blocked p (get_or blocks b []) R C width width (b * width) f
+
+abbrev pub either_of : {A B : Type 0} → (A → B) → B → Option A → B
+either_of get a none = a
+either_of get a (some b) = get b
+
+-- `count` rows, from `first` on.
+abbrev pub Rowed : (p : ℕ) (l : List ℕ) (C count first : ℕ) (F : ℕ → ℕ → ℚ) → Type 0
+Rowed p l C count first F = (i c : ℕ) → i < count → c < C → Held p (get_or l (i * C + c) 0) (F (first + i) c)
+
+-- The columns' transforms of `f` by themselves, times the length of a row, which the rows' transforms back leave.
+abbrev pub upright : (bits R C : ℕ) (w : ℚ) (f : ℕ → ℚ) → ℕ → ℕ → ℚ
+upright bits R C w f r c = Q.◌*◌ (nat C) (stage bits (R / 2) (power w C) (λ t. f (t * C + c)) r)
+
+pub block-read : (blocks : List (List ℕ)) (b : ℕ) (l : List ℕ) → get_elem? blocks b ≡ some l → (b < length blocks) × (get_or blocks b [] ≡ l)
+block-read blocks b l is = elim (side b (length blocks)) [
+      inl inside ↦ (inside, some_inj.0 (sym (get_elem?-eq-get_or blocks [] inside) ∙ is))
+    | inr outside ↦ absurd (none-ne-some l (sym (get_elem?-eq-none blocks outside) ∙ is))
+    ]
+  where
+    side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    side x y = omega
+
+-- The first `count` entries of a row are there.
+abbrev pub Reached : (p : ℕ) (l : List ℕ) (C row count : ℕ) (f : ℕ → ℚ) → Type 0
+Reached p l C row count f = (c : ℕ) → c < count → Held p (get_or l c 0) (f (row * C + c))
+
+pub reached-next :
+    (p : ℕ) (l line new block : List ℕ) (R C width row b : ℕ) (f : ℕ → ℚ) → row < R → (b + 1) * width ≤ length l → line ≡ drop (row * width) (take ((row + 1) * width) block) →
+    length line ≡ width → new ≡ (take (b * width) (take ((b + 1) * width) l) ++ line) ++ drop ((b + 1) * width) l →
+    Blocked p block R C width width (b * width) f → Reached p l C row (b * width) f → Reached p new C row ((b + 1) * width) f
+reached-next p l line new block R C width row b f hr fits line-is size new-is all before c hc = elim (side c (b * width)) [
+      inl less ↦ moved (sym (ap (λ (t : List ℕ). get_or t c 0) new-is ∙ front-entry l line (b * width) ((b + 1) * width) c (omega next) fits less)) (before c less)
+    | inr from ↦
+        let j : ℕ = c - b * width in
+        let is : b * width + j ≡ c = omega from in
+        let hj : j < width = omega (from, hc, next) in
+        let above : (row + 1) * width ≡ row * width + width = omega in
+        let entry : get_or new c 0 ≡ get_or block (row * width + j) 0 =
+            ap (λ (t : List ℕ). get_or t c 0) new-is ∙ ap (λ (t : ℕ). get_or ((take (b * width) (take ((b + 1) * width) l) ++ line) ++ drop ((b + 1) * width) l) t 0) (sym is)
+            ∙ middle-entry l line (b * width) ((b + 1) * width) j (omega next) fits (omega (hj, size))
+            ∙ ap (λ (t : List ℕ). get_or t j 0) line-is ∙ piece-entry block (row * width) ((row + 1) * width) j (omega (above, hj)) in
+        moved (sym entry) (subst (λ (t : ℕ). Held p (get_or block (row * width + j) 0) (f (row * C + t))) is (all row j hr hj))
+    ]
+  where
+    next : (b + 1) * width ≡ b * width + width
+    next = omega
+    side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    side x y = omega
+
+pub rowed-next :
+    (p : ℕ) (l row new : List ℕ) (C first i : ℕ) (F : ℕ → ℕ → ℚ) → (i + 1) * C ≤ length l → length row ≡ C → new ≡ (take (i * C) (take ((i + 1) * C) l) ++ row) ++ drop ((i + 1) * C) l →
+    Stands p row (F (first + i)) → Rowed p l C i first F → Rowed p new C (i + 1) first F
+rowed-next p l row new C first i F fits size new-is all before r c hr hc = elim (side r i hr) [
+      inl less ↦
+        let up : suc r * C ≤ i * C = mul-le-mul {m₂ = C} omega omega in
+        moved (sym (ap (λ (t : List ℕ). get_or t (r * C + c) 0) new-is ∙ front-entry l row (i * C) ((i + 1) * C) (r * C + c) (omega next) fits (omega (up, hc)))) (before r c less hc)
+    | inr here ↦
+        let entry : get_or new (i * C + c) 0 ≡ get_or row c 0 =
+            ap (λ (t : List ℕ). get_or t (i * C + c) 0) new-is ∙ middle-entry l row (i * C) ((i + 1) * C) c (omega next) fits (omega (hc, size)) in
+        subst (λ (t : ℕ). Held p (get_or new (t * C + c) 0) (F (first + t) c)) (sym here) (moved (sym entry) (all c (omega (hc, size))))
+    ]
+  where
+    next : (i + 1) * C ≡ i * C + C
+    next = omega
+    side : (x y : ℕ) → x < y + 1 → (x < y) ⊎ (x ≡ y)
+    side x y h = omega h
+
+two-add : (a b : ℕ) → 2 ^ (a + b) ≡ 2 ^ a * 2 ^ b
+two-add zero b = omega
+two-add (suc a) b =
+    let up : 2 ^ suc a ≡ 2 * 2 ^ a = omega in
+    let up' : 2 ^ (suc a + b) ≡ 2 * 2 ^ (a + b) = omega in
+    omega (up', two-add a b, ap (λ (x : ℕ). x * 2 ^ b) up)
+
+pub length-power : (n R C a : ℕ) → R ≡ 2 ^ a → Twos C → R * C ≡ n → (k : ℕ) × (n ≡ 2 ^ k)
+length-power n R C a rows (j , two) whole =
+    let up : 2 ^ suc j ≡ 2 * 2 ^ j = omega in
+    (a + suc j, sym whole ∙ ap₂ (λ (x y : ℕ). x * y) rows (two ∙ sym up) ∙ sym (two-add a (suc j)))
+
+pub twos-more : (x : ℕ) → Twos x → 1 < x
+twos-more x (k , is) = omega (is, pow_pos k)
+
+-- The rows' part of the transform, and the product term by term.
+pub row-done :
+    (p n a k R C row : ℕ) (w : ℚ) (f : ℕ → ℚ) (l : List ℕ) (s : Shape n a k R C) → length l ≡ C → Whole w → Wholes f →
+    Stands p l (stage s.b (C / 2) (power w (2 ^ a)) (λ c. stage a (n / 2) w f (row * C + c))) → Stands p l (λ c. stage k (n / 2) w f (row * C + c))
+row-done p n a k R C row w f l s size hw hf all c hc =
+    let is = row-finished a s.b row c C (R / 2) w f (sym s.columns) (omega (size, hc)) (sym s.rows ∙ s.rows-even) in
+    let is' : stage s.b (C / 2) (power w (2 ^ a)) (λ c'. stage a (n / 2) w f (row * C + c')) c ≡ stage k (n / 2) w f (row * C + c) =
+        ap (λ (t : ℕ). stage s.b (C / 2) (power w (2 ^ a)) (λ c'. stage a t w f (row * C + c')) c) (sym s.half) ∙ is
+        ∙ ap₂ (λ (d t : ℕ). stage d t w f (row * C + c)) s.sum s.half in
+    held-same p _ _ _ (alike-same p _ _ is') (wholes-stage k (n / 2) w f hw hf _) (all c hc)
+
+pub row-multiplied :
+    (p n k R C row : ℕ) (w : ℚ) (a b c : ℕ → ℚ) (l : List ℕ) → n ≡ 2 ^ k → R * C ≡ n → 1 < R → row < R → length l ≡ C → Whole w → Wholes a → Wholes b → Wholes c →
+    Alike p (power w (n / 2)) (neg 𝟙) → IsProduct p n a b c →
+    Stands p l (λ i. Q.◌*◌ (stage k (n / 2) w a (row * C + i)) (stage k (n / 2) w b (row * C + i))) → Stands p l (λ i. stage k (n / 2) w c (row * C + i))
+row-multiplied p n zero R C row w a b c l size whole more hr long hw ha hb hc root product all i hi =
+    let least : 2 * C ≤ R * C = mul-le-mul {m₂ = C} omega omega in
+    absurd (omega (least, whole, size, long, hi))
+row-multiplied p n (suc k) R C row w a b c l size whole more hr long hw ha hb hc root product all i hi =
+    let up : 2 ^ suc k ≡ 2 * 2 ^ k = omega in
+    let even : 2 * (n / 2) ≡ n = omega (size, up) in
+    let less : row * C + i < 2 ^ suc k = omega (place-less R C row i hr (omega (hi, long)), whole, size) in
+    held-same p _ _ _
+      (product-stage p (suc k) (n / 2) (row * C + i) w a b c hw ha hb hc root (even ∙ size) less (subst (λ (t : ℕ). IsProduct p t a b c) (sym even) product))
+      (wholes-stage (suc k) (n / 2) w c hw hc _) (all i hi)
+
+-- ---- The columns again, on the way back
+
+abbrev pub Stacked : (p : ℕ) (blocks : List (List ℕ)) (C height : ℕ) (F : ℕ → ℕ → ℚ) → Type 0
+Stacked p blocks C height F = (q : ℕ) → q < length blocks → Rowed p (get_or blocks q []) C height (q * height) F
+
+-- The rows below `row` have crossed, and the first `at` entries of `row`.
+abbrev pub Crossed : (p : ℕ) (l : List ℕ) (R first row at : ℕ) (F : ℕ → ℕ → ℚ) → Type 0
+Crossed p l R first row at F = (r j : ℕ) → r < R → j < 8 → (r < row) ⊎ ((r ≡ row) × (j < at)) → Held p (get_or l (j * R + r) 0) (F r (first + j))
+
+pub crossed-row : (p : ℕ) (l : List ℕ) (R first row at : ℕ) (F : ℕ → ℕ → ℚ) → 8 ≤ at → Crossed p l R first row at F → Crossed p l R first (row + 1) 0 F
+crossed-row p l R first row at F over all r j hr hj way = all r j hr hj (where-is r j hj way)
+  where
+    where-is : (r j : ℕ) → j < 8 → (r < row + 1) ⊎ ((r ≡ row + 1) × (j < 0)) → (r < row) ⊎ ((r ≡ row) × (j < at))
+    where-is r j hj way = omega (way, hj, over)
+
+pub crossed-next :
+    (p : ℕ) (l : List ℕ) (R first row at y : ℕ) (F : ℕ → ℕ → ℚ) → row < R → at < 8 → length l ≡ 8 * R → Held p y (F row (first + at)) →
+    Crossed p l R first row at F → Crossed p (set l (at * R + row) y) R first row (at + 1) F
+crossed-next p l R first row at y F here below long held all r j hr hj way = elim (side r j way) [
+      inl before ↦ moved (sym (get_or-set-ne l (at * R + row) (j * R + r) y 0 (λ same. apart r j (places at j row r R here hr same) before))) (all r j hr hj before)
+    | inr (r-is, j-is) ↦
+        subst₂ (λ (r j : ℕ). Held p (get_or (set l (at * R + row) y) (j * R + r) 0) (F r (first + j))) (sym r-is) (sym j-is)
+          (moved (sym (get_or-set_same l (at * R + row) y 0 (omega (place-inside at row R 8 below here, long)))) held)
+    ]
+  where
+    side : (r j : ℕ) → (r < row) ⊎ ((r ≡ row) × (j < at + 1)) → ((r < row) ⊎ ((r ≡ row) × (j < at))) ⊎ ((r ≡ row) × (j ≡ at))
+    side r j way = omega way
+    apart : (r j : ℕ) → (at ≡ j) × (row ≡ r) → (r < row) ⊎ ((r ≡ row) × (j < at)) → ⊥
+    apart r j same before = absurd (omega (same, before))
+
+-- What the code reads for a row: the block that has it, and where in it.
+pub stacked-read :
+    (p : ℕ) (blocks : List (List ℕ)) (block line : List ℕ) (R C height row start first j x : ℕ) (F : ℕ → ℕ → ℚ) → 0 < height → first + 8 ≤ C → j < 8 →
+    get_elem? blocks (row / height) ≡ some block → start ≡ row % height * C + first → line ≡ drop start (take (start + 8) block) → start + 8 ≤ length block →
+    get_elem? line j ≡ some x → Stacked p blocks C height F → Held p x (F row (first + j))
+stacked-read p blocks block line R C height row start first j x F positive room hj at start-is line-is fits entry all =
+    let (inside, block-is) = block-read blocks (row / height) block at in
+    let (_, value) = line-read block line start (start + 8) j x line-is omega fits entry in
+    let held = all (row / height) inside (row % height) (first + j) (mod-lt row positive) (omega (room, hj)) in
+    let place : row % height * C + (first + j) ≡ start + j = omega start-is in
+    let there : row / height * height + row % height ≡ row = div-add-mod' row height in
+    subst (λ (r : ℕ). Held p x (F r (first + j))) there
+      (moved (ap (λ (l : List ℕ). get_or l (row % height * C + (first + j)) 0) block-is ∙ ap (λ (t : ℕ). get_or block t 0) place ∙ value) held)
+
+-- A column after its transform back: the length, its inverse, and the weights come off.
+pub column-cleared :
+    (p R C n c r x : ℕ) (v t u : ℚ) (f : ℕ → ℚ) → R * C ≡ n → Whole v → Whole t → Whole u → Wholes f → Alike p (Q.◌*◌ (nat n) u) 𝟙 → Alike p (Q.◌*◌ v t) 𝟙 →
+    Plain p x (Q.◌*◌ (Q.◌*◌ (nat R) (Q.◌*◌ (nat C) (Q.◌*◌ (f (r * C + c)) (power v (r * C + c))))) (Q.◌*◌ (Q.◌*◌ u (power t c)) (power (power t C) r))) →
+    Plain p x (f (r * C + c))
+column-cleared p R C n c r x v t u f whole hv ht hu hf one one' plain =
+    let i = r * C + c in
+    let size : nat n ≡ Q.◌*◌ (nat R) (nat C) = ap nat (sym whole) ∙ nat-mul R C in
+    cleared p x i (nat n) (f i) v u t (whole-nat n) (hf i) hv hu ht one one'
+      (subst (Plain p x) (lin (multiple (Q.◌*◌ (Q.◌*◌ (Q.◌*◌ (nat R) (nat C)) (Q.◌*◌ (f i) (power v i))) u) (column-power t C c r)
+          & multiple (Q.◌*◌ (Q.◌*◌ (f i) (power v i)) (Q.◌*◌ u (power t i))) (sym size)) (reify atom) unfold follows in tt) plain)
+
+pub column-cleared-plain :
+    (p R C n c r x : ℕ) (v u : ℚ) (f : ℕ → ℚ) → R * C ≡ n → v ≡ 𝟙 → Whole u → Wholes f → Alike p (Q.◌*◌ (nat n) u) 𝟙 →
+    Plain p x (Q.◌*◌ (Q.◌*◌ (nat R) (Q.◌*◌ (nat C) (Q.◌*◌ (f (r * C + c)) (power v (r * C + c))))) (Q.◌*◌ u (power 𝟙 r))) → Plain p x (f (r * C + c))
+column-cleared-plain p R C n c r x v u f whole v-is hu hf one plain =
+    column-cleared p R C n c r x 𝟙 𝟙 u f whole (whole-nat 1) (whole-nat 1) hu hf one (alike-same p _ _ (ring (reify atom) unfold alike in tt))
+      (subst (λ (z : ℚ). Plain p x (Q.◌*◌ (Q.◌*◌ (nat R) (Q.◌*◌ (nat C) (Q.◌*◌ (f (r * C + c)) (power z (r * C + c))))) (Q.◌*◌ (Q.◌*◌ u (power 𝟙 c)) (power (power 𝟙 C) r)))) v-is
+        (subst (λ (z : ℚ). Plain p x (Q.◌*◌ (Q.◌*◌ (nat R) (Q.◌*◌ (nat C) (Q.◌*◌ (f (r * C + c)) (power v (r * C + c))))) z)) (sym ones) plain))
+  where
+    ones : Q.◌*◌ (Q.◌*◌ u (power 𝟙 c)) (power (power 𝟙 C) r) ≡ Q.◌*◌ u (power 𝟙 r)
+    ones = lin (multiple (Q.◌*◌ u (power (power 𝟙 C) r)) (power-one c) & multiple u (ap (λ (z : ℚ). power z r) (power-one C))) (reify atom) unfold follows in tt
+
+-- The inverse of 1 is 1, and so are its powers.
+pub alike-one : (p n : ℕ) (v t : ℚ) → v ≡ 𝟙 → Whole t → Alike p (Q.◌*◌ v t) 𝟙 → Alike p (power t n) 𝟙
+alike-one p n v t is ht one =
+    let one' : Alike p (Q.◌*◌ 𝟙 t) 𝟙 = subst (λ (z : ℚ). Alike p (Q.◌*◌ z t) 𝟙) is one in
+    alike-trans p _ _ _ (alike-same p _ _ (lin (multiple (neg (power t n)) (power-one n)) (reify atom) unfold follows in tt)) (turns-back p n 𝟙 t (whole-nat 1) ht one')
+
+-- One piece of eight is lent and comes back as something else.
+pub lent-piece :
+    (H : ℕ → ℚ → Type 0) (l part : List ℕ) (R row : ℕ) (F : ℕ → ℚ) → (row + 1) * R ≤ length l → part ≡ drop (row * R) (take ((row + 1) * R) l) →
+    ((c : ℕ) → c < R → H (get_or l (row * R + c) 0) (F c)) → (c : ℕ) → c < R → H (get_or part c 0) (F c)
+lent-piece H l part R row F fits is all c hc =
+    let next : (row + 1) * R ≡ row * R + R = omega in
+    subst (λ (x : ℕ). H x (F c)) (sym (ap (λ (t : List ℕ). get_or t c 0) is ∙ piece-entry l (row * R) ((row + 1) * R) c (omega (next, hc)))) (all c hc)
+
+pub back-piece :
+    (K H : ℕ → ℚ → Type 0) (l part new : List ℕ) (n R row : ℕ) (F G : ℕ → ℕ → ℚ) → (row + 1) * R ≤ length l → length part ≡ R →
+    new ≡ (take (row * R) (take ((row + 1) * R) l) ++ part) ++ drop ((row + 1) * R) l → ((c : ℕ) → c < R → K (get_or part c 0) (G row c)) →
+    ((i r : ℕ) → i < n → r < R → (i < row → K (get_or l (i * R + r) 0) (G i r)) × (row ≤ i → H (get_or l (i * R + r) 0) (F i r))) →
+    (i r : ℕ) → i < n → r < R → (i < row + 1 → K (get_or new (i * R + r) 0) (G i r)) × (row + 1 ≤ i → H (get_or new (i * R + r) 0) (F i r))
+back-piece K H l part new n R row F G fits size new-is done all i r hi hr =
+    (λ below. elim (side i row below) [
+        inl less ↦
+          let up : suc i * R ≤ row * R = mul-le-mul {m₂ = R} omega omega in
+          subst (λ (x : ℕ). K x (G i r)) (sym (ap (λ (t : List ℕ). get_or t (i * R + r) 0) new-is ∙ front-entry l part (row * R) ((row + 1) * R) (i * R + r) (omega next) fits (omega (up, hr))))
+            ((all i r hi hr).0 less)
+      | inr here ↦
+          let entry = ap (λ (t : List ℕ). get_or t (row * R + r) 0) new-is ∙ middle-entry l part (row * R) ((row + 1) * R) r (omega next) fits (omega (hr, size)) in
+          subst (λ (j : ℕ). K (get_or new (j * R + r) 0) (G j r)) (sym here) (subst (λ (x : ℕ). K x (G row r)) (sym entry) (done r hr))
+      ],
+     λ from.
+        let up : (row + 1) * R ≤ i * R = mul-le-mul {m₂ = R} from omega in
+        subst (λ (x : ℕ). H x (F i r)) (sym (ap (λ (t : List ℕ). get_or t (i * R + r) 0) new-is ∙ after-entry l part (row * R) ((row + 1) * R) (i * R + r) (omega next) fits (omega (next, size)) (omega up)))
+          ((all i r hi hr).1 (omega from)))
+  where
+    next : (row + 1) * R ≡ row * R + R
+    next = omega
+    side : (x y : ℕ) → x < y + 1 → (x < y) ⊎ (x ≡ y)
+    side x y h = omega h
+
+-- ---- Coefficients in their order, from the blocks of all columns
+
+abbrev pub Fenced : (K : ℕ → ℚ → Type 0) (blocks : List (List ℕ)) (R C width : ℕ) (f : ℕ → ℚ) → Type 0
+Fenced K blocks R C width f = (b : ℕ) → b < length blocks → Laid K (get_or blocks b []) R C width width (b * width) f
+
+pub fenced-next :
+    (K : ℕ → ℚ → Type 0) (blocks : List (List ℕ)) (block line l new : List ℕ) (R C n width start done size row column inside from : ℕ) (f : ℕ → ℚ) →
+    R * C ≡ n → 0 < C → 0 < width → start + length l ≤ n → row ≡ (start + done) / C → column ≡ (start + done) % C → inside ≡ column % width → from ≡ row * width + inside →
+    size ≤ width - inside → done + size ≤ length l → get_elem? blocks (column / width) ≡ some block → line ≡ drop from (take (from + size) block) → length line ≡ size →
+    new ≡ (take done (take (done + size) l) ++ line) ++ drop (done + size) l → Fenced K blocks R C width f →
+    ((i : ℕ) → i < done → K (get_or l i 0) (f (start + i))) → (i : ℕ) → i < done + size → K (get_or new i 0) (f (start + i))
+fenced-next K blocks block line l new R C n width start done size row column inside from f whole hc hw fits row-is column-is inside-is from-is most room at line-is long new-is all before i hi =
+    elim (side i done) [
+      inl less ↦ subst (λ (x : ℕ). K x (f (start + i))) (sym (ap (λ (t : List ℕ). get_or t i 0) new-is ∙ front-entry l line done (done + size) i omega room less)) (before i less)
+    | inr past ↦
+        let j : ℕ = i - done in
+        let is : done + j ≡ i = omega past in
+        let hj : j < size = omega (past, hi) in
+        let b = column / width in
+        let wide : inside < width = omega (inside-is, mod-lt column hw) in
+        let place : start + done ≡ row * C + column = omega (div-add-mod' (start + done) C, ap (λ (x : ℕ). x * C) row-is, column-is) in
+        let inner : column ≡ b * width + inside = omega (div-add-mod' column width, inside-is) in
+        let hr : row < R = below row (omega (place, fits, room, hj)) in
+        let (hb, block-is) = block-read blocks b block at in
+        let held = all b hb row (inside + j) hr (omega (hj, most, wide)) in
+        let there : row * C + (b * width + (inside + j)) ≡ start + i = omega (place, inner, is) in
+        let spot : row * width + (inside + j) ≡ from + j = omega from-is in
+        let entry : get_or new i 0 ≡ get_or (get_or blocks b []) (row * width + (inside + j)) 0 =
+            ap (λ (t : List ℕ). get_or t i 0) new-is ∙ ap (λ (t : ℕ). get_or ((take done (take (done + size) l) ++ line) ++ drop (done + size) l) t 0) (sym is)
+            ∙ middle-entry l line done (done + size) j omega room (omega (hj, long)) ∙ ap (λ (t : List ℕ). get_or t j 0) line-is ∙ piece-entry block from (from + size) j (omega hj)
+            ∙ ap (λ (t : ℕ). get_or block t 0) (sym spot) ∙ ap (λ (t : List ℕ). get_or t (row * width + (inside + j)) 0) (sym block-is) in
+        subst₂ (λ (x m : ℕ). K x (f m)) (sym entry) there held
+    ]
+  where
+    side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    side x y = omega
+    split : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+    split x y = omega
+    below : (row : ℕ) → row * C < n → row < R
+    below row less = elim (split row R) [
+        inl yes' ↦ yes'
+      | inr over ↦ let more : R * C ≤ row * C = mul-le-mul {m₂ = C} over omega in absurd (omega (more, less, whole))
+      ]
+
+pub piece-length :
+    (l line new : List ℕ) (s size : ℕ) → s + size ≤ length l → length line ≡ size → new ≡ (take s (take (s + size) l) ++ line) ++ drop (s + size) l → length new ≡ length l
+piece-length l line new s size fits long is =
+    let inner : s ≤ length (take (s + size) l) = omega (length-take_of_le (s + size) l fits) in
+    ap length is ∙ length-append (take s (take (s + size) l) ++ line) (drop (s + size) l)
+    ∙ omega (length-append (take s (take (s + size) l)) line, length-take_of_le s (take (s + size) l) inner, length-drop (s + size) l, fits, long)
+
+-- ---- One more block at the end of the blocks
+
+pub blocks-next :
+    (K : ℕ → List ℕ → Type 0) (blocks new : List (List ℕ)) (block : List ℕ) (at : ℕ) → new ≡ blocks ++ (block ∷ []) → at ≡ length blocks → K at block →
+    ((b : ℕ) → b < length blocks → K b (get_or blocks b [])) → (b : ℕ) → b < length new → K b (get_or new b [])
+blocks-next K blocks new block at is at-is one before b inside =
+    subst (λ (l : List (List ℕ)). K b (get_or l b [])) (sym is) (elim (side b (length blocks) (omega (inside, ap length is, length-append blocks (block ∷ [])))) [
+      inl less ↦ subst (K b) (sym (in-front blocks b less)) (before b less)
+    | inr here ↦
+        subst₂ K (at-is ∙ sym here) (sym (ap (λ (t : ℕ). get_or (blocks ++ (block ∷ [])) t []) here ∙ last-entry blocks)) one
+    ])
+  where
+    side : (x y : ℕ) → x < y + 1 → (x < y) ⊎ (x ≡ y)
+    side x y h = omega h
+    last-entry : (l : List (List ℕ)) → get_or (l ++ (block ∷ [])) (length l) [] ≡ block
+    last-entry [] = refl
+    last-entry (x ∷ l) = last-entry l
+    in-front : (l : List (List ℕ)) (i : ℕ) → i < length l → get_or (l ++ (block ∷ [])) i [] ≡ get_or l i []
+    in-front [] i inside = absurd (omega inside)
+    in-front (x ∷ l) zero inside = refl
+    in-front (x ∷ l) (suc i) inside = in-front l i (omega inside)
+
+-- ---- A product of two operands
+
+pub wholes-weighted : (p : ℕ) (g : ℚ) (n : ℕ) (negative : Bool) (a b : List ℕ) → Whole g → Wholes (weighted p g n negative a b)
+wholes-weighted p g n negative a b hg = wholes-spun (sign negative) (spin p g n negative) n (length a + length b) _ (whole-sign negative) (whole-spin p g n negative hg) (λ i. whole-nat _)
+
+pub wholes-operand : (p : ℕ) (g : ℚ) (n : ℕ) (negative : Bool) (l : List ℕ) → Whole g → Wholes (operand p g n negative l)
+wholes-operand p g n negative l hg = wholes-spun (sign negative) (spin p g n negative) n (length l) _ (whole-sign negative) (whole-spin p g n negative hg) (λ i. whole-nat _)
+
+pub weighted-product :
+    (p : ℕ) (g : ℚ) (n : ℕ) (negative : Bool) (a b : List ℕ) → 0 < n → Whole g → Alike p (power (spin p g n negative) n) (sign negative) →
+    IsProduct p n (operand p g n negative a) (operand p g n negative b) (weighted p g n negative a b)
+weighted-product p g n negative a b positive hg root =
+    folded-product p n (length a) (length b) (length a + length b) (sign negative) (spin p g n negative) (coefficients a) (coefficients b) (λ i. nat (product_of a b i))
+      positive (whole-sign negative) (whole-spin p g n negative hg) (λ i. whole-nat _) (λ i. whole-nat _) (λ i. whole-nat _) root (product-poly a b)
+
+pub wholes-cycle : (n : ℕ) (negative : Bool) (a b : List ℕ) → Wholes (cycle negative n a b)
+wholes-cycle n negative a b = wholes-folds (sign negative) n (length a + length b) _ (whole-sign negative) (λ i. whole-nat _)
+
+pub product-some : (x y : ℕ) → 0 < x → 0 < y → 0 < x * y
+product-some x y hx hy =
+    let up : 1 * y ≤ x * y = mul-le-mul {m₂ = y} hx omega in
+    omega (up, hy)

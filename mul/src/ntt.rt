@@ -258,7 +258,7 @@ impl Field {
 
     /// Each entry of `x` times `factor`, which is not in the form, so that the entries leave it. With
     /// `turning`, each entry's factor is `ratio` times the one before.
-    fn leave_each(&self, x: &mut [u64], mut factor: u64, ratio: u64, turning: bool)
+    pub(crate) fn leave_each(&self, x: &mut [u64], mut factor: u64, ratio: u64, turning: bool)
         ensures same_length { length x.new ≡ length x.old }
         ensures left {
             (f : ℕ → ℚ) (u t : ℚ) → Stands self.now.prime x.old f → Plain self.now.prime factor u → Held self.now.prime ratio t → (turning ≡ false → t ≡ 𝟙) →
@@ -407,7 +407,7 @@ impl Field {
 
     /// Each entry times the power of `ratio` that its place gives.
     #[inline]
-    fn turn(&self, entries: &mut [u64], ratio: u64)
+    pub(crate) fn turn(&self, entries: &mut [u64], ratio: u64)
         ensures same_length { length entries.new ≡ length entries.old }
         ensures turned {
             (v : ℚ) (f : ℕ → ℚ) → Held self.now.prime ratio v → Stands self.now.prime entries.old f →
@@ -651,7 +651,7 @@ fn gather(together: &mut [u64], x: &[u64], rows: usize, columns: usize, first: u
 
 /// Copies the columns back.
 #[inline]
-fn scatter(x: &mut [u64], together: &[u64], rows: usize, columns: usize, first: usize, count: usize)
+pub(crate) fn scatter(x: &mut [u64], together: &[u64], rows: usize, columns: usize, first: usize, count: usize)
     requires inside { first + count ≤ columns }
     requires room { count * rows ≤ length together.now }
     requires whole { length x.old ≡ rows * columns }

@@ -1,0 +1,455 @@
+-- A range of columns of a transform, and its rows, for the threaded product in `lanes`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Prim.Native.Nat as N
+from Rattle.bigspec.specs use radix, value
+from Rattle.mul.specs.Garner use summed_to
+from Rattle.mul.specs.Folds use coefficients, folds, past-end, wholes-folds
+from Rattle.mul.specs.Joined use read-inside
+from Rattle.mul.specs.Layers use bears-alike, layer, layer-node, leaves
+from Rattle.mul.specs.Narrows use cancelled, layer-narrowed, folds-narrowed, narrowed, nodes-of, place, place-row
+from Rattle.mul.specs.Nodes use leaves-shift
+from Rattle.mul.specs.Pieces use Backwards, Chained, Convolves, Forwards, Noded, noded-of, Served, offset, piece-leaves, round-of
+from Rattle.mul.specs.Planning use Plan, power-sum, served
+from Rattle.mul.specs.Plans use node-facts, offset-before, patch-in, patch-low, inner-same, round-leaves, round-same, round-whole
+from Rattle.mul.specs.Polys use alike-same, alike-trans, power
+from Rattle.mul.specs.Residues use whole-mul, whole-nat, whole-neg
+from Rattle.mul.specs.Slices use div-place
+from Rattle.mul.specs.Stages use Wholes
+from Rattle.mul.specs.Strands use Cut, past-place, Dividing, EachRow, Reach, Rising, Spelt, Summing, Thinned, Totalled, above, back, read-any, row-end, there
+from Rattle.mul.specs.Trees use Roots, point, red
+from Rattle.mul.specs.Vectors use Bears, Near, join_size, lane, split_size, vector
+from RattleFloats.Ieee use Float
+from RattleFloats.Solve.Rat use alike, atom, ring
+from RattleFloats.Support.Numbers use pow_pos
+from native.List use drop, get_elem?, get_or, length, take
+from native.Nat use div-add-mod', mod-lt, mul-le-mul
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, 𝟙
+use reals.Rational.Rat as Q
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+side : (x y : ℕ) → (x < y) ⊎ (y ≤ x)
+side x y = omega
+
+same-le : (n : ℕ) → n ≤ n
+same-le n = omega
+
+twice : (d : ℕ) → 2 ^ suc d ≡ 2 * 2 ^ d
+twice d = omega
+
+-- ---- What a level reads
+
+pub red-local : (r : ℕ → ℚ) (n d j : ℕ) (f g : ℕ → ℚ) (k : ℕ) → k < n → ((i : ℕ) → i < n * 2 ^ d → f i ≡ g i) → red r n d j f k ≡ red r n d j g k
+red-local r n zero j f g k h same = same k (omega h)
+red-local r n (suc d) j f g k h same =
+    let wide : n * 2 ^ suc d ≡ 2 * n * 2 ^ d = let flat : n * (2 * 2 ^ d) ≡ 2 * n * 2 ^ d = grind in ap (λ (t : ℕ). n * t) (twice d) ∙ flat in
+    let up : (i : ℕ) → i < 2 * n → red r (2 * n) d (j / 2) f i ≡ red r (2 * n) d (j / 2) g i = λ i hi. red-local r (2 * n) d (j / 2) f g i hi (λ i h. same i (omega (h, wide))) in
+    ap₂ (λ (u v : ℚ). Q.◌+◌ u (Q.◌*◌ (point r j) v)) (up k (omega h)) (up (k + n) (omega h))
+
+folds-same : (s : ℚ) (n c : ℕ) (f g : ℕ → ℚ) (j : ℕ) → ((i : ℕ) → f i ≡ g i) → folds s n c f j ≡ folds s n c g j
+folds-same s n c f g j same = ap (λ (f : ℕ → ℚ). folds s n c f j) (λ i k. same k i)
+
+-- An entry of some columns after a level is one of all columns.
+pub layer-cut :
+    (r : ℕ → ℚ) (W V o e first u c : ℕ) (G' G : ℕ → ℚ) → c < V → ((k : ℕ) → k < 2 ^ e * V → G' k ≡ G (place W V o k)) →
+    layer r V e first G' (u * V + c) ≡ red r W e (first + u) G (o + c)
+layer-cut r W V o e first u c G' G less same =
+    let turn : V * 2 ^ e ≡ 2 ^ e * V = grind in
+    layer-node r V e first u c G' less
+    ∙ red-local r V e (first + u) G' (narrowed W V o G) c less (λ i h. same i (omega (h, turn)))
+    ∙ sym (layer-node r V e first u c (narrowed W V o G) less) ∙ layer-narrowed r W V o e first u c G less
+
+pub folds-cut :
+    (s : ℚ) (W V o e c c' : ℕ) (f f' : ℕ → ℚ) (k : ℕ) → 0 < V → o + V ≤ W → k < 2 ^ e * V → ((i : ℕ) → f' i ≡ f (place W V o i)) → ((i : ℕ) → c ≤ i → f i ≡ 𝟘) →
+    ((i : ℕ) → c' ≤ i → f' i ≡ 𝟘) → folds s (2 ^ e * V) c' f' k ≡ folds s (2 ^ e * W) c f (place W V o k)
+folds-cut s W V o e c c' f f' k wide fits less same none none' =
+    folds-same s (2 ^ e * V) c' f' (narrowed W V o f) k same
+    ∙ folds-narrowed s W V o (2 ^ e) c c' k f (pow_pos e) wide fits less none (λ i h. sym (same i) ∙ none' i h)
+
+-- ---- Pieces of rows
+
+abbrev pub Rows : {P : Type 0} (len : P → ℕ) (ps : List P) (R : ℕ) → Type 0
+Rows {P = P} len ps R = (i : ℕ) (p : P) → get_elem? ps i ≡ some p → (e : ℕ) × (len p ≡ R * 2 ^ e)
+
+pub offset-rows : {P : Type 0} (len : P → ℕ) (ps : List P) (R i : ℕ) → 0 < R → Rows len ps R → offset len ps i ≡ above len ps R i * R
+offset-rows len ps R zero positive rows = omega
+offset-rows len [] R (suc i) positive rows = omega
+offset-rows len (p ∷ ps) R (suc i) positive rows =
+    let (e, shape) = rows 0 p refl in
+    let one : len p / R ≡ 2 ^ e = nodes-of R e (len p) positive shape in
+    let rest = offset-rows len ps R i positive (λ i q is. rows (suc i) q is) in
+    let flat : (2 ^ e + above len ps R i) * R ≡ R * 2 ^ e + above len ps R i * R = grind in
+    omega (flat, shape, rest, ap (λ (t : ℕ). (t + above len ps R i) * R) one)
+
+pub offset-thin : {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (R w i : ℕ) → Thinned len node ps ps' R w → offset len ps' i ≡ above len ps R i * w
+offset-thin len node ps ps' R w zero thin = omega
+offset-thin len node [] [] R w (suc i) thin = omega
+offset-thin len node [] (q ∷ ps') R w (suc i) (size, all) = absurd (omega size)
+offset-thin len node (p ∷ ps) [] R w (suc i) (size, all) = absurd (omega size)
+offset-thin len node (p ∷ ps) (q ∷ ps') R w (suc i) (size, all) =
+    let rest = offset-thin len node ps ps' R w i (omega size, λ i p p' is is'. all (suc i) p p' is is') in
+    let (_, here) = all 0 p q refl refl in
+    let flat : (len p / R + above len ps R i) * w ≡ len p / R * w + above len ps R i * w = grind in
+    omega (flat, here, rest)
+
+-- Where a thinned piece is from.
+abbrev pub Origin : {P : Type 0} (len node : P → ℕ) (ps : List P) (R w i : ℕ) (p' : P) → Type 0
+Origin {P = P} len node ps R w i p' = (p : P) × (get_elem? ps i ≡ some p) × (node p' ≡ node p) × ((e : ℕ) × (len p ≡ R * 2 ^ e) × (len p' ≡ w * 2 ^ e))
+
+pub origin : {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (R w i : ℕ) (p' : P) → 0 < R → Rows len ps R → Thinned len node ps ps' R w → get_elem? ps' i ≡ some p' →
+    Origin len node ps R w i p'
+origin len node ps ps' R w i p' positive rows (size, all) is' =
+    let (p, is) = read-inside ps i (omega ((read-any ps' i p' p' is').0, size)) in
+    let (n-is, l-is) = all i p p' is is' in
+    let (e, shape) = rows i p is in
+    let turn : 2 ^ e * w ≡ w * 2 ^ e = grind in
+    (p, is, n-is, (e, shape, l-is ∙ ap (λ (t : ℕ). t * w) (nodes-of R e (len p) positive shape) ∙ turn))
+
+pub thin-rising : {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (R w : ℕ) → 0 < R → Rows len ps R → Thinned len node ps ps' R w → Rising len ps' w
+thin-rising len node ps ps' R w positive rows thin i p' is' =
+    let (p, is, n-is, (e, shape, shape')) = origin len node ps ps' R w i p' positive rows thin is' in (e, shape')
+
+positive-product : (a b : ℕ) → 0 < a → 0 < b → 0 < a * b
+positive-product a b ha hb = let more : 1 * 1 ≤ a * b = mul-le-mul {n₁ = 1} {m₁ = 1} (omega ha) (omega hb) in omega more
+
+pub thin-noded : {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (R w : ℕ) → 0 < R → 0 < w → Rows len ps R → Thinned len node ps ps' R w → Noded len node ps → Noded len node ps'
+thin-noded len node ps ps' R w positive wide rows thin noded i p' is' =
+    let (p, is, n-is, (e, shape, shape')) = origin len node ps ps' R w i p' positive rows thin is' in
+    (omega (shape', positive-product w (2 ^ e) wide (pow_pos e)), omega (n-is, (noded i p is).1))
+
+cancelled-le : (R a b : ℕ) → 0 < R → R * a ≤ R * b → a ≤ b
+cancelled-le R a b positive h = elim (side b a) [
+      inr low ↦ low
+    | inl high ↦ let more : R * (b + 1) ≤ R * a = mul-le-mul {m₁ = b + 1} {m₂ = a} (same-le R) (omega high) in
+        let flat : R * (b + 1) ≡ R * b + R = grind in absurd (omega (more, flat, h, positive))
+    ]
+
+pub thin-chained : {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (R w : ℕ) → 0 < R → Rows len ps R → Thinned len node ps ps' R w → Chained len node ps → Chained len node ps'
+thin-chained len node ps ps' R w positive rows thin (pairs, total) =
+    (λ i j p' q' less is' js'.
+        let (p, is, n-is, (a, shape, shape')) = origin len node ps ps' R w i p' positive rows thin is' in
+        let (q, js, n-js, (b, shape-q, shape-q')) = origin len node ps ps' R w j q' positive rows thin js' in
+        let (one, (t, times, sign)) = pairs i j p q less is js in
+        let flat : t * (R * 2 ^ b) ≡ R * (t * 2 ^ b) = grind in
+        let powers : 2 ^ a ≡ t * 2 ^ b = cancelled R (2 ^ a) (t * 2 ^ b) positive (sym shape ∙ times ∙ ap (λ (x : ℕ). t * x) shape-q ∙ flat) in
+        let flat' : w * (t * 2 ^ b) ≡ t * (w * 2 ^ b) = grind in
+        (n-is ∙ one, (t, shape' ∙ ap (λ (x : ℕ). w * x) powers ∙ flat' ∙ ap (λ (x : ℕ). t * x) (sym shape-q'), ap (λ (d : ℕ). power (round-of d) t) n-js ∙ sign)),
+     λ i p' is'.
+        let (p, is, n-is, (a, shape, shape')) = origin len node ps ps' R w i p' positive rows thin is' in
+        let T = above len ps R (length ps) in
+        let I = above len ps R i in
+        let most = total i p is in
+        let flat : R * (I + 2 * 2 ^ a) ≡ I * R + 2 * (R * 2 ^ a) = grind in
+        let turn : R * T ≡ T * R = grind in
+        let fewer : T ≤ I + 2 * 2 ^ a = cancelled-le R T (I + 2 * 2 ^ a) positive (omega (flat, turn, most, shape, offset-rows len ps R (length ps) positive rows, offset-rows len ps R i positive rows)) in
+        let more : T * w ≤ (I + 2 * 2 ^ a) * w = mul-le-mul fewer (same-le w) in
+        let flat' : (I + 2 * 2 ^ a) * w ≡ I * w + 2 * (w * 2 ^ a) = grind in
+        omega (more, flat', shape', offset-thin len node ps ps' R w i thin, offset-thin len node ps ps' R w (length ps) thin, ap (offset len ps') thin.0))
+
+-- ---- The strand of one prime
+
+pub strand-there :
+    (m : ℕ) (r : ℕ → ℚ) (len la node w e : ℕ) (sg : ℚ) (A : ℕ → ℚ) (old mid new : List (List Float)) → length old ≡ len → length mid ≡ length old → sg ≡ round-of node →
+    (Bears m split_size old (λ _. 𝟘) → Bears m split_size mid (λ k. Q.◌+◌ 𝟘 (folds sg (4 * length old) (4 * la) A k))) →
+    ((d : ℕ) (f : ℕ → ℚ) → Bears m split_size mid (red r (4 * length mid) d node f) → Bears m split_size new (layer r (4 * w) (d + e) (node * 2 ^ e) f)) →
+    Bears m split_size old (λ _. 𝟘) → Bears m split_size new (layer r (4 * w) e (node * 2 ^ e) (folds (round-of node) (4 * len) (4 * la) A))
+strand-there m r len la node w e sg A old mid new long long' turn fold forward blank =
+    let F = folds (round-of node) (4 * len) (4 * la) A in
+    let none : 0 + e ≡ e = omega in
+    subst (λ (d : ℕ). Bears m split_size new (layer r (4 * w) d (node * 2 ^ e) F)) none
+      (forward 0 F (bears-alike m split_size mid _ _ (λ k less. alike-same m _ _ (plain _ ∙ ap (λ (s : ℚ). folds s (4 * length old) (4 * la) A k) turn ∙ ap (λ (l : ℕ). folds (round-of node) (4 * l) (4 * la) A k) long)) (fold blank)))
+  where
+    plain : (x : ℚ) → Q.◌+◌ 𝟘 x ≡ x
+    plain x = ring (reify atom) unfold alike in tt
+
+pub spelt-next :
+    {P : Type 0} (len : P → ℕ) (ps : List P) (m : ℕ) (b : ℚ) (x new y : List (List Float)) (w : ℕ) (F : P → ℕ → ℕ → ℚ) (i s : ℕ) (p : P) → get_elem? ps i ≡ some p → s ≡ offset len ps i →
+    s + len p ≤ length x → length new ≡ len p → y ≡ (take s (take (s + len p) x) ++ new) ++ drop (s + len p) x →
+    ((e : ℕ) → len p ≡ w * 2 ^ e → Bears m b new (F p e)) → Spelt len ps m b x w F i → Spelt len ps m b y w F (i + 1)
+spelt-next {P = P} len ps m b x new y w F i s p is at fits long back bears before j q e below is-q shape v l hv hl = elim (next j i below) [
+      inl same ↦
+        let one : q ≡ p = inner-same (sym is-q ∙ ap (get_elem? ps) same ∙ is) in
+        let hv' : v < len p = subst (λ (q : P). v < len q) one hv in
+        subst₂ (λ (u : List Float) (q : P). Near m b (lane u l) (F q e (4 * v + l)))
+          (sym (ap (λ (t : ℕ). vector y (t + v)) (ap (offset len ps) same ∙ sym at) ∙ patch-in x new y s (len p) fits long back v hv')) (sym one)
+          (bears e (ap len (sym one) ∙ shape) v l (omega (long, hv')) hl)
+    | inr less ↦
+        subst (λ (u : List Float). Near m b (lane u l) (F q e (4 * v + l)))
+          (sym (patch-low x new y s (len p) fits long back (offset len ps j + v) (omega (offset-before len ps j i q is-q less, at, hv)))) (before j q e less is-q shape v l hv hl)
+    ]
+  where
+    next : (j i : ℕ) → j < i + 1 → (j ≡ i) ⊎ (j < i)
+    next j i below = elim (side j i) [ inl low ↦ inr low | inr high ↦ inl (omega (high, below)) ]
+
+-- The places of row `u` of a piece of `2 ^ e` rows.
+row-inside : (u e w v : ℕ) → u < 2 ^ e → v < w → u * w + v < w * 2 ^ e
+row-inside u e w v hu hv =
+    let more : (u + 1) * w ≤ 2 ^ e * w = mul-le-mul (omega hu) (same-le w) in
+    let turn : 2 ^ e * w ≡ w * 2 ^ e = grind in
+    omega (more, turn, row-end u w, hv)
+
+pub rows-from :
+    {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (m : ℕ) (r : ℕ → ℚ) (R w from la : ℕ) (l cut : List ℕ) (x : List (List Float)) → 0 < R → 0 < w → from + w ≤ R →
+    Rows len ps R → Thinned len node ps ps' R w → ((k : ℕ) → get_or cut k 0 ≡ get_or l (place (4 * R) (4 * w) (4 * from) k) 0) → length cut ≤ la →
+    Spelt len ps' m split_size x w (λ p e. layer r (4 * w) e (node p * 2 ^ e) (folds (round-of (node p)) (4 * len p) la (coefficients cut))) (length ps') →
+    EachRow len ps R (λ g p e u. Reach m split_size x w from g (there len node r R l p e u))
+rows-from len node ps ps' m r R w from la l cut x positive wide fits rows thin gathered enough spelt i p e u is shape hu v t hv ht =
+    let hi : i < length ps' = omega ((read-any ps i p p is).0, thin.0) in
+    let (p', is') = read-inside ps' i hi in
+    let (n-is, l-is) = thin.1 i p p' is is' in
+    let turn : 2 ^ e * w ≡ w * 2 ^ e = grind in
+    let shape' : len p' ≡ w * 2 ^ e = l-is ∙ ap (λ (t : ℕ). t * w) (nodes-of R e (len p) positive shape) ∙ turn in
+    let near = spelt i p' e hi is' shape' (u * w + v) t (omega (row-inside u e w v hu hv, shape')) ht in
+    let G' = folds (round-of (node p')) (4 * len p') la (coefficients cut) in
+    let G = folds (round-of (node p)) (4 * len p) (length l) (coefficients l) in
+    let four : 4 * len p ≡ 2 ^ e * (4 * R) = let flat : 4 * (R * 2 ^ e) ≡ 2 ^ e * (4 * R) = grind in omega (flat, shape) in
+    let four' : 4 * len p' ≡ 2 ^ e * (4 * w) = let flat : 4 * (w * 2 ^ e) ≡ 2 ^ e * (4 * w) = grind in omega (flat, shape') in
+    let same : (k : ℕ) → k < 2 ^ e * (4 * w) → G' k ≡ G (place (4 * R) (4 * w) (4 * from) k) = λ k hk.
+          ap₂ (λ (d n : ℕ). folds (round-of d) n la (coefficients cut) k) n-is four'
+          ∙ folds-cut (round-of (node p)) (4 * R) (4 * w) (4 * from) e (length l) la (coefficients l) (coefficients cut) k (omega wide) (omega fits) hk (λ i. ap nat (gathered i))
+              (λ i h. ap nat (past-end l i h)) (λ i h. ap nat (past-end cut i (omega (h, enough))))
+          ∙ ap (λ (n : ℕ). folds (round-of (node p)) n (length l) (coefficients l) (place (4 * R) (4 * w) (4 * from) k)) (sym four) in
+    let spot : 4 * (u * w + v) + t ≡ u * (4 * w) + (4 * v + t) = let flat : u * (4 * w) ≡ 4 * (u * w) = grind in omega flat in
+    let spot' : 4 * from + (4 * v + t) ≡ 4 * (from + v) + t = omega in
+    let value : layer r (4 * w) e (node p' * 2 ^ e) G' (4 * (u * w + v) + t) ≡ there len node r R l p e u (4 * (from + v) + t) =
+          ap₂ (λ (d k : ℕ). layer r (4 * w) e (d * 2 ^ e) G' k) n-is spot
+          ∙ layer-cut r (4 * R) (4 * w) (4 * from) e (node p * 2 ^ e) u (4 * v + t) G' G (omega (hv, ht)) same ∙ ap (red r (4 * R) e (node p * 2 ^ e + u) G) spot' in
+    let index : offset len ps' i + (u * w + v) ≡ (above len ps R i + u) * w + v =
+          let flat : (above len ps R i + u) * w ≡ above len ps R i * w + u * w = grind in omega (flat, offset-thin len node ps ps' R w i thin) in
+    subst₂ (λ (j : ℕ) (f : ℚ). Near m split_size (lane (vector x j) t) f) index value near
+
+-- ---- The way back of one prime
+
+pub rows-into :
+    {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (m : ℕ) (r : ℕ → ℚ) (R w from terms lc count : ℕ) (C : ℕ → ℚ) (x : List (List Float)) (rows' : ℕ → List (List Float)) →
+    0 < R → 0 < w → from + w ≤ R → Rows len ps R → Thinned len node ps ps' R w → count ≡ above len ps R (length ps) →
+    ((i : ℕ) → terms ≤ i → C i ≡ 𝟘) → ((i : ℕ) → lc ≤ i → narrowed (4 * R) (4 * w) (4 * from) C i ≡ 𝟘) →
+    ((g v : ℕ) → g < count → v < w → vector x (g * w + v) ≡ vector (rows' g) (from + v)) →
+    EachRow len ps R (λ g p e u. g < count → (length (rows' g) ≡ R) × Bears m join_size (rows' g) (back len node r R m terms C p e u)) →
+    Spelt len ps' m join_size x w
+      (λ p e k. Q.◌*◌ (nat (4 * R)) (layer r (4 * w) e (node p * 2 ^ e)
+          (λ i. Q.◌*◌ (neg (nat ((m - 1) / (4 * (R * 2 ^ e))))) (folds (round-of (node p)) (4 * len p) lc (narrowed (4 * R) (4 * w) (4 * from) C) i)) k)) (length ps')
+rows-into len node ps ps' m r R w from terms lc count C x rows' positive wide fits rows thin count-is none none' crossed all i p' e hi is' shape' v t hv ht =
+    let (p, is, n-is, (a, shape-a, shape-a')) = origin len node ps ps' R w i p' positive rows thin is' in
+    let same-power : 2 ^ a ≡ 2 ^ e = cancelled w (2 ^ a) (2 ^ e) wide (sym shape-a' ∙ shape') in
+    let shape : len p ≡ R * 2 ^ e = shape-a ∙ ap (λ (t : ℕ). R * t) same-power in
+    let u = v / w in
+    let z = v % w in
+    let split : v ≡ u * w + z = omega (div-add-mod' v w) in
+    let hz : z < w = mod-lt v wide in
+    let hu : u < 2 ^ e = elim (side u (2 ^ e)) [
+          inl low ↦ low
+        | inr high ↦ let more : 2 ^ e * w ≤ u * w = mul-le-mul high (same-le w) in let turn : 2 ^ e * w ≡ w * 2 ^ e = grind in absurd (omega (more, turn, split, hv, shape'))
+        ] in
+    let g = above len ps R i + u in
+    let inside : i < length ps = (read-any ps i p p is).0 in
+    let hg : g < count = omega (offset-before (λ p. len p / R) ps i (length ps) p is inside, nodes-of R e (len p) positive shape, hu, count-is) in
+    let (long, bears) = all i p e u is shape hu hg in
+    let near = bears (from + z) t (omega (hz, fits, long)) ht in
+    let c' = neg (nat ((m - 1) / (4 * (R * 2 ^ e)))) in
+    let D = narrowed (4 * R) (4 * w) (4 * from) C in
+    let G' : ℕ → ℚ = λ i. Q.◌*◌ c' (folds (round-of (node p')) (4 * len p') lc D i) in
+    let G : ℕ → ℚ = λ i. Q.◌*◌ c' (folds (round-of (node p)) (4 * len p) terms C i) in
+    let four : 4 * len p ≡ 2 ^ e * (4 * R) = let flat : 4 * (R * 2 ^ e) ≡ 2 ^ e * (4 * R) = grind in omega (flat, shape) in
+    let four' : 4 * len p' ≡ 2 ^ e * (4 * w) = let flat : 4 * (w * 2 ^ e) ≡ 2 ^ e * (4 * w) = grind in omega (flat, shape') in
+    let same : (k : ℕ) → k < 2 ^ e * (4 * w) → G' k ≡ G (place (4 * R) (4 * w) (4 * from) k) = λ k hk. ap (Q.◌*◌ c')
+          (ap₂ (λ (d n : ℕ). folds (round-of d) n lc D k) n-is four'
+          ∙ folds-cut (round-of (node p)) (4 * R) (4 * w) (4 * from) e terms lc C D k (omega wide) (omega fits) hk (λ _. refl) none none'
+          ∙ ap (λ (n : ℕ). folds (round-of (node p)) n terms C (place (4 * R) (4 * w) (4 * from) k)) (sym four)) in
+    let spot : 4 * v + t ≡ u * (4 * w) + (4 * z + t) = let flat : u * (4 * w) ≡ 4 * (u * w) = grind in omega (flat, split) in
+    let spot' : 4 * from + (4 * z + t) ≡ 4 * (from + z) + t = omega in
+    let value : layer r (4 * w) e (node p' * 2 ^ e) G' (4 * v + t) ≡ red r (4 * R) e (node p * 2 ^ e + u) G (4 * (from + z) + t) =
+          ap₂ (λ (d k : ℕ). layer r (4 * w) e (d * 2 ^ e) G' k) n-is spot
+          ∙ layer-cut r (4 * R) (4 * w) (4 * from) e (node p * 2 ^ e) u (4 * z + t) G' G (omega (hz, ht)) same ∙ ap (red r (4 * R) e (node p * 2 ^ e + u) G) spot' in
+    let index : offset len ps' i + v ≡ g * w + z =
+          let flat : (above len ps R i + u) * w ≡ above len ps R i * w + u * w = grind in omega (flat, split, offset-thin len node ps ps' R w i thin) in
+    subst₂ (λ (y : List Float) (f : ℚ). Near m join_size (lane y t) f) (sym (ap (vector x) index ∙ crossed g z hg hz)) (ap (Q.◌*◌ (nat (4 * R))) (sym value)) near
+
+pub quotient-is : (m c n : ℕ) → m ≡ c * n + 1 → 0 < n → (m - 1) / n ≡ c
+quotient-is m c n is positive = div-place (m - 1) n c 0 (omega is) positive
+
+pub thin-dividing :
+    {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (R w m count : ℕ) → 4 ≤ R → 0 < w → Rows len ps R → Thinned len node ps ps' R w → Served len node ps m count →
+    Dividing len node ps' m w R (λ e. (m - 1) / (4 * (R * 2 ^ e))) count
+thin-dividing len node ps ps' R w m count four wide rows thin served i p' e is' shape' =
+    let (p, is, n-is, (a, shape-a, shape-a')) = origin len node ps ps' R w i p' (omega four) rows thin is' in
+    let same-power : 2 ^ a ≡ 2 ^ e = cancelled w (2 ^ a) (2 ^ e) wide (sym shape-a' ∙ shape') in
+    let shape : len p ≡ R * 2 ^ e = shape-a ∙ ap (λ (t : ℕ). R * t) same-power in
+    let ((c, over), enough) = served i p is in
+    let some : 0 < R * 2 ^ e = positive-product R (2 ^ e) (omega four) (pow_pos e) in
+    let over' : m ≡ c * (4 * (R * 2 ^ e)) + 1 = over ∙ ap (λ (t : ℕ). c * (4 * t) + 1) shape in
+    let long : 4 * 1 ≤ R * 2 ^ e = mul-le-mul {m₁ = 1} four (omega (pow_pos e)) in
+    let most : 4 * (node p + 1) ≤ len p * (node p + 1) = mul-le-mul (omega (long, shape)) (same-le (node p + 1)) in
+    (over' ∙ ap (λ (t : ℕ). t * (4 * (R * 2 ^ e)) + 1) (sym (quotient-is m c _ over' (omega some))), omega (n-is, most, enough))
+
+-- ---- One row
+
+-- The only piece that row `index` is in.
+pub only-piece :
+    {P : Type 0} (len : P → ℕ) (ps : List P) (R i j e u index : ℕ) (p q : P) → 0 < R → get_elem? ps i ≡ some p → get_elem? ps j ≡ some q → above len ps R i ≤ index → index < above len ps R i + len p / R →
+    len q ≡ R * 2 ^ e → u < 2 ^ e → above len ps R j + u ≡ index → (p ≡ q) × (u ≡ index - above len ps R i)
+only-piece len ps R i j e u index p q positive is js low high shape hu at =
+    let one : len q / R ≡ 2 ^ e = nodes-of R e (len q) positive shape in
+    let same : i ≡ j = elim (side i j) [
+          inl less ↦ absurd (omega (offset-before (λ p. len p / R) ps i j p is less, high, at))
+        | inr past ↦ elim (side j i) [
+            inl less ↦ absurd (omega (offset-before (λ p. len p / R) ps j i q js less, one, low, hu, at))
+          | inr past' ↦ omega (past, past')
+          ]
+        ] in
+    (inner-same (sym is ∙ ap (get_elem? ps) same ∙ js), omega (at, ap (above len ps R) same))
+
+-- The leaves of a row are some of those of its piece.
+pub row-leaves :
+    (r : ℕ → ℚ) (a e node u R len k : ℕ) (F : ℕ → ℚ) → R ≡ 4 * 2 ^ a → len ≡ R * 2 ^ e → u < 2 ^ e → k < 4 * R →
+    (u * (4 * R) + k < 4 * len) × (leaves r (e + (a + 4)) ((node * 2 ^ e + u) * (4 * R)) F k ≡ leaves r (a + e + 4) (node * (4 * len)) F (u * (4 * R) + k))
+row-leaves r a e node u R len k F four shape hu hk =
+    let deep : e + (a + 4) ≡ a + e + 4 = omega in
+    let whole : (u * (4 * R)) % 16 ≡ 0 = let flat : u * (4 * (4 * 2 ^ a)) ≡ 16 * (u * 2 ^ a) = grind in omega (ap (λ (t : ℕ). u * (4 * t)) four, flat) in
+    let next : (node * 2 ^ e + u) * (4 * R) ≡ node * (4 * len) + u * (4 * R) =
+          let flat : (node * 2 ^ e + u) * (4 * R) ≡ node * (4 * (R * 2 ^ e)) + u * (4 * R) = grind in flat ∙ ap (λ (t : ℕ). node * (4 * t) + u * (4 * R)) (sym shape) in
+    let turn : 4 * R * 2 ^ e ≡ 4 * (R * 2 ^ e) = grind in
+    let more = row-inside u e (4 * R) k hu hk in
+    (omega (more, turn, shape),
+      leaves-shift r (e + (a + 4)) (node * (4 * len)) _ k (u * (4 * R)) F whole next ∙ ap (λ (d : ℕ). leaves r d (node * (4 * len)) F (u * (4 * R) + k)) deep)
+
+pub row-made :
+    (m l c : ℕ) (r : ℕ → ℚ) (R a e node u len la lb lc : ℕ) (A B C : ℕ → ℚ) (one other y z : List (List Float)) →
+    R ≡ 4 * 2 ^ a → len ≡ R * 2 ^ e → u < 2 ^ e → node < 2 → r 0 ≡ 𝟙 → Roots m l r → node * (4 * len) + 4 * len ≤ 2 * l →
+    Wholes A → Wholes B → Wholes C → Convolves la lb lc A B C → length one ≡ R → length other ≡ R → length y ≡ R →
+    Bears m split_size one (leaves r (e + (a + 4)) ((node * 2 ^ e + u) * (4 * R)) (folds (round-of node) (4 * len) la A)) →
+    Bears m split_size other (leaves r (e + (a + 4)) ((node * 2 ^ e + u) * (4 * R)) (folds (round-of node) (4 * len) lb B)) →
+    ((F G : ℕ → ℚ) → Wholes F → Wholes G → Bears m split_size one F → Bears m split_size other G → Bears m join_size y (λ k. Q.◌*◌ (neg (nat c)) (Q.◌*◌ (F k) (G k)))) →
+    ((d : ℕ) (f : ℕ → ℚ) → Wholes f → Bears m join_size y (leaves r (d + (a + 4)) ((node * 2 ^ e + u) * (4 * R)) f) →
+      Bears m join_size z (λ k. Q.◌*◌ (nat (4 * R)) (red r (4 * R) d (node * 2 ^ e + u) f k))) →
+    Bears m join_size z (λ k. Q.◌*◌ (nat (4 * R)) (red r (4 * R) e (node * 2 ^ e + u) (λ i. Q.◌*◌ (neg (nat c)) (folds (round-of node) (4 * len) lc C i)) k))
+row-made m l c r R a e node u len la lb lc A B C one other y z four shape hu small first roots fits hA hB hC product long-one long-other long-y bears-one bears-other products backward =
+    let (point-is, hs) = node-facts r node small first in
+    let c' = neg (nat c) in
+    let hc = whole-neg _ (whole-nat c) in
+    let FA = folds (round-of node) (4 * len) la A in
+    let FB = folds (round-of node) (4 * len) lb B in
+    let FC = folds (round-of node) (4 * len) lc C in
+    let hFA = wholes-folds (round-of node) (4 * len) la A hs hA in
+    let hFB = wholes-folds (round-of node) (4 * len) lb B hs hB in
+    let hFC = wholes-folds (round-of node) (4 * len) lc C hs hC in
+    let shape' : len ≡ 4 * 2 ^ (a + e) = let flat : 4 * 2 ^ a * 2 ^ e ≡ 4 * (2 ^ a * 2 ^ e) = grind in shape ∙ ap (λ (t : ℕ). t * 2 ^ e) four ∙ flat ∙ ap (λ (t : ℕ). 4 * t) (sym (power-sum a e)) in
+    let whole = λ (f : ℕ → ℚ) (h : Wholes f). round-whole m l r (a + e) node len f shape' roots fits h in
+    let turned = λ (f : ℕ → ℚ) (k : ℕ) (hk : k < 4 * R). let (inside, is) = row-leaves r a e node u R len k f four shape hu hk in is ∙ round-same r (a + e) node len f (u * (4 * R) + k) inside in
+    let A' : ℕ → ℚ = λ k. round-leaves r (a + e) node len FA (u * (4 * R) + k) in
+    let B' : ℕ → ℚ = λ k. round-leaves r (a + e) node len FB (u * (4 * R) + k) in
+    let done = products A' B' (λ k. whole FA hFA (u * (4 * R) + k)) (λ k. whole FB hFB (u * (4 * R) + k))
+          (bears-alike m split_size one _ _ (λ k hk. alike-same m _ _ (turned FA k (omega (hk, long-one)))) bears-one)
+          (bears-alike m split_size other _ _ (λ k hk. alike-same m _ _ (turned FB k (omega (hk, long-other)))) bears-other) in
+    backward e (λ i. Q.◌*◌ c' (FC i)) (λ i. whole-mul _ _ hc (hFC i))
+      (bears-alike m join_size y _ _ (λ k hk.
+        let hk' : k < 4 * R = omega (hk, long-y) in
+        let (inside, is) = row-leaves r a e node u R len k (λ i. Q.◌*◌ c' (FC i)) four shape hu hk' in
+        let at = u * (4 * R) + k in
+        alike-trans m _ _ _
+          (alike-same m _ _ (ap₂ (λ (x y : ℚ). Q.◌*◌ c' (Q.◌*◌ x y)) (sym (round-same r (a + e) node len FA at inside)) (sym (round-same r (a + e) node len FB at inside))))
+          (alike-trans m _ _ _ (piece-leaves m l (a + e) node len la lb lc at r (round-of node) c' A B C shape' inside roots fits point-is hs hc hA hB hC product)
+            (alike-same m _ _ (sym is)))) done)
+
+-- ---- The sums of the rows
+
+summed-same : (P P' : ℕ → ℕ) (n : ℕ) → ((i : ℕ) → i < n → P i ≡ P' i) → summed_to P n ≡ summed_to P' n
+summed-same P P' zero same = refl
+summed-same P P' (suc n) same = ap₂ (λ (x y : ℕ). x + radix n * y) (summed-same P P' n (λ i h. same i (omega h))) (same n omega)
+
+pub totalled-from :
+    (R w count j : ℕ) (bounds : List ℕ) (P : ℕ → ℕ) (limbs : List ℕ) (carries : List (List ℕ)) → w ≡ get_or bounds (j + 1) 0 - get_or bounds j 0 →
+    Summing (4 * w) (λ k. P (place (4 * R) (4 * w) (4 * get_or bounds j 0) k)) limbs carries count → Totalled R bounds count P j limbs carries
+totalled-from R w count j bounds P limbs carries w-is sums i hi =
+    let from = get_or bounds j 0 in
+    subst (λ (w : ℕ). value (take (4 * w) (drop (i * (4 * w)) limbs)) + radix (4 * w) * value (get_or carries i []) ≡ summed_to (λ c. P (4 * (R * i + from) + c)) (4 * w)) w-is
+      (sums i hi ∙ summed-same _ _ (4 * w) (λ c hc. ap P (place-row (4 * R) (4 * w) (4 * from) i c hc ∙ let flat : i * (4 * R) ≡ 4 * (R * i) = grind in omega flat)))
+
+-- ---- The same for what the functions of `lanes` are given and leave
+
+pub each-of-three : {A : Type 0} (G : ℕ → A → Type 0) (l : List A) (x y z : A) → length l ≡ 3 → get_elem? l 0 ≡ some x → get_elem? l 1 ≡ some y → get_elem? l 2 ≡ some z →
+    G 0 x → G 1 y → G 2 z → (k : ℕ) (t : A) → get_elem? l k ≡ some t → G k t
+each-of-three G l x y z three x-is y-is z-is gx gy gz zero t is = subst (G 0) (inner-same (sym x-is ∙ is)) gx
+each-of-three G l x y z three x-is y-is z-is gx gy gz (suc zero) t is = subst (G 1) (inner-same (sym y-is ∙ is)) gy
+each-of-three G l x y z three x-is y-is z-is gx gy gz (suc (suc zero)) t is = subst (G 2) (inner-same (sym z-is ∙ is)) gz
+each-of-three G l x y z three x-is y-is z-is gx gy gz (suc (suc (suc k))) t is = absurd (omega ((read-any l (suc (suc (suc k))) t t is).0, three))
+
+cut-rising : (l : List ℕ) (j d : ℕ) → ((i : ℕ) → i + 1 < length l → get_or l i 0 < get_or l (i + 1) 0) → j + d < length l → get_or l j 0 ≤ get_or l (j + d) 0
+cut-rising l j zero up h = omega (ap (λ (t : ℕ). get_or l t 0) {x = j + 0} {y = j} omega)
+cut-rising l j (suc d) up h =
+    omega (cut-rising l j d up (omega h), up (j + d) (omega h), ap (λ (t : ℕ). get_or l t 0) {x = j + suc d} {y = j + d + 1} omega)
+
+pub cut-inside : (l : List ℕ) (row j : ℕ) → Cut l row → j + 1 < length l → (get_or l j 0 < get_or l (j + 1) 0) × (get_or l (j + 1) 0 ≤ row)
+cut-inside l row j (two, first, last, up) h =
+    let d : ℕ = length l - 1 - (j + 1) in
+    (up j h, omega (cut-rising l (j + 1) d up (omega h), ap (λ (t : ℕ). get_or l t 0) {x = j + 1 + d} {y = length l - 1} (omega h), last))
+
+pub strand-rows :
+    {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (m : ℕ) (roots : List (List Float)) (R w from : ℕ) (l cut : List ℕ) (xs x : List (List Float)) → 0 < R → 0 < w → from + w ≤ R →
+    Rows len ps R → Thinned len node ps ps' R w → ((k : ℕ) → get_or cut k 0 ≡ get_or l (place (4 * R) (4 * w) (4 * from) k) 0) →
+    length xs ≡ (length cut + 3) / 4 → Bears m split_size xs (coefficients cut) →
+    ((r : ℕ → ℚ) → Forwards m roots r → (A : ℕ → ℚ) → Wholes A → Bears m split_size xs A →
+      Spelt len ps' m split_size x w (λ p e. layer r (4 * w) e (node p * 2 ^ e) (folds (round-of (node p)) (4 * len p) (4 * length xs) A)) (length ps')) →
+    (r : ℕ → ℚ) → Forwards m roots r → EachRow len ps R (λ g p e u. Reach m split_size x w from g (there len node r R l p e u))
+strand-rows len node ps ps' m roots R w from l cut xs x positive wide fits rows thin gathered long spread strand r forwards =
+    rows-from len node ps ps' m r R w from (4 * length xs) l cut x positive wide fits rows thin gathered (omega long)
+      (strand r forwards (coefficients cut) (λ i. whole-nat _) spread)
+
+pub column-undone :
+    {P : Type 0} (len node : P → ℕ) (ps ps' : List P) (m : ℕ) (undo : List (List Float)) (R w from terms count c : ℕ) (C : ℕ → ℚ) (x new : List (List Float)) (rows' : ℕ → List (List Float)) →
+    4 ≤ R → 0 < w → from + w ≤ R → Plan len node ps terms R → Thinned len node ps ps' R w → offset len ps (length ps) ≡ count * R →
+    m ≡ c * 2 ^ 26 + 1 → ((i : ℕ) (p : P) → get_elem? ps i ≡ some p → len p * (node p + 1) / 2 ≤ length undo) →
+    Wholes C → ((i : ℕ) → terms ≤ i → C i ≡ 𝟘) → length x ≡ count * w →
+    ((g v : ℕ) → g < count → v < w → vector x (g * w + v) ≡ vector (rows' g) (from + v)) →
+    (r : ℕ → ℚ) → Backwards m undo r → r 0 ≡ 𝟙 →
+    EachRow len ps R (λ g p e u. g < count → (length (rows' g) ≡ R) × Bears m join_size (rows' g) (back len node r R m terms C p e u)) →
+    ((r : ℕ → ℚ) → Backwards m undo r → r 0 ≡ 𝟙 → Noded len node ps' → Chained len node ps' → 0 < length ps' → length x ≡ offset len ps' (length ps') →
+      (lc : ℕ) (C : ℕ → ℚ) → Wholes C → lc ≤ 4 * length x → ((k : ℕ) → lc ≤ k → C k ≡ 𝟘) → (R : ℕ) (c : ℕ → ℕ) → Dividing len node ps' m w R c (length undo) →
+      Spelt len ps' m join_size x w (λ p e k. Q.◌*◌ (nat (4 * R)) (layer r (4 * w) e (node p * 2 ^ e) (λ i. Q.◌*◌ (neg (nat (c e))) (folds (round-of (node p)) (4 * len p) lc C i)) k)) (length ps') →
+      Bears m join_size new C) →
+    Bears m join_size new (narrowed (4 * R) (4 * w) (4 * from) C)
+column-undone len node ps ps' m undo R w from terms count c C x new rows' four wide fits plan thin counted shape enough hC none size crossed r backwards one all undone =
+    let positive : 0 < R = omega four in
+    let rows = plan.rows in
+    let count-is : count ≡ above len ps R (length ps) =
+          let turn : count * R ≡ R * count = grind in let turn' : above len ps R (length ps) * R ≡ R * above len ps R (length ps) = grind in
+          cancelled R count (above len ps R (length ps)) positive (sym turn ∙ sym counted ∙ offset-rows len ps R (length ps) positive rows ∙ turn') in
+    let D = narrowed (4 * R) (4 * w) (4 * from) C in
+    let none' : (i : ℕ) → 4 * length x ≤ i → D i ≡ 𝟘 = λ i h.
+          let flat : 4 * (count * w) ≡ count * (4 * w) = grind in
+          let flat' : 4 * (count * R) ≡ count * (4 * R) = grind in
+          none (place (4 * R) (4 * w) (4 * from) i)
+            (omega (past-place (4 * R) (4 * w) (4 * from) count i (omega wide) (omega (h, size, flat)), flat', plan.covered, counted)) in
+    undone r backwards one (thin-noded len node ps ps' R w positive wide rows thin (noded-of len node ps plan.planned)) (thin-chained len node ps ps' R w positive rows thin plan.chained)
+      (omega (plan.some-piece, thin.0)) (size ∙ ap (λ (t : ℕ). t * w) count-is ∙ sym (offset-thin len node ps ps' R w (length ps) thin) ∙ ap (offset len ps') (sym thin.0))
+      (4 * length x) D (λ i. hC _) omega none' R (λ e. (m - 1) / (4 * (R * 2 ^ e)))
+      (thin-dividing len node ps ps' R w m (length undo) four wide rows thin (served len node ps terms R m c (length undo) plan shape enough))
+      (rows-into len node ps ps' m r R w from terms (4 * length x) count C x rows' positive wide fits rows thin count-is none none' crossed all)
+
+pub forwarded :
+    (m : ℕ) (r : ℕ → ℚ) (R a e N N' : ℕ) (old old' new new' : List (List Float)) (F : ℕ → ℚ) → N' ≡ N → old' ≡ old → new' ≡ new → length old ≡ R → R ≡ 4 * 2 ^ a →
+    ((a : ℕ) → length old' ≡ 4 * 2 ^ a → (d : ℕ) (f : ℕ → ℚ) → Bears m split_size old' (red r (4 * length old') d N' f) → Bears m split_size new' (leaves r (d + (a + 4)) (N' * (4 * length old')) f)) →
+    Bears m split_size old (red r (4 * R) e N F) → Bears m split_size new (leaves r (e + (a + 4)) (N * (4 * R)) F)
+forwarded m r R a e N N' old old' new new' F N-is old-is new-is long four forward given =
+    let long' : length old' ≡ R = ap length old-is ∙ long in
+    subst₂ (λ (n : ℕ) (l : List (List Float)). Bears m split_size l (leaves r (e + (a + 4)) (N * (4 * n)) F)) long' new-is
+      (subst (λ (N : ℕ). Bears m split_size old' (red r (4 * length old') e N F) → Bears m split_size new' (leaves r (e + (a + 4)) (N * (4 * length old')) F)) N-is (forward a (long' ∙ four) e F) (subst₂ (λ (n : ℕ) (l : List (List Float)). Bears m split_size l (red r (4 * n) e N F)) (sym long') (sym old-is) given))
+
+pub backwarded :
+    (m : ℕ) (r : ℕ → ℚ) (R a N N' : ℕ) (old old' new new' : List (List Float)) → N' ≡ N → old' ≡ old → new' ≡ new → length old ≡ R → R ≡ 4 * 2 ^ a →
+    ((a : ℕ) → length old' ≡ 4 * 2 ^ a → (d : ℕ) (f : ℕ → ℚ) → Wholes f → Bears m join_size old' (leaves r (d + (a + 4)) (N' * (4 * length old')) f) →
+      Bears m join_size new' (λ k. Q.◌*◌ (nat (4 * length old')) (red r (4 * length old') d N' f k))) →
+    (d : ℕ) (f : ℕ → ℚ) → Wholes f → Bears m join_size old (leaves r (d + (a + 4)) (N * (4 * R)) f) → Bears m join_size new (λ k. Q.◌*◌ (nat (4 * R)) (red r (4 * R) d N f k))
+backwarded m r R a N N' old old' new new' N-is old-is new-is long four backward d f hf given =
+    let long' : length old' ≡ R = ap length old-is ∙ long in
+    subst₂ (λ (n : ℕ) (l : List (List Float)). Bears m join_size l (λ k. Q.◌*◌ (nat (4 * n)) (red r (4 * n) d N f k))) long' new-is
+      (subst (λ (N : ℕ). Bears m join_size old' (leaves r (d + (a + 4)) (N * (4 * length old')) f) → Bears m join_size new' (λ k. Q.◌*◌ (nat (4 * length old')) (red r (4 * length old') d N f k))) N-is (backward a (long' ∙ four) d f hf) (subst₂ (λ (n : ℕ) (l : List (List Float)). Bears m join_size l (leaves r (d + (a + 4)) (N * (4 * n)) f)) (sym long') (sym old-is) given))
+
+-- What the second factor's row has to be, for the row `one` of the first and the products `y`.
+abbrev pub Multiplying : (m R c : ℕ) (one y : List (List Float)) (T : ℕ → ℚ) → Type 0
+Multiplying m R c one y T =
+    (other : List (List Float)) × (length other ≡ R) × Bears m split_size other T × (length y ≡ R)
+    × ((F G : ℕ → ℚ) → Wholes F → Wholes G → Bears m split_size one F → Bears m split_size other G → Bears m join_size y (λ k. Q.◌*◌ (neg (nat c)) (Q.◌*◌ (F k) (G k))))

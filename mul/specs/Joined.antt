@@ -7,7 +7,7 @@ from Rattle.mul.specs.Garner use folds-past, unfolded
 from Rattle.mul.specs.Layers use Upto
 from Rattle.mul.specs.Leaves use is-inside
 from Rattle.mul.specs.Nodes use some-power
-from Rattle.mul.specs.Pieces use Chained, Pieced, Planned, offset, round-of
+from Rattle.mul.specs.Pieces use Chained, Noded, Pieced, offset, round-of
 from Rattle.mul.specs.Plans use inner-same, offset-before, offset-next, patch-high, patch-in, patch-low
 from Rattle.mul.specs.Polys use alike-same, alike-trans
 from Rattle.mul.specs.Pointwise use whole-double
@@ -49,7 +49,7 @@ offset-mono len (p ∷ ps) (suc i) (suc j) h = omega (offset-mono len ps i j (om
 -- What `recover` is given.
 pub record Given {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (minus inverse rounder : List Float) (old : List (List Float)) (lc : ℕ) (C : ℕ → ℚ) : Type 0 where
   pub setting : Setting m minus inverse rounder
-  pub planned : Planned len node ps
+  pub planned : Noded len node ps
   pub chained : Chained len node ps
   pub some-piece : 0 < length ps
   pub size : length old ≡ offset len ps (length ps)
@@ -168,8 +168,8 @@ mod _ {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (minus inverse
       let next = offset-next len ps i p is in
       let last = offset-before len ps i (length ps) p is (is-inside ps i p is) in
       let long = given.chained.1 i p is in
-      let ((b, shape), _) = given.planned i p is in
-      let ((b', shape'), _) = given.planned j q is-q in
+      let (positive, _) = given.planned i p is in
+      let (positive', _) = given.planned j q is-q in
       let s = round-of (node q) in
       let n : ℕ = 4 N.* len q in
       let h : ℕ = 4 N.* len p in
@@ -181,8 +181,8 @@ mod _ {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (minus inverse
       let turns : h ≡ t N.* n = let flat : t N.* (4 N.* len q) ≡ 4 N.* (t N.* len q) = grind in omega (flat, whole-turns) in
       let E = folds (round-of (node p)) h (4 N.* (T - O i)) D in
       let low : (e : ℕ) → e < h → E e ≡ D e Q.- D (h N.+ e) = λ e inside.
-            ap₂ (λ (u : ℕ) (c : ℕ). folds (round-of u) h c D e) one count ∙ minus-piece h rest e D (omega (shape, some-power b)) short inside none in
-      let twice = twice-high s n h t rest k D E (omega (shape', some-power b')) turns back short none low in
+            ap₂ (λ (u : ℕ) (c : ℕ). folds (round-of u) h c D e) one count ∙ minus-piece h rest e D (omega positive) short inside none in
+      let twice = twice-high s n h t rest k D E (omega positive') turns back short none low in
       let shifted : folds s n rest (λ e. D (h N.+ e)) k ≡ folds s n rest (tail C (O (i N.+ 1))) k =
             folds-same s n rest k (λ e. D (h N.+ e)) (tail C (O (i N.+ 1))) (λ e _. let place : 4 N.* O i N.+ (h N.+ e) ≡ 4 N.* O (i N.+ 1) N.+ e = omega next in ap C place) in
       alike-trans m _ _ _ (alike-same m _ _ (ap (λ (x : ℚ). neg (nat (m N./ 2)) * x) (ap (λ (c : ℕ). folds s n c D k Q.- folds s n h E k) count ∙ twice)))
@@ -237,11 +237,11 @@ mod _ {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (minus inverse
               let hk' : k < len p = subst (λ (u : A). k < len u) one hk in
               let rest' : ℕ = 4 N.* (T - O (i N.+ 1)) in
               let count : 4 N.* (T - O i) ≡ 4 N.* len p N.+ rest' = omega (next, last) in
-              let ((b, shape), _) = given.planned i p is in
+              let (positive, _) = given.planned i p is in
               let node-one : node p ≡ 1 = node-of-earlier i p is some-more in
               let value : folds (round-of (node p)) (4 N.* len p) (4 N.* (T - O i)) (tail C (O i)) (4 N.* k N.+ l) ≡ C (4 N.* (O i N.+ k) N.+ l) Q.- C (4 N.* (O i N.+ len p N.+ k) N.+ l) =
                     ap₂ (λ (u c : ℕ). folds (round-of u) (4 N.* len p) c (tail C (O i)) (4 N.* k N.+ l)) node-one count
-                    ∙ minus-piece (4 N.* len p) rest' (4 N.* k N.+ l) (tail C (O i)) (omega (shape, some-power b)) (omega (next, long')) (omega (hk', hl))
+                    ∙ minus-piece (4 N.* len p) rest' (4 N.* k N.+ l) (tail C (O i)) (omega positive) (omega (next, long')) (omega (hk', hl))
                         (λ e more. beyond (4 N.* O i N.+ (4 N.* len p N.+ e)) (omega (more, next, last)))
                     ∙ ap₂ (λ (a b : ℕ). C a Q.- C b) (omega) (omega) in
               let read : vector y (O i N.+ k) ≡ vector x (O i N.+ k) = lay-mid x front rest y (O i) (len p) room long back k hk' ∙ front-read x front (O i) (len p) k front-is hk' in
@@ -272,13 +272,13 @@ mod _ {A : Type 0} (len node : A → ℕ) (ps : List A) (m : ℕ) (minus inverse
       let (p, is) = read-inside ps i (omega last) in
       let next = offset-next len ps i p is in
       let whole-of : T ≡ O i N.+ len p = ap O (sym last) ∙ next in
-      let ((b, shape), _) = given.planned i p is in
+      let (positive, _) = given.planned i p is in
       (λ r l from inside hl.
         let k : ℕ = r - O i in
         let hk : k < len p = omega (from, inside, size, given.size, whole-of) in
         let count : 4 N.* (T - O i) ≡ 0 N.* (4 N.* len p) N.+ 4 N.* len p = omega whole-of in
         let value : folds (round-of (node p)) (4 N.* len p) (4 N.* (T - O i)) (tail C (O i)) (4 N.* k N.+ l) ≡ C (4 N.* r N.+ l) =
-              unfolded (round-of (node p)) (4 N.* len p) (4 N.* (T - O i)) (4 N.* (T - O i)) (4 N.* k N.+ l) (tail C (O i)) (omega (shape, some-power b)) (omega (hk, hl)) (omega whole-of) omega
+              unfolded (round-of (node p)) (4 N.* len p) (4 N.* (T - O i)) (4 N.* (T - O i)) (4 N.* k N.+ l) (tail C (O i)) (omega positive) (omega (hk, hl)) (omega whole-of) omega
                 (λ e more. beyond (4 N.* O i N.+ e) (omega (more, whole-of)))
               ∙ (let place : 4 N.* O i N.+ (4 N.* k N.+ l) ≡ 4 N.* r N.+ l = omega from in ap C place) in
         subst (λ (w : ℚ). Near m join_size (lane (vector x r) l) w) value ((down i p is).1 omega r k l (omega from) hk hl),

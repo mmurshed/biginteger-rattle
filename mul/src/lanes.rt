@@ -17,10 +17,12 @@
 
 use crate::ntt::Field;
 use core::sync::atomic::{AtomicUsize, Ordering};
+use crate::parallel::{absorb, add_three};
 use pool::Job;
 use std::simd::prelude::*;
 use std::simd::{simd_swizzle, StdFloat};
 use std::sync::Arc;
+use std::vec::IntoIter;
 
 ghost { from Rattle.bigspec.specs use Multiplies, Squares, radix, value };
 ghost { from Rattle.mul.specs.Vectors use Bears, Near, vector, Multiplied, Reduced, Setting, Vector, join_size, lane, root_size, split_size };
@@ -30,18 +32,23 @@ ghost { from Rattle.mul.specs.Halves use Halves };
 ghost { from Rattle.mul.specs.Layers use Inverse, Table, layer, leaves };
 ghost { from Rattle.mul.specs.Trees use Roots, red };
 ghost { from Rattle.mul.specs.Stages use Wholes };
-ghost { from native.List use get_or };
+ghost { from native.List use get_elem?, get_or };
+ghost { from std.Option use some };
 ghost { from std.Bool use false, true };
 ghost { from Rattle.mul.specs.Forms use Form };
 ghost { from Rattle.mul.specs.Tables use Rooted };
-ghost { from Rattle.mul.specs.Pieces use Backwards, Chained, Convolves, Forwards, Pieced, Planned, Served, offset };
-ghost { from Rattle.mul.specs.Planning use Plan, Stocked };
+ghost { from Rattle.mul.specs.Pieces use Backwards, Chained, Convolves, Forwards, Noded, Pieced, Planned, Served, offset, round-of as round_of };
+ghost { from Rattle.mul.specs.Planning use Plan, Stocked, prime_of };
 ghost { from Rattle.mul.specs.Crossings use Carried, Primed, Under };
 ghost { from Rattle.mul.specs.Garner use summed_to };
 ghost { from Rattle.mul.specs.Passage use Counts, Remainder, Residual };
 ghost { from Rattle.mul.specs.Folds use folds };
 ghost { from Rattle.mul.specs.Cycles use factor as factor_of, sign };
 ghost { from Rattle.mul.specs.Vectored use Fits, Ran };
+ghost { from Rattle.mul.specs.Columns use either_of };
+ghost { from Rattle.mul.specs.Folds use product_of };
+ghost { from Rattle.mul.specs.Narrows use place };
+ghost { from Rattle.mul.specs.Strands use Abreast, Columned, Cut, Dividing, Lineal, Rising, Rowed, Sized, Spelt, Stranded, Summing, Thinned, Totalled, Upto };
 ghost { from RattleFloats.Proofs.ErrorFree use Good };
 ghost { from RattleFloats.Value use val };
 ghost { from Rattle.mul.specs.Pointwise use other_of };
@@ -508,6 +515,44 @@ fn join_once(lanes: Lanes, x: &mut [f64x4], s: f64)
     }
 }
 
+/// One level of every node of `size` vectors, from this node on.
+fn split_pairs(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &[f64x4])
+    requires halves { size ≡ 2 * (size / 2) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures split {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length roots.now) r → Table m roots.now r →
+        (d : ℕ) (f : ℕ → ℚ) → Bears m split_size x.old (layer r (4 * size) d first f) →
+        Bears m split_size x.new (layer r (4 * (size / 2)) (d + 1) (2 * first) f)
+    }
+{
+    let mut node = first;
+    let mut at = 0;
+    while at < x.len() {
+        split_once(lanes, &mut x[at..at + size], root(roots, node));
+        at += size;
+        node += 1;
+    }
+}
+
+fn join_pairs(lanes: Lanes, x: &mut [f64x4], size: usize, first: usize, roots: &[f64x4])
+    requires halves { size ≡ 2 * (size / 2) }
+    ensures same_length { length x.new ≡ length x.old }
+    ensures join {
+        (m : ℕ) → Setting m lanes.minus_prime lanes.inverse lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length roots.now) r →
+        Inverse m (4 * length roots.now) r s → Table m roots.now s → (d : ℕ) (f : ℕ → ℚ) (c : ℚ) → Wholes f → Whole c →
+        Bears m join_size x.old (λ k. Q.◌*◌ c (layer r (4 * (size / 2)) (d + 1) (2 * first) f k)) →
+        Bears m join_size x.new (λ k. Q.◌*◌ (Q.◌*◌ (nat 2) c) (layer r (4 * size) d first f k))
+    }
+{
+    let mut node = first;
+    let mut at = 0;
+    while at < x.len() {
+        join_once(lanes, &mut x[at..at + size], root(roots, node));
+        at += size;
+        node += 1;
+    }
+}
+
 /// Whether a length is twice a power of four times the shortest.
 fn odd_level(length: usize) -> bool
     ensures is { (a : ℕ) → length ≡ 4 * 2 ^ a → (result ≡ true → a % 2 ≡ 1) × (result ≡ false → a % 2 ≡ 0) }
@@ -619,7 +664,15 @@ impl Transform {
 
     /// The first levels of `forward`, down to nodes of `stop` vectors, where `stop` is any length that
     /// divides `x` into a power of two.
-    fn forward_to(&self, x: &mut [f64x4], node: usize, stop: usize) {
+    fn forward_to(&self, x: &mut [f64x4], node: usize, stop: usize)
+        requires parts { (0 < stop) × (e : ℕ) × (length x.old ≡ stop * 2 ^ e) }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures forward {
+            (m : ℕ) → Setting m self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder → (r : ℕ → ℚ) → Roots m (4 * length self.now.roots) r → Table m self.now.roots r →
+            (e : ℕ) → length x.old ≡ stop * 2 ^ e → (d : ℕ) (f : ℕ → ℚ) → Bears m split_size x.old (red r (4 * length x.old) d node f) →
+            Bears m split_size x.new (layer r (4 * stop) (d + e) (node * 2 ^ e) f)
+        }
+    {
         let mut size = x.len();
         let mut first = node;
         while size / stop >= 4 {
@@ -628,28 +681,26 @@ impl Transform {
             first *= 4;
         }
         if size > stop {
-            let mut at = 0;
-            while at < x.len() {
-                split_once(self.lanes, &mut x[at..at + size], root(&self.roots, first));
-                at += size;
-                first += 1;
-            }
+            split_pairs(self.lanes, x, size, first, &self.roots);
         }
     }
 
     /// What undoes `forward_to`, but for a division by the number of nodes.
-    fn backward_from(&self, x: &mut [f64x4], node: usize, stop: usize) {
+    fn backward_from(&self, x: &mut [f64x4], node: usize, stop: usize)
+        requires parts { (0 < stop) × (e : ℕ) × (length x.old ≡ stop * 2 ^ e) }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures backward {
+            (m : ℕ) → Setting m self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder → (r s : ℕ → ℚ) → Roots m (4 * length self.now.roots_back) r →
+            Inverse m (4 * length self.now.roots_back) r s → Table m self.now.roots_back s → (e : ℕ) → length x.old ≡ stop * 2 ^ e → (d : ℕ) (f : ℕ → ℚ) (c : ℚ) → Wholes f → Whole c →
+            Bears m join_size x.old (λ k. Q.◌*◌ c (layer r (4 * stop) (d + e) (node * 2 ^ e) f k)) →
+            Bears m join_size x.new (λ k. Q.◌*◌ (Q.◌*◌ (nat (2 ^ e)) c) (red r (4 * length x.old) d node f k))
+        }
+    {
         let nodes = x.len() / stop;
         let mut size = stop;
         if nodes.trailing_zeros() % 2 == 1 {
             size *= 2;
-            let mut first = node * (nodes / 2);
-            let mut at = 0;
-            while at < x.len() {
-                join_once(self.lanes, &mut x[at..at + size], root(&self.roots_back, first));
-                at += size;
-                first += 1;
-            }
+            join_pairs(self.lanes, x, size, node * (nodes / 2), &self.roots_back);
         }
         while size < x.len() {
             size *= 4;
@@ -729,6 +780,60 @@ impl Transform {
         x
     }
 
+    /// Some columns of every piece of an operand, with the levels above one row done. `pieces` are as
+    /// long as they are for so many columns, and `a` has no others.
+    fn strand(&self, a: &[f64x4], pieces: &[Piece], width: usize) -> Vec<f64x4>
+        requires parts { (0 < width) × Rising (λ p. p.length) pieces.now width }
+        requires nodes { Noded (λ p. p.length) (λ p. p.node) pieces.now }
+        ensures size { length result ≡ offset (λ p. p.length) pieces.now (length pieces.now) }
+        ensures strand {
+            (m : ℕ) → Setting m self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder → (r : ℕ → ℚ) → Forwards m self.now.roots r →
+            (A : ℕ → ℚ) → Wholes A → Bears m split_size a.now A →
+            Spelt (λ p. p.length) pieces.now m split_size result width
+                (λ p e. layer r (4 * width) e (p.node * 2 ^ e) (folds (round_of p.node) (4 * p.length) (4 * length a.now) A)) (length pieces.now)
+        }
+    {
+        let mut x = vec![f64x4::splat(0.0); total(pieces)];
+        let mut at = 0;
+        let mut i = 0;
+        while i < pieces.len() {
+            let Piece { length, node } = pieces[i];
+            let part = &mut x[at..at + length];
+            fold(self.lanes, part, a, node == 1);
+            self.forward_to(part, node, width);
+            at += length;
+            i += 1;
+        }
+        x
+    }
+
+    /// What is left to do of some columns of a product whose rows are done.
+    fn undo(&self, x: &mut [f64x4], pieces: &[Piece], width: usize)
+        requires parts { (0 < width) × Rising (λ p. p.length) pieces.now width }
+        ensures same_length { length x.new ≡ length x.old }
+        ensures undone {
+            Setting self.now.field.prime self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder →
+            (r : ℕ → ℚ) → Backwards self.now.field.prime self.now.roots_back r → r 0 ≡ 𝟙 →
+            Noded (λ p. p.length) (λ p. p.node) pieces.now → Chained (λ p. p.length) (λ p. p.node) pieces.now → 0 < length pieces.now →
+            length x.old ≡ offset (λ p. p.length) pieces.now (length pieces.now) → (lc : ℕ) (C : ℕ → ℚ) → Wholes C → lc ≤ 4 * length x.old → ((k : ℕ) → lc ≤ k → C k ≡ 𝟘) →
+            (R : ℕ) (c : ℕ → ℕ) → Dividing (λ p. p.length) (λ p. p.node) pieces.now self.now.field.prime width R c (length self.now.roots_back) →
+            Spelt (λ p. p.length) pieces.now self.now.field.prime join_size x.old width
+                (λ p e k. Q.◌*◌ (nat (4 * R)) (layer r (4 * width) e (p.node * 2 ^ e)
+                    (λ i. Q.◌*◌ (neg (nat (c e))) (folds (round_of p.node) (4 * p.length) lc C i)) k)) (length pieces.now) →
+            Bears self.now.field.prime join_size x.new C
+        }
+    {
+        let mut at = 0;
+        let mut i = 0;
+        while i < pieces.len() {
+            let Piece { length, node } = pieces[i];
+            self.backward_from(&mut x[at..at + length], node, width);
+            at += length;
+            i += 1;
+        }
+        self.recover(x, pieces);
+    }
+
     /// Puts the pieces together, so that `x` has the coefficients themselves.
     ///
     /// Let `x^h + 1` be a piece's polynomial, and `low + high · x^h` the number that it and the pieces
@@ -739,7 +844,7 @@ impl Transform {
         ensures same_length { length x.new ≡ length x.old }
         ensures recovered {
             Setting self.now.field.prime self.now.lanes.minus_prime self.now.lanes.inverse self.now.lanes.rounder →
-            Planned (λ p. p.length) (λ p. p.node) pieces.now → Chained (λ p. p.length) (λ p. p.node) pieces.now → 0 < length pieces.now →
+            Noded (λ p. p.length) (λ p. p.node) pieces.now → Chained (λ p. p.length) (λ p. p.node) pieces.now → 0 < length pieces.now →
             length x.old ≡ offset (λ p. p.length) pieces.now (length pieces.now) → (lc : ℕ) (C : ℕ → ℚ) → Wholes C →
             lc ≤ 4 * length x.old → ((k : ℕ) → lc ≤ k → C k ≡ 𝟘) →
             Pieced (λ p. p.length) (λ p. p.node) pieces.now self.now.field.prime x.old lc C (length pieces.now) → Bears self.now.field.prime join_size x.new C
@@ -1039,39 +1144,87 @@ fn product(r: &mut [u64], a: &[u64], b: Option<&[u64]>)
     assert!(carry[1] == 0 && carry[2] == 0);
 }
 
-/// What the jobs of a threaded product share.
+/// How a threaded product is cut up.
 ///
 /// Every piece is a number of rows of `row` vectors, and its first levels, down to nodes of one row,
 /// never mix columns. So the columns are cut into ranges, and the steps are these, each of many jobs
 /// with nothing between them: those levels for a range of columns of both operands; the rest of the
 /// transforms, the products and the way back for one row; and the first levels undone, the pieces and
 /// primes put together and the carries done, for a range of columns.
+///
+/// What a job gives says what it was made from, and where it belongs. `collect` compares that with what
+/// it should be, so nothing here rests on the order of the results.
 struct Shared {
-    a: Vec<u64>,
-    b: Option<Vec<u64>>,
     terms: usize,
     transforms: [Transform; 3],
     pieces: Vec<Piece>,
     row: usize,
+    /// How many rows the pieces have together.
+    count: usize,
     /// Range `i` is from column `bounds[i]` to column `bounds[i + 1]`.
     bounds: Vec<usize>,
+    ghost rows: { (a : ℕ) × (row ≡ 4 * 2 ^ a) },
+    ghost plan: { Plan (λ p. p.length) (λ p. p.node) pieces terms row },
+    ghost ready: {
+        Stocked (λ t. t.field.prime) (λ t. t.lanes.minus_prime) (λ t. t.lanes.inverse) (λ t. t.lanes.rounder) (λ t. t.lanes.prime) (λ t. t.roots) (λ t. t.roots_back)
+            (λ p. p.length) (λ p. p.node) transforms pieces
+    },
+    ghost counted: { offset (λ p. p.length) pieces (length pieces) ≡ count * row },
+    ghost cut: { Cut bounds row },
+}
+
+/// Columns that cut a row into ranges, none of them empty.
+fn cut(row: usize, ranges: usize) -> Vec<usize>
+    ensures cut { Cut result row }
+{
+    let mut bounds = Vec::with_capacity(ranges + 1);
+    bounds.push(0);
+    let mut last = 0;
+    let mut i = 0;
+    while i < ranges {
+        i += 1;
+        let next = row * i / ranges;
+        assert!(last < next);
+        bounds.push(next);
+        last = next;
+    }
+    assert!(last == row && bounds.len() >= 2);
+    bounds
 }
 
 impl Shared {
+    fn new(terms: usize, row: usize, ranges: usize) -> Shared
+        ensures terms { result.terms ≡ terms }
+    {
+        assert!(terms <= LENGTH_MOST && row.is_power_of_two() && row >= SHORTEST && row <= 1 << 24);
+        let pieces = plan(terms, row);
+        let all = total(&pieces);
+        let count = all / row;
+        assert!(count * row == all);
+        let bounds = cut(row, ranges);
+        let transforms = transforms_for(&pieces);
+        Shared { terms, transforms, pieces, row, count, bounds }
+    }
+
     /// The pieces, as they are for a range of so many columns.
-    fn narrow(&self, width: usize) -> Vec<Piece> {
-        let mut pieces = self.pieces.clone();
+    fn narrow(&self, width: usize) -> Vec<Piece>
+        ensures thinned { Thinned (λ p. p.length) (λ p. p.node) self.now.pieces result self.now.row width }
+    {
+        let mut pieces = Vec::with_capacity(self.pieces.len());
         let mut i = 0;
-        while i < pieces.len() {
-            pieces[i].length = pieces[i].length / self.row * width;
+        while i < self.pieces.len() {
+            let Piece { length, node } = self.pieces[i];
+            pieces.push(Piece { length: length / self.row * width, node });
             i += 1;
         }
         pieces
     }
 
-    /// One range of columns of an operand, row after row, with the first levels done, for each prime.
-    fn columns_forward(&self, a: &[u64], range: usize) -> [Vec<f64x4>; 3] {
-        let (from, to) = (self.bounds[range], self.bounds[range + 1]);
+    /// One range of columns of an operand's limbs, row after row.
+    fn column_limbs(&self, a: &[u64], from: usize, to: usize) -> Vec<u64>
+        requires inside { (from < to) × (to ≤ self.now.row) }
+        ensures gathered { (k : ℕ) → get_or result k 0 ≡ get_or a.now (place (4 * self.now.row) (4 * (to - from)) (4 * from) k) 0 }
+    {
         let width = to - from;
         let mut gathered = Vec::with_capacity(a.len() / (4 * self.row) * 4 * width + 4 * width);
         let mut start = 0;
@@ -1081,29 +1234,34 @@ impl Shared {
             gathered.resize(length + 4 * width, 0);
             start += 4 * self.row;
         }
+        gathered
+    }
+
+    /// One range of columns of an operand, row after row, with the first levels done, for each prime.
+    fn columns_forward(&self, a: &[u64], range: usize) -> [Vec<f64x4>; 3]
+        requires inside { range + 1 < length self.now.bounds }
+        ensures made { Stranded (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) self.now.transforms self.now.pieces self.now.row self.now.bounds a.now range result }
+    {
+        let (from, to) = (self.bounds[range], self.bounds[range + 1]);
+        let width = to - from;
+        let gathered = self.column_limbs(a, from, to);
         let transforms = &self.transforms;
         let of_a = residues(&gathered, [transforms[0].lanes, transforms[1].lanes, transforms[2].lanes]);
         let pieces = self.narrow(width);
-        let run = |k: usize| {
-            let transform = &transforms[k];
-            let mut x = vec![f64x4::splat(0.0); total(&pieces)];
-            let mut at = 0;
-            let mut i = 0;
-            while i < pieces.len() {
-                let Piece { length, node } = pieces[i];
-                let part = &mut x[at..at + length];
-                fold(transform.lanes, part, &of_a[k], node == 1);
-                transform.forward_to(part, node, width);
-                at += length;
-                i += 1;
-            }
-            x
-        };
-        [run(0), run(1), run(2)]
+        let one = transforms[0].strand(&of_a[0], &pieces, width);
+        let two = transforms[1].strand(&of_a[1], &pieces, width);
+        let three = transforms[2].strand(&of_a[2], &pieces, width);
+        [one, two, three]
     }
 
     /// Row `index` of the pieces taken together, from the ranges of an operand.
-    fn gather(&self, ranges: &[[Vec<f64x4>; 3]], prime: usize, index: usize) -> Vec<f64x4> {
+    fn gather(&self, ranges: &[[Vec<f64x4>; 3]], prime: usize, index: usize) -> Vec<f64x4>
+        ensures size { length result ≡ self.now.row }
+        ensures gathered {
+            (m : ℕ) (b : ℚ) (f : ℕ → ℚ) → Abreast m b ranges.now prime self.now.bounds index f → Bears m b result f
+        }
+    {
+        assert!(ranges.len() + 1 == self.bounds.len());
         let mut entries = Vec::with_capacity(self.row);
         let mut i = 0;
         while i < ranges.len() {
@@ -1115,7 +1273,14 @@ impl Shared {
     }
 
     /// One row of the product, transformed back to where the first levels are to be undone.
-    fn row_product(&self, x: &[[Vec<f64x4>; 3]], y: Option<&[[Vec<f64x4>; 3]]>, prime: usize, index: usize) -> Vec<f64x4> {
+    fn row_product(&self, x: &[[Vec<f64x4>; 3]], y: Option<&[[Vec<f64x4>; 3]]>, prime: usize, index: usize) -> Vec<f64x4>
+        ensures made {
+            (a b : List ℕ) → self.now.terms + 1 ≡ length a + length b → 0 < length b →
+            Columned (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) self.now.transforms self.now.pieces self.now.row self.now.bounds a x.now →
+            Columned (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) self.now.transforms self.now.pieces self.now.row self.now.bounds b (either_of (λ r. r.now) x.now y) →
+            Lineal (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) self.now.transforms self.now.pieces self.now.row self.now.terms a b prime index result
+        }
+    {
         let transform = &self.transforms[prime];
         let mut i = 0;
         let mut first = 0;
@@ -1124,7 +1289,7 @@ impl Shared {
             i += 1;
         }
         let Piece { length, node } = self.pieces[i];
-        let node = node * (length / self.row) + index - first;
+        let node = node * (length / self.row) + (index - first);
         let mut entries = self.gather(x, prime, index);
         transform.forward(&mut entries, node);
         match y {
@@ -1139,43 +1304,286 @@ impl Shared {
         entries
     }
 
+    /// The columns from `from` to `to` of one prime's rows.
+    fn cross(&self, rows: &[Vec<f64x4>], prime: usize, from: usize, to: usize) -> Vec<f64x4>
+        requires inside { (from < to) × (to ≤ self.now.row) }
+        ensures size { length result ≡ self.now.count * (to - from) }
+        ensures rows { (i : ℕ) → i < self.now.count → prime * self.now.count + i < length rows.now }
+        ensures crossed {
+            (i v : ℕ) → i < self.now.count → v < to - from → vector result (i * (to - from) + v) ≡ vector (get_or rows.now (prime * self.now.count + i) []) (from + v)
+        }
+    {
+        let mut x = Vec::with_capacity(self.count * (to - from));
+        let mut i = 0;
+        while i < self.count {
+            x.extend_from_slice(&rows[prime * self.count + i][from..to]);
+            i += 1;
+        }
+        x
+    }
+
     /// The product's limbs at one range of columns, row after row, with what each row carries out.
-    fn columns_back(&self, rows: &[Vec<f64x4>], range: usize) -> (Vec<u64>, Vec<[u64; 3]>) {
+    fn columns_back(&self, rows: &[Vec<f64x4>], range: usize) -> (Vec<u64>, Vec<[u64; 3]>)
+        requires inside { range + 1 < length self.now.bounds }
+        ensures made {
+            (a b : List ℕ) → Sized self.now.terms a b → Rowed (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) self.now.transforms self.now.pieces self.now.row self.now.terms self.now.count a b rows.now →
+            Totalled self.now.row self.now.bounds self.now.count (product_of a b) range result.0 result.1
+        }
+    {
         let (from, to) = (self.bounds[range], self.bounds[range + 1]);
         let width = to - from;
         let pieces = self.narrow(width);
-        let count = total(&self.pieces) / self.row;
-        let run = |k: usize| {
-            let transform = &self.transforms[k];
-            let mut x = Vec::with_capacity(count * width);
-            let mut i = 0;
-            while i < count {
-                x.extend_from_slice(&rows[k * count + i][from..to]);
-                i += 1;
-            }
-            let mut at = 0;
-            let mut i = 0;
-            while i < pieces.len() {
-                let Piece { length, node } = pieces[i];
-                transform.backward_from(&mut x[at..at + length], node, width);
-                at += length;
-                i += 1;
-            }
-            transform.recover(&mut x, &pieces);
-            x
-        };
-        let (x1, x2, x3) = (run(0), run(1), run(2));
-        let mut out = vec![0; 4 * count * width];
-        let mut carries = Vec::with_capacity(count);
+        let mut x1 = self.cross(rows, 0, from, to);
+        self.transforms[0].undo(&mut x1, &pieces, width);
+        let mut x2 = self.cross(rows, 1, from, to);
+        self.transforms[1].undo(&mut x2, &pieces, width);
+        let mut x3 = self.cross(rows, 2, from, to);
+        self.transforms[2].undo(&mut x3, &pieces, width);
+        self.totals(&x1, &x2, &x3, width)
+    }
+
+    /// The primes put together, for each row of some columns by itself.
+    fn totals(&self, x1: &[f64x4], x2: &[f64x4], x3: &[f64x4], width: usize) -> (Vec<u64>, Vec<[u64; 3]>)
+        requires sizes { (length x1.now ≡ self.now.count * width) × (length x2.now ≡ self.now.count * width) × (length x3.now ≡ self.now.count * width) }
+        ensures sums {
+            (P : ℕ → ℕ) → ((i : ℕ) → Under P i) → Bears (prime_of 0) join_size x1.now (λ j. nat (P j)) → Bears (prime_of 1) join_size x2.now (λ j. nat (P j)) →
+            Bears (prime_of 2) join_size x3.now (λ j. nat (P j)) → Summing (4 * width) P result.0 result.1 self.now.count
+        }
+    {
+        let mut out = vec![0; 4 * self.count * width];
+        let mut carries: Vec<[u64; 3]> = Vec::with_capacity(self.count);
         let mut i = 0;
-        while i < count {
+        while i < self.count {
             let (start, end) = (i * width, (i + 1) * width);
             let row = &mut out[4 * start..4 * end];
-            carries.push(combine(row, [&x1[start..end], &x2[start..end], &x3[start..end]], &self.transforms));
+            let carry = combine(row, [&x1[start..end], &x2[start..end], &x3[start..end]], &self.transforms);
+            carries.push(carry);
             i += 1;
         }
         (out, carries)
     }
+}
+
+/// A range of columns of an operand, done by one job.
+struct Strand {
+    own: Arc<Shared>,
+    input: Arc<Vec<u64>>,
+    range: usize,
+    parts: [Vec<f64x4>; 3],
+    ghost made: { Stranded (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) own.transforms own.pieces own.row own.bounds input range parts },
+}
+
+impl Strand {
+    fn new(own: Arc<Shared>, input: Arc<Vec<u64>>, range: usize) -> Strand {
+        assert!(own.bounds.len() > 1 && range < own.bounds.len() - 1);
+        let parts = own.columns_forward(&input, range);
+        Strand { own, input, range, parts }
+    }
+
+    /// The columns, if this job did those of that operand.
+    fn take(self, own: &Arc<Shared>, input: &Arc<Vec<u64>>, range: usize) -> [Vec<f64x4>; 3]
+        ensures made { Stranded (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) own.now.transforms own.now.pieces own.now.row own.now.bounds input.now range result }
+    {
+        assert!(Arc::ptr_eq(&self.own, own) && Arc::ptr_eq(&self.input, input) && self.range == range);
+        self.parts
+    }
+}
+
+/// An operand whose first levels are done.
+struct Columns {
+    own: Arc<Shared>,
+    input: Arc<Vec<u64>>,
+    ranges: Vec<[Vec<f64x4>; 3]>,
+    ghost made: { Columned (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) own.transforms own.pieces own.row own.bounds input ranges },
+}
+
+impl Columns {
+    fn collect(own: &Arc<Shared>, input: &Arc<Vec<u64>>, strands: &mut IntoIter<Strand>) -> Columns {
+        let mut ranges = Vec::with_capacity(own.bounds.len());
+        while ranges.len() + 1 < own.bounds.len() {
+            let strand = match strands.next() {
+                Some(strand) => strand,
+                None => panic!("a job has no result"),
+            };
+            let range = ranges.len();
+            ranges.push(strand.take(own, input, range));
+        }
+        Columns { own: own.clone(), input: input.clone(), ranges }
+    }
+}
+
+/// One row of a product for one prime, done by one job.
+struct Line {
+    own: Arc<Shared>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    prime: usize,
+    index: usize,
+    entries: Vec<f64x4>,
+    ghost made: {
+        own.terms + 1 ≡ length a + length b → 0 < length b → Lineal (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) own.transforms own.pieces own.row own.terms a b prime index entries
+    },
+}
+
+impl Line {
+    /// For a square, `x` and `y` are the same.
+    fn new(x: Arc<Columns>, y: Arc<Columns>, prime: usize, index: usize) -> Line {
+        assert!(Arc::ptr_eq(&x.own, &y.own));
+        let other = if Arc::ptr_eq(&x, &y) { None } else { Some(&y.ranges[..]) };
+        let entries = x.own.row_product(&x.ranges, other, prime, index);
+        Line { own: x.own.clone(), a: x.input.clone(), b: y.input.clone(), prime, index, entries }
+    }
+
+    /// The row, if this job did that one of that product.
+    fn take(self, own: &Arc<Shared>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, prime: usize, index: usize) -> Vec<f64x4>
+        ensures made {
+            own.now.terms + 1 ≡ length a.now + length b.now → 0 < length b.now →
+            Lineal (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) own.now.transforms own.now.pieces own.now.row own.now.terms a.now b.now prime index result
+        }
+    {
+        assert!(Arc::ptr_eq(&self.own, own) && self.prime == prime && self.index == index);
+        assert!(Arc::ptr_eq(&self.a, a) && Arc::ptr_eq(&self.b, b));
+        self.entries
+    }
+}
+
+/// A product whose rows are done for each prime, the rows of the first prime first.
+struct Lines {
+    own: Arc<Shared>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    rows: Vec<Vec<f64x4>>,
+    ghost made: {
+        own.terms + 1 ≡ length a + length b → 0 < length b → Rowed (λ t. t.field.prime) (λ t. t.roots) (λ t. t.roots_back) (λ p. p.length) (λ p. p.node) own.transforms own.pieces own.row own.terms own.count a b rows
+    },
+}
+
+impl Lines {
+    fn collect(own: &Arc<Shared>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, lines: &mut IntoIter<Line>) -> Lines {
+        let count = own.count;
+        assert!(count > 0);
+        let mut rows = Vec::with_capacity(3 * count);
+        while rows.len() < 3 * count {
+            let line = match lines.next() {
+                Some(line) => line,
+                None => panic!("a job has no result"),
+            };
+            let place = rows.len();
+            rows.push(line.take(own, a, b, place / count, place % count));
+        }
+        Lines { own: own.clone(), a: a.clone(), b: b.clone(), rows }
+    }
+}
+
+/// The limbs of a product at a range of columns, done by one job.
+struct Slab {
+    own: Arc<Shared>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    range: usize,
+    limbs: Vec<u64>,
+    carries: Vec<[u64; 3]>,
+    ghost made: { Sized own.terms a b → Totalled own.row own.bounds own.count (product_of a b) range limbs carries },
+}
+
+impl Slab {
+    fn new(lines: Arc<Lines>, range: usize) -> Slab {
+        assert!(lines.own.bounds.len() > 1 && range < lines.own.bounds.len() - 1);
+        let (limbs, carries) = lines.own.columns_back(&lines.rows, range);
+        Slab { own: lines.own.clone(), a: lines.a.clone(), b: lines.b.clone(), range, limbs, carries }
+    }
+
+    /// The limbs and what each row carries out, if this job did that range of that product.
+    fn take(self, own: &Arc<Shared>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, range: usize) -> (Vec<u64>, Vec<[u64; 3]>)
+        ensures made { Sized own.now.terms a.now b.now → Totalled own.now.row own.now.bounds own.now.count (product_of a.now b.now) range result.0 result.1 }
+    {
+        assert!(Arc::ptr_eq(&self.own, own) && self.range == range);
+        assert!(Arc::ptr_eq(&self.a, a) && Arc::ptr_eq(&self.b, b));
+        (self.limbs, self.carries)
+    }
+}
+
+/// All limbs of a product, by ranges of columns.
+struct Slabs {
+    own: Arc<Shared>,
+    a: Arc<Vec<u64>>,
+    b: Arc<Vec<u64>>,
+    parts: Vec<(Vec<u64>, Vec<[u64; 3]>)>,
+    ghost made: {
+        Sized own.terms a b → (j : ℕ) (x : _) → get_elem? parts j ≡ some x → Totalled own.row own.bounds own.count (product_of a b) j x.0 x.1
+    },
+}
+
+impl Slabs {
+    fn collect(own: &Arc<Shared>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, slabs: &mut IntoIter<Slab>) -> Slabs
+        ensures operands { (result.own ≡ own.now) × (result.a ≡ a.now) × (result.b ≡ b.now) }
+    {
+        let mut parts = Vec::with_capacity(own.bounds.len());
+        while parts.len() + 1 < own.bounds.len() {
+            let slab = match slabs.next() {
+                Some(slab) => slab,
+                None => panic!("a job has no result"),
+            };
+            let range = parts.len();
+            parts.push(slab.take(own, a, b, range));
+        }
+        Slabs { own: own.clone(), a: a.clone(), b: b.clone(), parts }
+    }
+
+    /// The ranges of every row end to end, each with what the one before carried out.
+    fn lay(&self, r: &mut [u64])
+        requires sized { Sized self.now.own.terms self.now.a self.now.b }
+        requires room { length r.old ≡ self.now.own.terms + 1 }
+        ensures sum { value r.new ≡ summed_to (product_of self.now.a self.now.b) self.now.own.terms }
+    {
+        let own = &self.own;
+        let mut pending = [0u64; 3];
+        let mut i = 0;
+        while i < own.count {
+            let mut j = 0;
+            while j + 1 < own.bounds.len() {
+                let (from, to) = (own.bounds[j], own.bounds[j + 1]);
+                let size = 4 * (to - from);
+                let (limbs, carries) = &self.parts[j];
+                pending = put(r, 4 * (own.row * i + from), &limbs[i * size..(i + 1) * size], pending, carries[i]);
+                j += 1;
+            }
+            i += 1;
+        }
+        // The rows may end just before the top limb.
+        let done = 4 * (own.row * own.count);
+        if done < r.len() {
+            r[done] = pending[0];
+            pending[0] = 0;
+        }
+        assert!(pending[0] == 0 && pending[1] == 0 && pending[2] == 0);
+    }
+}
+
+/// Puts a line at `start`, as far as `r` goes, with what the one before carried out. Returns all that is
+/// carried out of it.
+///
+/// The coefficients past the top limb of `r` are zero, and `r` has room for the product. So what doesn't
+/// fit is zero.
+fn put(r: &mut [u64], start: usize, line: &[u64], pending: [u64; 3], carry: [u64; 3]) -> [u64; 3]
+    ensures same_length { length r.new ≡ length r.old }
+    ensures sum {
+        (P : ℕ → ℕ) → ((i : ℕ) → length r.old ≤ i → P i ≡ 0) → Upto r.old pending P start →
+        value line.now + radix (length line.now) * value carry ≡ summed_to (λ i. P (start + i)) (length line.now) → Upto r.new result P (start + length line.now)
+    }
+{
+    if start >= r.len() {
+        return pending;
+    }
+    let size = line.len().min(r.len() - start);
+    let part = &mut r[start..start + size];
+    limbs::copy(part, &line[..size]);
+    let left = absorb(part, pending);
+    if size < line.len() {
+        assert!(limbs::significant(&line[size..]) == 0 && carry[0] == 0 && carry[1] == 0 && carry[2] == 0);
+        return left;
+    }
+    add_three(left, carry)
 }
 
 /// `product` for `terms` terms, on about `threads` threads.
@@ -1194,107 +1602,62 @@ fn threaded(r: &mut [u64], a: &[u64], b: Option<&[u64]>, terms: usize, threads: 
     while row > 1024 && 6 * length / row < 4 * threads {
         row /= 2;
     }
-    let pieces = plan(terms, row);
     let ranges = (2 * threads).min(row / SHORTEST).max(1);
-    let mut bounds = Vec::with_capacity(ranges + 1);
-    let mut i = 0;
-    while i <= ranges {
-        bounds.push(row * i / ranges);
-        i += 1;
-    }
-    let shared = Arc::new(Shared {
-        a: a.to_vec(),
-        b: b.map(|b| b.to_vec()),
-        terms,
-        transforms: transforms_for(&pieces),
-        pieces,
-        row,
-        bounds,
-    });
-
-    let mut jobs: Vec<Job<[Vec<f64x4>; 3]>> = Vec::new();
-    let mut i = 0;
-    while i < ranges {
-        let own = shared.clone();
-        jobs.push(Box::new(move || own.columns_forward(&own.a, i)));
-        i += 1;
-    }
-    if b.is_some() {
-        let mut i = 0;
-        while i < ranges {
-            let own = shared.clone();
-            jobs.push(Box::new(move || match &own.b {
-                Some(b) => own.columns_forward(b, i),
-                None => [Vec::new(), Vec::new(), Vec::new()],
-            }));
-            i += 1;
-        }
-    }
-    let columns = Arc::new(pool::run(jobs, threads));
-
-    let count = total(&shared.pieces) / row;
-    let mut jobs: Vec<Job<Vec<f64x4>>> = Vec::new();
-    let mut i = 0;
-    while i < 3 * count {
-        let (own, columns) = (shared.clone(), columns.clone());
-        jobs.push(Box::new(move || {
-            let (x, y) = columns.split_at(ranges);
-            own.row_product(x, if y.is_empty() { None } else { Some(y) }, i / count, i % count)
-        }));
-        i += 1;
-    }
-    let rows = Arc::new(pool::run(jobs, threads));
-
-    let mut jobs: Vec<Job<(Vec<u64>, Vec<[u64; 3]>)>> = Vec::new();
-    let mut i = 0;
-    while i < ranges {
-        let (own, rows) = (shared.clone(), rows.clone());
-        jobs.push(Box::new(move || own.columns_back(&rows, i)));
-        i += 1;
-    }
-    let parts = pool::run(jobs, threads);
-
-    // Each part of a row is a number of its own, and what it carries out belongs to the limbs after it.
-    // The coefficients from `terms` on are zero, so those limbs have nothing but such carries.
-    r.fill(0);
-    let mut carry = [0u64; 3];
-    let mut i = 0;
-    while i < count {
-        let mut part = 0;
-        while part < ranges {
-            let (from, to) = (4 * shared.bounds[part], 4 * shared.bounds[part + 1]);
-            let (limbs, carries) = &parts[part];
-            let start = 4 * row * i + from;
-            let size = (to - from).min(r.len() - r.len().min(start));
-            if size > 0 {
-                let line = &limbs[i * (to - from)..i * (to - from) + size];
-                carry = add_after(&mut r[start..start + size], line, carry, carries[i]);
-            }
-            part += 1;
-        }
-        i += 1;
-    }
-    // The rows may end just before the top limb.
-    if 4 * row * count < r.len() {
-        r[4 * row * count] = carry[0];
-        carry[0] = 0;
-    }
-    assert!(carry[0] == 0 && carry[1] == 0 && carry[2] == 0);
+    let shared = Arc::new(Shared::new(terms, row, ranges));
+    let a = Arc::new(a.to_vec());
+    let b = match b {
+        Some(b) => Arc::new(b.to_vec()),
+        None => a.clone(),
+    };
+    let slabs = slabs(&shared, &a, &b, threads);
+    slabs.lay(r);
 }
 
-/// `r = line + carry`, where `line` carried `out` already. Returns all that is carried out.
-fn add_after(r: &mut [u64], line: &[u64], carry: [u64; 3], out: [u64; 3]) -> [u64; 3] {
-    let mut over = false;
+/// The jobs of a threaded product, one step after another.
+fn slabs(shared: &Arc<Shared>, a: &Arc<Vec<u64>>, b: &Arc<Vec<u64>>, threads: usize) -> Slabs
+    ensures operands { (result.own ≡ shared.now) × (result.a ≡ a.now) × (result.b ≡ b.now) }
+{
+    let ranges = shared.bounds.len() - 1;
+    let square = Arc::ptr_eq(a, b);
+    let mut jobs: Vec<Job<Strand>> = Vec::new();
+    add_strands(shared, a, ranges, &mut jobs);
+    if !square {
+        add_strands(shared, b, ranges, &mut jobs);
+    }
+    let mut strands = pool::run(jobs, threads).into_iter();
+    let x = Arc::new(Columns::collect(shared, a, &mut strands));
+    let y = if square { x.clone() } else { Arc::new(Columns::collect(shared, b, &mut strands)) };
+
+    let count = shared.count;
+    let mut jobs: Vec<Job<Line>> = Vec::new();
     let mut i = 0;
-    while i < r.len() && i < line.len() {
-        let (sum, more) = line[i].carrying_add(if i < 3 { carry[i] } else { 0 }, over);
-        r[i] = sum;
-        over = more;
+    while i < 3 * count {
+        let (x, y) = (x.clone(), y.clone());
+        jobs.push(Box::new(move || Line::new(x, y, i / count, i % count)));
         i += 1;
     }
-    let (low, over) = out[0].carrying_add(0, over);
-    let (middle, over) = out[1].carrying_add(0, over);
-    [low, middle, out[2] + over as u64]
+    let mut lines = pool::run(jobs, threads).into_iter();
+    let lines = Arc::new(Lines::collect(shared, a, b, &mut lines));
+
+    let mut jobs: Vec<Job<Slab>> = Vec::new();
+    let mut i = 0;
+    while i < ranges {
+        let lines = lines.clone();
+        jobs.push(Box::new(move || Slab::new(lines, i)));
+        i += 1;
+    }
+    let mut slabs = pool::run(jobs, threads).into_iter();
+    Slabs::collect(shared, a, b, &mut slabs)
+}
+
+/// The jobs over the columns of one operand.
+fn add_strands(shared: &Arc<Shared>, input: &Arc<Vec<u64>>, ranges: usize, jobs: &mut Vec<Job<Strand>>) {
+    let mut i = 0;
+    while i < ranges {
+        let (own, input) = (shared.clone(), input.clone());
+        jobs.push(Box::new(move || Strand::new(own, input, i)));
+        i += 1;
+    }
 }
 
 /// `r = a · b`, where `r` has as many limbs as `a` and `b` together and `takes` takes their lengths.
