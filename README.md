@@ -66,7 +66,7 @@ Where the C++ library throws, this panics, but for `BigDecimal::parse`, `reconst
 
 Long products use a transform on vectors of doubles (`mul/src/lanes.rt`), which the C++ library does not have. The transform on whole numbers (`mul/src/ntt.rt`) serves those too long for it.
 
-Most thresholds were set from times of Rattle's own code on an AMD EPYC 9B14, in a build without proofs. Those of the transform, of Newton's division and of `numtheory/src/modular.rt` are from an emulated x86-64 processor and are to be measured again on a real one. `BENCHMARK.md` has the times. A proved build runs the machine code, which is faster, so the thresholds of Karatsuba's product and of division are to be measured again then.
+Most thresholds were set from times of Rattle's own code on an AMD EPYC 9B14, in a build without proofs. The transform's are from the port through rustc on an AMD EPYC 9V45. Those of Newton's division and of `numtheory/src/modular.rt` are from an emulated x86-64 processor and are to be measured again on a real one. `BENCHMARK.md` has the times. A proved build runs the machine code, which is faster, so the thresholds of Karatsuba's product and of division are to be measured again then.
 
 ## To go on from here
 

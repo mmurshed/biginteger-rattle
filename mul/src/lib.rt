@@ -26,14 +26,13 @@ pub const TOOM3_THRESHOLD: usize = 168;
 pub const SQR_KARATSUBA_THRESHOLD: usize = 40;
 /// From this many limbs, a square splits three ways.
 pub const SQR_TOOM3_THRESHOLD: usize = 160;
-/// The transform takes a product whose shorter operand has at least this many limbs. It took the lead at
-/// 200 on an Apple M1 and at 800 on that machine's emulation of AVX2, where this is from, since a start
-/// that is late costs less than one that is early. It is to be measured again on an x86-64 processor.
-pub const NTT_THRESHOLD: usize = 800;
+/// The transform takes a product whose shorter operand has at least this many limbs. On an AMD EPYC
+/// 9V45, through rustc, it was slower at 128 and faster at 256, and on an Apple M1 they met at 200.
+pub const NTT_THRESHOLD: usize = 200;
 /// The same where the longer operand is at least about twice as long, which the recursion cuts into pieces.
 pub const NTT_LOPSIDED_THRESHOLD: usize = 300;
 /// The transform takes a square of at least this many limbs.
-pub const SQR_NTT_THRESHOLD: usize = 900;
+pub const SQR_NTT_THRESHOLD: usize = 200;
 /// The transform on whole numbers takes an operation that the one on vectors can't, from this many limbs.
 const LONG_NTT_THRESHOLD: usize = 10500;
 

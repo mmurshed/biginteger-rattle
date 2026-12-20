@@ -46,7 +46,19 @@ Each ratio is the geometric mean over the sizes in the tables below, and above 1
 | `gcd` | 1,024 to 16,384 limbs | 1.04 | 0.90 | 2.50 |
 
 - The transform on vectors takes about half as long as the one on whole numbers there, and a quarter as long as plain Rust on the M1 Max itself.
-- Below 800 limbs, products run the same code as before.
+- Below 800 limbs, products ran the same code as before. The transform starts at 200 limbs since.
+
+On a real x86-64 processor there are times of the port through rustc only, over the C++ library's, on one thread of an AMD EPYC 9V45. The transform started at 128 limbs for the first two rows.
+
+| Operation | 256 | 512 | 1,024 | 2,048 | 4,096 |
+|---|---:|---:|---:|---:|---:|
+| `mul` | 1.00 | 0.66 | 0.89 | 0.86 | 0.57 |
+| `sqr` | 1.08 | 0.50 | 0.51 | 0.44 | 0.44 |
+
+| Operation | 1 | 4 | 8 | 16 | 32 | 64 |
+|---|---:|---:|---:|---:|---:|---:|
+| `powmod` | 0.84 | 0.98 | 0.97 | 1.12 | 1.09 | 1.28 |
+
 - The first product on threads also starts them, which took 20 to 40 ms there.
 
 ### What the new thresholds changed
