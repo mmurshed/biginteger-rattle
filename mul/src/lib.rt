@@ -25,10 +25,16 @@ pub const TOOM3_THRESHOLD: usize = 168;
 pub const SQR_KARATSUBA_THRESHOLD: usize = 40;
 /// From this many limbs, a square splits three ways.
 pub const SQR_TOOM3_THRESHOLD: usize = 160;
-/// The transform takes a product whose shorter operand has at least this many limbs.
-pub const NTT_MIN_THRESHOLD: usize = 1400;
-/// The transform takes a square of at least this many limbs.
-pub const SQR_NTT_THRESHOLD: usize = 1400;
+/// The transform takes a product whose shorter operand has at least this many limbs, on one thread.
+pub const NTT_THRESHOLD: usize = 10500;
+/// The same where the longer operand is at least about twice as long, which the recursion cuts into pieces.
+pub const NTT_LOPSIDED_THRESHOLD: usize = 3500;
+/// The two above where more than one thread may work, as only the transform uses them.
+pub const NTT_THREADED_THRESHOLD: usize = 2800;
+pub const NTT_THREADED_LOPSIDED_THRESHOLD: usize = 1400;
+/// The transform takes a square of at least this many limbs, on one thread and on more.
+pub const SQR_NTT_THRESHOLD: usize = 10500;
+pub const SQR_NTT_THREADED_THRESHOLD: usize = 2800;
 
 /// Which algorithm a caller asks for. `Auto` is the one to use, and the others are for tests and timing.
 #[derive(Clone, Copy, PartialEq)]
@@ -52,15 +58,25 @@ pub fn scratch_len(n: usize) -> usize {
     total
 }
 
+/// Whether the transform takes an operation of `n` limbs, given where it starts on one thread and on
+/// more. It asks for the threads only where that decides.
+fn transforms(n: usize, alone: usize, threaded: usize) -> bool {
+    n >= alone || (n >= threaded && pool::threads() > 1)
+}
+
 /// `r = a · b`, by the recursion. The scratch is at least `scratch_len` of the longer operand.
 pub(crate) fn mul_rec(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
     let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
     if b.len() < KARATSUBA_THRESHOLD {
         mul_basecase(r, a, b);
-    } else if b.len() >= NTT_MIN_THRESHOLD {
-        ntt::mul(r, a, b);
     } else if b.len() <= (a.len() + 1) / 2 {
-        karatsuba::unbalanced(r, a, b, scratch);
+        if transforms(b.len(), NTT_LOPSIDED_THRESHOLD, NTT_THREADED_LOPSIDED_THRESHOLD) {
+            ntt::mul(r, a, b);
+        } else {
+            karatsuba::unbalanced(r, a, b, scratch);
+        }
+    } else if transforms(b.len(), NTT_THRESHOLD, NTT_THREADED_THRESHOLD) {
+        ntt::mul(r, a, b);
     } else if b.len() >= TOOM3_THRESHOLD && b.len() > 2 * ((a.len() + 2) / 3) {
         toom3::mul(r, a, b, false, scratch);
     } else {
@@ -72,7 +88,7 @@ pub(crate) fn mul_rec(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) 
 pub(crate) fn sqr_rec(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
     if a.len() < SQR_KARATSUBA_THRESHOLD {
         sqr_basecase(r, a);
-    } else if a.len() >= SQR_NTT_THRESHOLD {
+    } else if transforms(a.len(), SQR_NTT_THRESHOLD, SQR_NTT_THREADED_THRESHOLD) {
         ntt::sqr(r, a);
     } else if a.len() >= SQR_TOOM3_THRESHOLD {
         toom3::mul(r, a, a, true, scratch);
@@ -85,6 +101,11 @@ pub(crate) fn sqr_rec(r: &mut [u64], a: &[u64], scratch: &mut [u64]) {
 /// three quarters of the machine's, which is how it starts. This is one setting for the whole program.
 pub fn set_threads(count: usize) {
     pool::set_threads(count);
+}
+
+/// How many threads a long product may use now, at least 1.
+pub fn threads() -> usize {
+    pool::threads()
 }
 
 /// Sets the lengths from which the transform takes its two shortcuts and uses threads, for tests and

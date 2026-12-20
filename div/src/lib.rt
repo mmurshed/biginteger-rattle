@@ -22,12 +22,15 @@ ghost { from Rattle.bigspec.specs use Divides, DividesExactly, value };
 pub use schoolbook::divide_1;
 
 /// With fewer limbs than this in the divisor or the quotient, the schoolbook division is used.
-pub const RECURSIVE_THRESHOLD: usize = 64;
-/// From this many limbs in the divisor and the quotient, the reciprocal is used. For a single division
-/// it was slower at every length timed, up to 65,536 limbs. A divisor that is kept has it from the next.
+pub const RECURSIVE_THRESHOLD: usize = 52;
+/// From this many limbs in the divisor and the quotient, the reciprocal is used. On one thread it was
+/// slower for a single division at every length timed, up to 65,536 limbs. A divisor that is kept has
+/// its reciprocal from the last of these.
 pub const NEWTON_THRESHOLD: usize = 100000;
+/// The same where more than one thread may work: the reciprocal's products are longer, and share more.
+pub const NEWTON_THREADED_THRESHOLD: usize = 24000;
 /// From this many limbs, a divisor that is kept for many divisions keeps its reciprocal.
-pub const KEPT_RECIPROCAL_THRESHOLD: usize = 96;
+pub const KEPT_RECIPROCAL_THRESHOLD: usize = 200;
 
 /// Which algorithm a caller asks for. `Auto` is the one to use, and the others are for tests and timing.
 #[derive(Clone, Copy, PartialEq)]
@@ -45,7 +48,7 @@ fn choose(algorithm: Algorithm, quotient: usize, divisor: usize) -> Algorithm {
     let size = quotient.min(divisor);
     if size < RECURSIVE_THRESHOLD {
         Algorithm::Schoolbook
-    } else if size < NEWTON_THRESHOLD {
+    } else if size < NEWTON_THREADED_THRESHOLD || (size < NEWTON_THRESHOLD && mul::threads() == 1) {
         Algorithm::Recursive
     } else {
         Algorithm::Newton

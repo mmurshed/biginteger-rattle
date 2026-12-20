@@ -9,7 +9,7 @@
 use limbs::{copy, decrement, increment, sub_assign, submul_1};
 
 /// With a shorter divisor or quotient than this, the quotient comes a limb at a time.
-const BLOCK_THRESHOLD: usize = 400;
+const BLOCK_THRESHOLD: usize = 600;
 
 /// The inverse of an odd limb modulo 2^64.
 fn inverse_limb(d: u64) -> u64 {

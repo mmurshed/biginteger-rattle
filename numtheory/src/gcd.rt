@@ -74,7 +74,9 @@ fn gcd_word(mut a: u64, mut b: u64) -> u64 {
 }
 
 /// From this many limbs in the smaller number, the half-GCD is used.
-pub const HALF_GCD_THRESHOLD: usize = 200;
+pub const HALF_GCD_THRESHOLD: usize = 400;
+/// The same where the cofactors are wanted, which the shorter steps would each have to multiply.
+pub const HALF_XGCD_THRESHOLD: usize = 160;
 /// With at most this many limbs, the half-GCD is Lehmer's steps alone.
 pub const HALF_GCD_BASE: usize = 48;
 
@@ -264,7 +266,7 @@ pub struct ExtendedGcd {
 /// The greatest common divisor and Euclid's coefficients for it. Either number may be negative, and
 /// for 0 and 0 all three results are 0.
 pub fn extended_gcd(a: &BigInt, b: &BigInt) -> ExtendedGcd {
-    extended_gcd_with(a, b, HALF_GCD_THRESHOLD, HALF_GCD_BASE)
+    extended_gcd_with(a, b, HALF_XGCD_THRESHOLD, HALF_GCD_BASE)
 }
 
 /// `extended_gcd` with the two lengths that `gcd_with` has, for tests and timing.

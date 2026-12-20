@@ -14,9 +14,9 @@ const PIECE_DIGITS: usize = 19;
 /// Ten to that many: the largest power of ten that fits a limb.
 const PIECE: u64 = 10_000_000_000_000_000_000;
 /// With at most this many limbs, a number is written a piece at a time.
-const WRITE_THRESHOLD: usize = 30;
+const WRITE_THRESHOLD: usize = 22;
 /// With at most this many pieces, a text is read a piece at a time.
-const READ_THRESHOLD: usize = 32;
+const READ_THRESHOLD: usize = 64;
 
 /// The powers `PIECE^(2^k)` for `k` below `count`, each the square of the one before.
 fn powers(count: usize) -> Vec<Vec<u64>> {

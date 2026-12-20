@@ -38,6 +38,7 @@ The crates depend on one another in this order: `bigspec`, `limbs`, `mul`, `div`
 | `tools/plant.sh` | any | Whether the vectors notice one bug that you plant |
 | `tools/bench.py` | any, with GNU MP | The three libraries give equal results, and how long each takes |
 | `tools/kernels.py` | x86-64 Linux | The kernels' machine code, encoded by the system's assembler, agrees with plain loops on a real processor, and how long it takes |
+| `tools/unproved.py PROGRAM OUTPUT` | x86-64 Linux | Rattle compiles `drive` or `bench` and all they need, with no proofs |
 | `bazel build //...` | x86-64 Linux | Everything: the contracts, the loop invariants and the proofs |
 
 Only the last is a verdict on the code. The Rattle compiler runs on x86-64 Linux alone, so on another host say which of these you ran, and don't call code proved.
