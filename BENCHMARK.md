@@ -4,66 +4,46 @@
 
 ## Rattle
 
-These times are from before the transform on vectors, the prime swing for factorials and the sliding windows for powers. [The next section](#since-then) has what those changed.
-
 These are times of Rattle's own code, at `-O3` as one program, from `tools/unproved.py` and `tools/bench.py --rattle`. **The build has no proofs**, so the kernels ran their loops in Rattle and not their machine code. The machine was a Google Cloud c3d-highcpu-16, with 16 threads of an AMD EPYC 9B14. The C++ library is revision `e7a9cfd`, built by GCC 13.3 for the CPU, with its assembly kernels. GNU MP is Ubuntu's 6.3.0. Every result was equal in all three.
 
 Each ratio is the geometric mean over the sizes in the tables below, and above 1 is slower. GNU MP always has one thread.
 
 | Operation | Rattle / C++ | Rattle / GMP | C++ / GMP | Rattle / C++, threads | Rattle / GMP, threads |
 |---|---:|---:|---:|---:|---:|
-| `add` | 1.18 | 1.24 | 1.05 | 1.20 | 1.31 |
-| `sub` | 0.94 | 1.06 | 1.13 | 0.95 | 1.10 |
-| `mul` | 0.99 | 1.71 | 1.73 | 0.96 | 1.18 |
-| `sqr` | 0.84 | 1.60 | 1.92 | 0.78 | 1.16 |
-| `div` | 1.09 | 1.49 | 1.36 | 1.14 | 1.48 |
-| `divexact` | 1.05 | 1.87 | 1.78 | 1.06 | 1.71 |
-| `gcd` | 0.90 | 2.88 | 3.19 | 0.95 | 3.06 |
-| `xgcd` | 0.63 | 4.10 | 6.56 | 0.68 | 4.52 |
-| `powmod` | 1.55 | 2.36 | 1.52 | 1.67 | 2.59 |
-| `sqrt` | 1.28 | 2.53 | 1.97 | 1.42 | 2.90 |
-| `print` | 1.31 | 1.59 | 1.21 | 1.60 | 1.82 |
-| `parse` | 1.20 | 1.82 | 1.51 | 1.36 | 1.87 |
-| `factorial` | 5.32 | 7.68 | 1.44 | 5.91 | 7.60 |
-| `binomial` | 1.39 | 3.13 | 2.25 | 1.59 | 3.47 |
+| `add` | 1.18 | 1.28 | 1.09 | 1.20 | 1.27 |
+| `sub` | 0.97 | 1.10 | 1.13 | 0.96 | 1.09 |
+| `mul` | 0.45 | 0.78 | 1.75 | 0.43 | 0.53 |
+| `sqr` | 0.44 | 0.88 | 2.01 | 0.46 | 0.68 |
+| `div` | 0.89 | 1.27 | 1.42 | 0.88 | 1.13 |
+| `divexact` | 0.73 | 1.31 | 1.80 | 0.76 | 1.19 |
+| `gcd` | 0.78 | 2.52 | 3.23 | 0.78 | 2.47 |
+| `xgcd` | 0.64 | 4.26 | 6.63 | 0.64 | 4.25 |
+| `powmod` | 0.92 | 1.42 | 1.55 | 0.91 | 1.41 |
+| `sqrt` | 1.30 | 2.58 | 1.98 | 1.26 | 2.50 |
+| `print` | 1.29 | 1.57 | 1.22 | 1.39 | 1.53 |
+| `parse` | 1.03 | 1.53 | 1.49 | 1.08 | 1.49 |
+| `factorial` | 0.56 | 0.80 | 1.43 | 0.56 | 0.73 |
+| `binomial` | 0.76 | 1.66 | 2.19 | 0.74 | 1.63 |
 
-- On one thread, products are level with the C++ library's up to about 4,096 limbs and take half to three quarters as long from 16,384. GNU MP is ahead of both from 4 limbs, by 1.3 to 2.9 times.
-- With threads, products from 16,384 limbs take 0.4 to 0.6 times as long as GNU MP's one thread.
-- The C++ library answers small factorials by a shorter path, which is most of that row.
+- On one thread, products take less time than the C++ library's from 256 limbs and than GNU MP's from 512. At 4,096 limbs they take 0.22 and 0.44 times as long.
+- The C++ library and GNU MP are ahead from 8 to 128 limbs, where the kernels decide, by 1.1 and 1.5 times.
+- With threads, products of 65,536 limbs take 0.15 times as long as the C++ library's, and 0.08 times as long as GNU MP's on its one thread.
+- GNU MP is well ahead in `gcd`, `xgcd` and `sqrt`.
 
-### Since then
+### What the machine code would gain
 
-**These are not times of an x86-64 processor.** They are from Docker on an Apple M1 Max, where Rosetta runs x86-64 code and carries out each AVX2 instruction in parts, so the transform on vectors should gain more on a real one. All columns are from the same container, on one thread, and all results were equal. Each number is a time divided by the C++ library's, and above 1 is slower.
+**This is an estimate: no Rattle build ran it.** It is the port through rustc, on the same machine and one thread, with the seven kernels of `limbs/specs/Code.antt` encoded by the system's assembler and linked in. The first column compares it with the same port without them.
 
-| Operation | Sizes | Before | Now | Now, over GMP |
-|---|---|---:|---:|---:|
-| `powmod` | 1 to 64 limbs | 1.13 | 0.58 | 1.08 |
-| `factorial` | 20 to 100,000 | 6.16 | 0.70 | 0.74 |
-| `binomial` | 100 to 100,000 | 1.45 | 0.73 | 1.43 |
-| `mul` | 256 to 262,144 limbs | 0.90 | 0.63 | 1.00 |
-| `sqr` | 256 to 262,144 limbs | 0.72 | 0.49 | 1.07 |
-| `div` | by 512 to 65,536 limbs | 1.08 | 0.86 | 1.51 |
-| `gcd` | 1,024 to 16,384 limbs | 1.04 | 0.90 | 2.50 |
-
-- The transform on vectors takes about half as long as the one on whole numbers there, and a quarter as long as plain Rust on the M1 Max itself.
-- Below 800 limbs, products ran the same code as before. The transform starts at 200 limbs since.
-
-On a real x86-64 processor there are times of the port through rustc only, over the C++ library's, on one thread of an AMD EPYC 9V45. The transform started at 128 limbs for the first two rows.
-
-| Operation | 256 | 512 | 1,024 | 2,048 | 4,096 |
-|---|---:|---:|---:|---:|---:|
-| `mul` | 1.00 | 0.66 | 0.89 | 0.86 | 0.57 |
-| `sqr` | 1.08 | 0.50 | 0.51 | 0.44 | 0.44 |
-
-| Operation | 1 | 4 | 8 | 16 | 32 | 64 |
-|---|---:|---:|---:|---:|---:|---:|
-| `powmod` | 0.84 | 0.98 | 0.97 | 1.12 | 1.09 | 1.28 |
-
-- The first product on threads also starts them, which took 20 to 40 ms there.
-
-### What the new thresholds changed
-
-Seven rounds alternated the port with the thresholds it had before and those it has now. Products of 2,000 to 2,500 limbs take 0.56 to 0.72 times as long, as the transform used to start too early. With threads, a division of 131,072 limbs by 65,536 takes 0.64 times as long. The largest rise was 1.07, for an exact division of 32,768 limbs by 16,384.
+| Operation | With / without | With / C++ | With / GMP |
+|---|---:|---:|---:|
+| `mul`, 32 limbs | 0.87 | 0.85 | 1.20 |
+| `mul`, 128 limbs | 0.84 | 0.80 | 1.11 |
+| `sqr`, 128 limbs | 0.78 | 0.88 | 1.36 |
+| `div`, 128 by 64 limbs | 0.75 | 0.91 | 1.02 |
+| `div`, 1,024 by 512 limbs | 0.85 | 0.81 | 1.11 |
+| `powmod`, 16 limbs | 1.00 | 1.03 | 1.60 |
+| `powmod`, 64 limbs | 0.74 | 0.68 | 1.03 |
+| `gcd`, 1,024 limbs | 0.94 | 0.84 | 2.86 |
 
 ### One thread
 
@@ -72,175 +52,175 @@ x86_64 Linux, one thread, median of 5 rounds, all results equal. A ratio above 1
 
 add (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1    9.66 ns    12.4 ns    24.6 ns          0.78          0.39       0.50
-           4 x 4    22.9 ns    25.5 ns    24.6 ns          0.90          0.93       1.04
-         16 x 16    43.1 ns    28.2 ns    25.4 ns          1.53          1.70       1.11
-         64 x 64    53.4 ns    53.1 ns    41.9 ns          1.01          1.28       1.27
-     1024 x 1024     693 ns     491 ns     385 ns          1.41          1.80       1.27
-   16384 x 16384    12.1 us    7.83 us    6.54 us          1.55          1.85       1.20
- 262144 x 262144     221 us     165 us     130 us          1.34          1.70       1.27
+           1 x 1    8.83 ns    10.9 ns    20.9 ns          0.81          0.42       0.52
+           4 x 4    20.3 ns    24.1 ns    21.4 ns          0.84          0.95       1.12
+         16 x 16      36 ns    25.3 ns    22.4 ns          1.42          1.61       1.13
+         64 x 64    48.9 ns    47.7 ns    36.4 ns          1.02          1.34       1.31
+     1024 x 1024     631 ns     440 ns     335 ns          1.43          1.88       1.31
+   16384 x 16384      11 us    6.95 us    5.45 us          1.58          2.02       1.28
+ 262144 x 262144     197 us     142 us     113 us          1.39          1.75       1.26
 
 sub (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1      12 ns    16.2 ns    22.7 ns          0.74          0.53       0.71
-           4 x 4    14.3 ns    22.2 ns    24.3 ns          0.65          0.59       0.91
-         16 x 16    31.6 ns    34.9 ns    26.4 ns          0.91          1.20       1.32
-         64 x 64    47.4 ns    57.1 ns    42.1 ns          0.83          1.13       1.36
-     1024 x 1024     589 ns     497 ns     386 ns          1.19          1.53       1.29
-   16384 x 16384    10.9 us    8.17 us    6.72 us          1.33          1.62       1.21
- 262144 x 262144     188 us     165 us     128 us          1.14          1.47       1.28
+           1 x 1    10.9 ns    14.1 ns    20.2 ns          0.77          0.54       0.70
+           4 x 4    13.2 ns    19.5 ns    21.4 ns          0.68          0.62       0.91
+         16 x 16    28.1 ns    30.4 ns    23.5 ns          0.92          1.20       1.30
+         64 x 64    44.2 ns    51.8 ns      37 ns          0.85          1.20       1.40
+     1024 x 1024     545 ns     441 ns     335 ns          1.24          1.63       1.31
+   16384 x 16384    9.74 us    7.18 us    5.79 us          1.36          1.68       1.24
+ 262144 x 262144     168 us     145 us     114 us          1.15          1.47       1.27
 
 mul (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1    13.8 ns    17.3 ns    22.5 ns          0.80          0.61       0.77
-           2 x 2      16 ns    21.3 ns    22.8 ns          0.75          0.70       0.93
-           4 x 4    39.4 ns    37.3 ns    31.1 ns          1.06          1.27       1.20
-           8 x 8    95.5 ns    84.2 ns    63.5 ns          1.14          1.50       1.32
-         16 x 16     310 ns     273 ns     204 ns          1.14          1.52       1.34
-         32 x 32    1.01 us     917 ns     637 ns          1.10          1.58       1.44
-         64 x 64    3.07 us    2.86 us    1.98 us          1.07          1.55       1.45
-       128 x 128    9.46 us    8.92 us    6.22 us          1.06          1.52       1.43
-       256 x 256    29.1 us    26.8 us    17.1 us          1.09          1.70       1.56
-       512 x 512    80.1 us    73.9 us    45.1 us          1.08          1.78       1.64
-     1024 x 1024     226 us     217 us     121 us          1.04          1.86       1.79
-     2048 x 2048     673 us     601 us     315 us          1.12          2.14       1.91
-     4096 x 4096    1.86 ms    1.73 ms     799 us          1.08          2.33       2.17
-   16384 x 16384    8.94 ms    12.7 ms    3.53 ms          0.71          2.53       3.59
-   65536 x 65536    50.4 ms    77.7 ms    20.2 ms          0.65          2.50       3.85
- 262144 x 262144     220 ms     420 ms     103 ms          0.52          2.14       4.09
-     1200 x 1200     299 us     254 us     164 us          1.18          1.82       1.55
-     2500 x 2500     934 us     764 us     442 us          1.22          2.11       1.73
-       1024 x 16    21.2 us    14.3 us    13.3 us          1.49          1.59       1.07
-      4096 x 256     468 us     396 us     243 us          1.18          1.93       1.63
-    65536 x 2048    21.1 ms    17.3 ms    9.29 ms          1.22          2.27       1.86
- 100000 x 100000     100 ms     138 ms    34.8 ms          0.73          2.88       3.97
+           1 x 1    12.5 ns    16.8 ns    20.3 ns          0.74          0.62       0.83
+           2 x 2    14.8 ns    21.2 ns    20.2 ns          0.70          0.73       1.05
+           4 x 4    34.1 ns    34.1 ns    27.5 ns          1.00          1.24       1.24
+           8 x 8    83.7 ns    76.4 ns    55.9 ns          1.10          1.50       1.37
+         16 x 16     270 ns     236 ns     182 ns          1.15          1.49       1.30
+         32 x 32     887 ns     787 ns     561 ns          1.13          1.58       1.40
+         64 x 64    2.76 us    2.48 us    1.72 us          1.11          1.60       1.44
+       128 x 128    8.41 us    7.64 us     5.5 us          1.10          1.53       1.39
+       256 x 256    19.6 us    22.8 us    14.9 us          0.86          1.32       1.53
+       512 x 512    38.1 us      63 us    39.7 us          0.61          0.96       1.59
+     1024 x 1024    74.6 us     183 us     109 us          0.41          0.69       1.68
+     2048 x 2048     154 us     509 us     279 us          0.30          0.55       1.82
+     4096 x 4096     320 us    1.47 ms     719 us          0.22          0.44       2.05
+   16384 x 16384    1.36 ms    10.9 ms    3.16 ms          0.12          0.43       3.47
+   65536 x 65536    5.78 ms    64.9 ms    18.2 ms          0.09          0.32       3.58
+ 262144 x 262144    44.7 ms     359 ms    90.6 ms          0.12          0.49       3.96
+     1200 x 1200    94.6 us     234 us     144 us          0.40          0.66       1.63
+     2500 x 2500     195 us     701 us     380 us          0.28          0.51       1.84
+       1024 x 16    18.2 us    13.2 us    11.5 us          1.38          1.58       1.14
+      4096 x 256     169 us     368 us     209 us          0.46          0.81       1.76
+    65536 x 2048    3.02 ms    16.4 ms    8.04 ms          0.18          0.38       2.04
+ 100000 x 100000    11.2 ms     131 ms    29.5 ms          0.09          0.38       4.46
 
 sqr (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-               1    13.9 ns    16.9 ns    23.4 ns          0.82          0.59       0.72
-               2    16.6 ns    22.9 ns    23.6 ns          0.73          0.71       0.97
-               4    35.8 ns    40.2 ns    26.1 ns          0.89          1.37       1.54
-               8    78.5 ns    77.3 ns    53.9 ns          1.02          1.45       1.43
-              16     205 ns     188 ns     137 ns          1.09          1.50       1.37
-              32     703 ns     600 ns     466 ns          1.17          1.51       1.29
-              64    2.15 us    1.92 us    1.42 us          1.12          1.51       1.35
-             128    6.42 us       6 us    3.99 us          1.07          1.61       1.50
-             256    20.4 us    17.7 us    11.6 us          1.15          1.75       1.52
-             512    56.5 us    70.9 us    33.9 us          0.80          1.67       2.09
-            1024     162 us     206 us      83 us          0.78          1.95       2.48
-            2048     464 us     574 us     223 us          0.81          2.09       2.58
-            4096    1.35 ms    1.66 ms     613 us          0.81          2.20       2.71
-           16384    6.56 ms    12.1 ms    2.38 ms          0.54          2.76       5.10
-           65536      33 ms    45.3 ms    11.5 ms          0.73          2.86       3.93
-          262144     134 ms     362 ms    66.5 ms          0.37          2.02       5.45
+               1    12.7 ns    16.2 ns      20 ns          0.78          0.63       0.81
+               2    16.2 ns    22.2 ns      20 ns          0.73          0.81       1.11
+               4    32.5 ns    36.4 ns    22.1 ns          0.89          1.47       1.64
+               8    69.1 ns    69.9 ns    45.5 ns          0.99          1.52       1.54
+              16     179 ns     176 ns     117 ns          1.02          1.53       1.50
+              32     582 ns     539 ns     397 ns          1.08          1.47       1.36
+              64    1.85 us    1.71 us    1.22 us          1.08          1.52       1.40
+             128    5.65 us    5.29 us    3.42 us          1.07          1.65       1.55
+             256    15.4 us    15.7 us    10.1 us          0.98          1.53       1.56
+             512    28.8 us    62.8 us    29.2 us          0.46          0.99       2.15
+            1024    56.2 us     182 us    71.9 us          0.31          0.78       2.54
+            2048     114 us     510 us     195 us          0.22          0.59       2.62
+            4096     234 us    1.47 ms     533 us          0.16          0.44       2.76
+           16384     989 us    10.9 ms    2.08 ms          0.09          0.48       5.24
+           65536     4.2 ms    40.5 ms    10.2 ms          0.10          0.41       3.98
+          262144    18.9 ms     320 ms    57.6 ms          0.06          0.33       5.56
 
 div (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           2 x 1    34.4 ns    29.6 ns    46.2 ns          1.17          0.74       0.64
-           4 x 2    82.8 ns    66.2 ns    59.4 ns          1.25          1.39       1.12
-           8 x 4     110 ns      86 ns     102 ns          1.28          1.08       0.84
-          16 x 8     209 ns     164 ns     193 ns          1.28          1.08       0.85
-         32 x 16     498 ns     406 ns     392 ns          1.23          1.27       1.03
-         64 x 32    1.51 us    1.17 us    1.27 us          1.29          1.19       0.92
-        128 x 64    5.02 us    4.28 us    3.99 us          1.17          1.26       1.07
-       256 x 128    15.7 us    13.7 us    11.6 us          1.15          1.36       1.18
-       512 x 256      50 us    44.1 us    36.6 us          1.13          1.37       1.21
-      1024 x 512     155 us     139 us     108 us          1.11          1.45       1.30
-     2048 x 1024     472 us     428 us     309 us          1.10          1.53       1.39
-     4096 x 2048    1.37 ms    1.26 ms     870 us          1.08          1.57       1.45
-     8192 x 4096       4 ms    3.67 ms     1.9 ms          1.09          2.11       1.94
-   32768 x 16384    33.2 ms    30.3 ms    11.2 ms          1.09          2.96       2.70
-  131072 x 65536     215 ms     376 ms    49.9 ms          0.57          4.32       7.55
-        1024 x 1     4.4 us    5.99 us    4.12 us          0.74          1.07       1.45
-     1024 x 1000    30.5 us    25.8 us    20.2 us          1.18          1.51       1.28
-     16384 x 256    3.33 ms    2.99 ms    1.69 ms          1.12          1.97       1.77
+           2 x 1    32.7 ns      28 ns      40 ns          1.17          0.82       0.70
+           4 x 2    78.8 ns    62.8 ns    52.1 ns          1.26          1.51       1.20
+           8 x 4     101 ns    81.9 ns    88.6 ns          1.24          1.14       0.92
+          16 x 8     199 ns     158 ns     166 ns          1.26          1.20       0.95
+         32 x 16     459 ns     378 ns     343 ns          1.22          1.34       1.10
+         64 x 32    1.41 us    1.07 us     1.1 us          1.31          1.28       0.98
+        128 x 64     4.7 us    3.88 us    3.43 us          1.21          1.37       1.13
+       256 x 128    14.9 us    12.3 us    10.1 us          1.21          1.47       1.22
+       512 x 256    47.5 us    40.4 us    31.9 us          1.18          1.49       1.27
+      1024 x 512     135 us     127 us    92.5 us          1.06          1.46       1.37
+     2048 x 1024     350 us     386 us     269 us          0.91          1.30       1.44
+     4096 x 2048     849 us    1.14 ms     757 us          0.75          1.12       1.51
+     8192 x 4096    2.03 ms    3.33 ms    1.65 ms          0.61          1.24       2.02
+   32768 x 16384    9.26 ms    27.4 ms    9.47 ms          0.34          0.98       2.90
+  131072 x 65536    41.7 ms     323 ms    44.2 ms          0.13          0.94       7.31
+        1024 x 1    4.01 us    5.25 us    3.66 us          0.76          1.10       1.44
+     1024 x 1000    28.1 us    22.5 us    17.6 us          1.25          1.59       1.28
+     16384 x 256    3.04 ms    2.61 ms    1.48 ms          1.16          2.05       1.77
 
 divexact (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           4 x 2    70.2 ns    57.9 ns    46.7 ns          1.21          1.50       1.24
-          16 x 8     102 ns     155 ns      86 ns          0.66          1.18       1.80
-         64 x 32     695 ns     575 ns     535 ns          1.21          1.30       1.08
-       256 x 128    9.61 us    8.34 us    6.74 us          1.15          1.43       1.24
-      1024 x 512     149 us     122 us      70 us          1.22          2.13       1.74
-     4096 x 2048    1.52 ms    1.58 ms     566 us          0.96          2.68       2.80
-   32768 x 16384    35.5 ms    33.6 ms    8.53 ms          1.05          4.16       3.94
+           4 x 2    67.5 ns    51.6 ns    40.8 ns          1.31          1.66       1.27
+          16 x 8    95.1 ns     135 ns    75.1 ns          0.70          1.27       1.80
+         64 x 32     639 ns     504 ns     472 ns          1.27          1.35       1.07
+       256 x 128    8.76 us    7.35 us    5.91 us          1.19          1.48       1.24
+      1024 x 512     139 us     110 us    61.4 us          1.26          2.26       1.80
+     4096 x 2048     531 us    1.36 ms     492 us          0.39          1.08       2.76
+   32768 x 16384    4.67 ms      30 ms    7.35 ms          0.16          0.63       4.08
 
 gcd (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1     493 ns     674 ns     153 ns          0.73          3.23       4.41
-           4 x 4     1.9 us    2.29 us     897 ns          0.83          2.12       2.55
-         16 x 16    10.1 us      12 us       4 us          0.84          2.53       3.00
-         64 x 64    60.5 us    69.3 us      24 us          0.87          2.52       2.89
-       256 x 256     676 us     761 us     232 us          0.89          2.92       3.29
-     1024 x 1024    6.85 ms    7.65 ms    2.27 ms          0.90          3.02       3.38
-     4096 x 4096    54.5 ms    49.8 ms    16.4 ms          1.10          3.33       3.04
-   16384 x 16384     422 ms     380 ms     116 ms          1.11          3.63       3.27
+           1 x 1     455 ns     590 ns     132 ns          0.77          3.45       4.48
+           4 x 4    1.75 us    1.98 us     779 ns          0.88          2.25       2.55
+         16 x 16    9.46 us    10.4 us    3.51 us          0.91          2.69       2.96
+         64 x 64    55.6 us      62 us      21 us          0.90          2.64       2.95
+       256 x 256     618 us     670 us     206 us          0.92          3.00       3.26
+     1024 x 1024    5.37 ms    6.76 ms    1.97 ms          0.79          2.73       3.44
+     4096 x 4096    31.4 ms    44.4 ms    14.2 ms          0.71          2.22       3.13
+   16384 x 16384     164 ms     336 ms    99.9 ms          0.49          1.64       3.36
 
 xgcd (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1    1.68 us    3.41 us     210 ns          0.49          8.00      16.26
-           4 x 4    3.74 us    7.16 us    1.02 us          0.52          3.65       6.99
-         16 x 16    20.5 us    27.9 us    4.43 us          0.73          4.63       6.30
-         64 x 64     102 us     160 us    30.1 us          0.64          3.39       5.33
-       256 x 256    1.06 ms     1.6 ms     320 us          0.66          3.32       5.01
-     1024 x 1024    8.42 ms    11.2 ms    2.69 ms          0.75          3.14       4.18
+           1 x 1    1.51 us    3.08 us     184 ns          0.49          8.21      16.77
+           4 x 4    3.58 us    6.37 us     877 ns          0.56          4.08       7.27
+         16 x 16    18.2 us    24.2 us    3.97 us          0.75          4.59       6.10
+         64 x 64    99.6 us     138 us    26.5 us          0.72          3.76       5.20
+       256 x 256     984 us    1.43 ms     277 us          0.69          3.56       5.16
+     1024 x 1024     6.8 ms     9.9 ms    2.33 ms          0.69          2.92       4.25
 
 powmod (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1    3.02 us     618 ns     453 ns          4.88          6.67       1.36
-           4 x 4    35.3 us    23.9 us    14.4 us          1.48          2.45       1.66
-           8 x 8     140 us     101 us    60.4 us          1.39          2.33       1.68
-         16 x 16     694 us     610 us     399 us          1.14          1.74       1.53
-         32 x 32    5.17 ms    4.47 ms     3.1 ms          1.16          1.67       1.44
-         64 x 64      35 ms    33.5 ms    22.5 ms          1.04          1.56       1.49
+           1 x 1     420 ns     551 ns     393 ns          0.76          1.07       1.40
+           4 x 4    19.6 us    20.9 us    12.6 us          0.94          1.56       1.65
+           8 x 8    78.2 us    89.1 us    52.6 us          0.88          1.49       1.69
+         16 x 16     549 us     540 us     347 us          1.02          1.58       1.56
+         32 x 32    3.85 ms       4 ms    2.67 ms          0.96          1.45       1.50
+         64 x 64    28.9 ms    29.8 ms    19.7 ms          0.97          1.47       1.51
 
 sqrt (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-               2     137 ns      35 ns    42.5 ns          3.90          3.21       0.82
-               4     404 ns     258 ns    81.8 ns          1.57          4.94       3.15
-              16    1.23 us    1.09 us     232 ns          1.13          5.31       4.69
-              64     2.8 us    2.62 us     957 ns          1.07          2.92       2.74
-             256    13.2 us    12.7 us    8.15 us          1.04          1.62       1.56
-            1024     108 us     101 us    74.1 us          1.07          1.46       1.37
-            4096     949 us    1.01 ms     615 us          0.94          1.54       1.64
-           16384    7.95 ms    8.29 ms    4.23 ms          0.96          1.88       1.96
+               2     133 ns      30 ns    36.2 ns          4.43          3.68       0.83
+               4     404 ns     219 ns    70.6 ns          1.85          5.72       3.10
+              16     1.3 us     923 ns     199 ns          1.40          6.51       4.64
+              64    2.85 us    2.25 us     833 ns          1.27          3.43       2.70
+             256    12.9 us      11 us    7.02 us          1.17          1.83       1.56
+            1024     101 us    89.7 us    63.9 us          1.13          1.58       1.40
+            4096     697 us     876 us     531 us          0.80          1.31       1.65
+           16384       4 ms    7.37 ms    3.68 ms          0.54          1.09       2.00
 
 print (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-               1     109 ns    40.2 ns    78.8 ns          2.72          1.39       0.51
-               4     339 ns     156 ns     203 ns          2.18          1.67       0.76
-              16    1.24 us     825 ns    1.08 us          1.50          1.14       0.76
-              64    7.34 us    5.54 us    5.65 us          1.33          1.30       0.98
-             256    58.5 us      46 us    39.1 us          1.27          1.50       1.18
-            1024     545 us     448 us     319 us          1.22          1.71       1.40
-            4096    5.08 ms    6.51 ms    2.64 ms          0.78          1.92       2.46
-           16384    43.5 ms    71.1 ms    18.3 ms          0.61          2.37       3.88
+               1     110 ns    35.3 ns    68.4 ns          3.11          1.60       0.52
+               4     305 ns     138 ns     177 ns          2.21          1.72       0.78
+              16    1.18 us     723 ns     926 ns          1.63          1.27       0.78
+              64    7.17 us    4.78 us    4.88 us          1.50          1.47       0.98
+             256    57.7 us    40.1 us    34.8 us          1.44          1.66       1.15
+            1024     498 us     392 us     279 us          1.27          1.79       1.40
+            4096    3.68 ms    5.71 ms    2.27 ms          0.65          1.62       2.52
+           16384    23.5 ms      62 ms    15.8 ms          0.38          1.50       3.93
 
 parse (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-               1    68.9 ns    57.7 ns    53.9 ns          1.19          1.28       1.07
-               4     226 ns     155 ns     126 ns          1.46          1.79       1.23
-              16     737 ns     665 ns     487 ns          1.11          1.51       1.37
-              64    4.41 us    4.87 us     3.1 us          0.91          1.42       1.57
-             256    37.9 us    33.8 us    21.1 us          1.12          1.80       1.61
-            1024     336 us     263 us     154 us          1.28          2.18       1.71
-            4096    2.76 ms    2.12 ms    1.19 ms          1.30          2.32       1.78
-           16384    22.6 ms    16.8 ms    8.36 ms          1.34          2.70       2.01
+               1    60.8 ns      50 ns      46 ns          1.21          1.32       1.09
+               4     185 ns     132 ns     108 ns          1.40          1.71       1.22
+              16     689 ns     575 ns     422 ns          1.20          1.63       1.36
+              64    4.36 us    4.18 us     2.7 us          1.05          1.62       1.55
+             256    36.9 us    29.5 us    18.6 us          1.25          1.98       1.59
+            1024     257 us     230 us     139 us          1.12          1.84       1.65
+            4096    1.47 ms    1.81 ms    1.04 ms          0.81          1.41       1.74
+           16384    7.22 ms    14.3 ms    7.47 ms          0.51          0.97       1.91
 
 factorial (n)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-              20     389 ns    4.48 ns    19.1 ns         86.90         20.36       0.23
-             100    1.93 us     430 ns     105 ns          4.47         18.29       4.09
-            1000    30.4 us    7.68 us    5.61 us          3.96          5.43       1.37
-           10000     743 us     423 us     219 us          1.76          3.39       1.93
-          100000    29.3 ms    18.6 ms    7.49 ms          1.58          3.91       2.48
+              20    3.82 ns    3.81 ns    16.4 ns          1.00          0.23       0.23
+             100     141 ns     377 ns    92.8 ns          0.38          1.52       4.06
+            1000    6.53 us    6.63 us    4.85 us          0.99          1.35       1.37
+           10000     229 us     361 us     191 us          0.63          1.20       1.89
+          100000    3.72 ms      16 ms    6.58 ms          0.23          0.57       2.43
 
 binomial (n, k)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-        100 x 50     721 ns     456 ns    99.9 ns          1.58          7.22       4.57
-      1000 x 500     4.8 us    3.19 us    3.01 us          1.50          1.59       1.06
-    10000 x 5000    49.3 us    35.7 us    14.8 us          1.38          3.34       2.42
-  100000 x 50000     850 us     739 us     340 us          1.15          2.50       2.17
+        100 x 50     282 ns     395 ns    86.9 ns          0.71          3.24       4.54
+      1000 x 500       2 us    2.75 us    2.64 us          0.73          0.76       1.04
+    10000 x 5000    25.1 us    30.9 us      13 us          0.81          1.92       2.37
+  100000 x 50000     492 us     636 us     308 us          0.77          1.60       2.07
 ```
 
 ### Threads
@@ -250,175 +230,175 @@ x86_64 Linux, all threads, median of 5 rounds, all results equal. A ratio above 
 
 add (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1    10.2 ns    12.1 ns    23.9 ns          0.84          0.43       0.51
-           4 x 4      24 ns      25 ns      24 ns          0.96          1.00       1.04
-         16 x 16    43.5 ns    29.5 ns    25.5 ns          1.48          1.71       1.16
-         64 x 64    55.1 ns      55 ns    41.3 ns          1.00          1.33       1.33
-     1024 x 1024     723 ns     513 ns     388 ns          1.41          1.86       1.32
-   16384 x 16384    12.7 us       8 us    6.29 us          1.58          2.01       1.27
- 262144 x 262144     230 us     168 us     130 us          1.37          1.77       1.29
+           1 x 1    8.82 ns    10.3 ns    20.9 ns          0.86          0.42       0.49
+           4 x 4    20.1 ns    22.1 ns    21.4 ns          0.91          0.94       1.03
+         16 x 16    36.3 ns    25.4 ns    22.3 ns          1.43          1.63       1.14
+         64 x 64    48.8 ns    47.8 ns    36.6 ns          1.02          1.33       1.31
+     1024 x 1024     620 ns     435 ns     338 ns          1.42          1.83       1.29
+   16384 x 16384    10.9 us    6.92 us    5.52 us          1.58          1.98       1.25
+ 262144 x 262144     196 us     142 us     112 us          1.38          1.74       1.26
 
 sub (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1    12.2 ns    16.9 ns    23.6 ns          0.72          0.52       0.72
-           4 x 4    14.7 ns    23.6 ns    25.1 ns          0.62          0.58       0.94
-         16 x 16    33.1 ns    34.8 ns    26.9 ns          0.95          1.23       1.29
-         64 x 64    51.8 ns    60.5 ns    42.2 ns          0.86          1.23       1.43
-     1024 x 1024     637 ns     512 ns     387 ns          1.25          1.65       1.32
-   16384 x 16384    11.6 us    8.44 us    6.67 us          1.37          1.74       1.27
- 262144 x 262144     194 us     171 us     133 us          1.13          1.46       1.29
+           1 x 1    10.9 ns    14.1 ns      20 ns          0.77          0.54       0.71
+           4 x 4    13.2 ns    19.6 ns    21.4 ns          0.68          0.62       0.91
+         16 x 16    27.9 ns    30.7 ns    23.2 ns          0.91          1.20       1.32
+         64 x 64    44.1 ns    51.9 ns    37.2 ns          0.85          1.19       1.40
+     1024 x 1024     543 ns     440 ns     339 ns          1.23          1.60       1.30
+   16384 x 16384    9.73 us    7.19 us    5.83 us          1.35          1.67       1.23
+ 262144 x 262144     167 us     145 us     114 us          1.15          1.46       1.27
 
 mul (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1    14.1 ns    18.4 ns    23.2 ns          0.76          0.61       0.79
-           2 x 2    16.6 ns      23 ns    23.5 ns          0.72          0.71       0.98
-           4 x 4    40.5 ns    39.9 ns    31.8 ns          1.01          1.27       1.25
-           8 x 8      99 ns    87.2 ns    65.1 ns          1.14          1.52       1.34
-         16 x 16     316 ns     276 ns     209 ns          1.15          1.51       1.32
-         32 x 32    1.05 us     929 ns     640 ns          1.13          1.64       1.45
-         64 x 64    3.26 us    2.87 us    2.02 us          1.14          1.62       1.42
-       128 x 128      10 us    8.94 us    6.41 us          1.12          1.56       1.39
-       256 x 256    30.5 us      27 us    17.5 us          1.13          1.74       1.54
-       512 x 512      84 us    73.6 us    45.7 us          1.14          1.84       1.61
-     1024 x 1024     244 us     213 us     126 us          1.15          1.94       1.69
-     2048 x 2048     677 us     595 us     321 us          1.14          2.11       1.86
-     4096 x 4096     922 us    1.71 ms     834 us          0.54          1.11       2.05
-   16384 x 16384    1.92 ms    2.75 ms    3.65 ms          0.70          0.53       0.75
-   65536 x 65536    8.04 ms    11.5 ms    21.2 ms          0.70          0.38       0.54
- 262144 x 262144    45.2 ms    88.2 ms     104 ms          0.51          0.44       0.85
-     1200 x 1200     306 us     267 us     164 us          1.14          1.87       1.63
-     2500 x 2500     953 us     806 us     442 us          1.18          2.16       1.82
-       1024 x 16    21.8 us    14.9 us    13.5 us          1.46          1.62       1.11
-      4096 x 256     491 us     430 us     242 us          1.14          2.02       1.77
-    65536 x 2048    6.74 ms    7.12 ms    9.38 ms          0.95          0.72       0.76
- 100000 x 100000      21 ms    29.2 ms    34.5 ms          0.72          0.61       0.85
+           1 x 1    12.5 ns    17.1 ns    20.1 ns          0.73          0.62       0.85
+           2 x 2    14.8 ns    20.2 ns    20.1 ns          0.73          0.73       1.01
+           4 x 4    34.1 ns    34.1 ns    27.6 ns          1.00          1.24       1.24
+           8 x 8    83.7 ns    75.3 ns      56 ns          1.11          1.49       1.34
+         16 x 16     270 ns     236 ns     181 ns          1.14          1.49       1.31
+         32 x 32     886 ns     787 ns     561 ns          1.13          1.58       1.40
+         64 x 64    2.75 us    2.47 us    1.73 us          1.11          1.59       1.43
+       128 x 128    8.43 us    7.64 us    5.52 us          1.10          1.53       1.38
+       256 x 256    19.6 us    22.8 us    14.8 us          0.86          1.32       1.54
+       512 x 512    37.5 us    62.8 us    39.8 us          0.60          0.94       1.58
+     1024 x 1024    74.5 us     183 us     109 us          0.41          0.68       1.68
+     2048 x 2048    93.5 us     511 us     280 us          0.18          0.33       1.82
+     4096 x 4096     150 us    1.47 ms     719 us          0.10          0.21       2.05
+   16384 x 16384     446 us    2.25 ms    3.15 ms          0.20          0.14       0.71
+   65536 x 65536    1.45 ms    9.74 ms    18.2 ms          0.15          0.08       0.54
+ 262144 x 262144    11.1 ms    73.2 ms    90.6 ms          0.15          0.12       0.81
+     1200 x 1200      96 us     234 us     144 us          0.41          0.67       1.63
+     2500 x 2500     118 us     703 us     381 us          0.17          0.31       1.85
+       1024 x 16    18.2 us    13.2 us    11.5 us          1.38          1.58       1.14
+      4096 x 256     115 us     368 us     209 us          0.31          0.55       1.76
+    65536 x 2048     999 us    6.02 ms    8.05 ms          0.17          0.12       0.75
+ 100000 x 100000    2.34 ms    24.5 ms    29.5 ms          0.10          0.08       0.83
 
 sqr (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-               1    14.5 ns    18.1 ns    23.5 ns          0.80          0.61       0.77
-               2    17.2 ns    24.3 ns    23.6 ns          0.71          0.73       1.03
-               4    37.5 ns    41.7 ns    25.8 ns          0.90          1.45       1.62
-               8    79.2 ns      79 ns      53 ns          1.00          1.49       1.49
-              16     212 ns     197 ns     138 ns          1.08          1.53       1.42
-              32     695 ns     607 ns     462 ns          1.15          1.51       1.31
-              64    2.17 us    1.95 us    1.41 us          1.11          1.54       1.38
-             128     6.5 us    6.24 us    3.92 us          1.04          1.66       1.59
-             256    20.4 us    18.3 us    11.6 us          1.11          1.76       1.59
-             512    57.9 us    73.9 us    33.1 us          0.78          1.75       2.23
-            1024     165 us     214 us    81.5 us          0.77          2.02       2.63
-            2048     470 us     601 us     222 us          0.78          2.12       2.70
-            4096     600 us    1.73 ms     607 us          0.35          0.99       2.85
-           16384     1.4 ms    2.76 ms     2.4 ms          0.51          0.58       1.15
-           65536    5.84 ms    11.5 ms    11.6 ms          0.51          0.50       0.99
-          262144      30 ms    52.9 ms      65 ms          0.57          0.46       0.81
+               1    12.4 ns    15.9 ns      20 ns          0.78          0.62       0.80
+               2      16 ns    21.6 ns      20 ns          0.74          0.80       1.08
+               4    32.4 ns    36.6 ns    22.3 ns          0.89          1.45       1.64
+               8      69 ns    70.2 ns    45.5 ns          0.98          1.52       1.54
+              16     179 ns     176 ns     118 ns          1.02          1.52       1.49
+              32     567 ns     537 ns     397 ns          1.06          1.43       1.35
+              64    1.82 us    1.71 us    1.22 us          1.07          1.49       1.40
+             128    5.64 us    5.28 us    3.42 us          1.07          1.65       1.54
+             256    15.6 us    15.7 us    10.1 us          0.99          1.54       1.56
+             512    29.1 us    62.9 us    29.2 us          0.46          1.00       2.15
+            1024      57 us     182 us    71.9 us          0.31          0.79       2.54
+            2048    81.7 us     510 us     195 us          0.16          0.42       2.62
+            4096     128 us    1.47 ms     533 us          0.09          0.24       2.76
+           16384     377 us    2.26 ms    2.08 ms          0.17          0.18       1.09
+           65536    1.23 ms    9.79 ms    10.2 ms          0.13          0.12       0.96
+          262144    7.12 ms    44.4 ms    57.6 ms          0.16          0.12       0.77
 
 div (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           2 x 1    36.8 ns    32.5 ns      46 ns          1.13          0.80       0.71
-           4 x 2    87.1 ns      72 ns    60.2 ns          1.21          1.45       1.20
-           8 x 4     108 ns    94.8 ns     102 ns          1.14          1.06       0.93
-          16 x 8     219 ns     186 ns     192 ns          1.18          1.14       0.97
-         32 x 16     526 ns     440 ns     403 ns          1.20          1.31       1.09
-         64 x 32    1.64 us    1.25 us    1.28 us          1.31          1.28       0.97
-        128 x 64    5.46 us    4.48 us    3.95 us          1.22          1.38       1.13
-       256 x 128    17.4 us    14.3 us    11.7 us          1.21          1.48       1.23
-       512 x 256      55 us    46.2 us    36.4 us          1.19          1.51       1.27
-      1024 x 512     169 us     145 us     104 us          1.16          1.62       1.40
-     2048 x 1024     511 us     453 us     310 us          1.13          1.65       1.46
-     4096 x 2048    1.52 ms     1.3 ms     860 us          1.16          1.76       1.51
-     8192 x 4096     4.4 ms    3.81 ms    1.87 ms          1.16          2.36       2.04
-   32768 x 16384    23.8 ms    25.6 ms    10.8 ms          0.93          2.21       2.38
-  131072 x 65536    78.6 ms    73.2 ms    50.5 ms          1.07          1.56       1.45
-        1024 x 1    4.75 us     6.1 us    4.03 us          0.78          1.18       1.51
-     1024 x 1000    32.6 us    26.2 us    19.4 us          1.25          1.68       1.35
-     16384 x 256    3.57 ms    3.04 ms    1.65 ms          1.18          2.17       1.84
+           2 x 1    32.7 ns    27.7 ns      40 ns          1.18          0.82       0.69
+           4 x 2    76.5 ns    62.2 ns      52 ns          1.23          1.47       1.20
+           8 x 4    96.4 ns    82.1 ns    88.5 ns          1.17          1.09       0.93
+          16 x 8     196 ns     159 ns     166 ns          1.23          1.18       0.96
+         32 x 16     459 ns     383 ns     343 ns          1.20          1.34       1.12
+         64 x 32    1.41 us    1.08 us     1.1 us          1.31          1.28       0.98
+        128 x 64    4.71 us    3.88 us    3.43 us          1.21          1.37       1.13
+       256 x 128    14.8 us    12.3 us    10.1 us          1.20          1.47       1.22
+       512 x 256    47.6 us    40.4 us    31.9 us          1.18          1.49       1.27
+      1024 x 512     135 us     127 us    92.6 us          1.06          1.46       1.37
+     2048 x 1024     351 us     387 us     270 us          0.91          1.30       1.44
+     4096 x 2048     981 us    1.14 ms     757 us          0.86          1.30       1.51
+     8192 x 4096    1.54 ms    3.33 ms    1.65 ms          0.46          0.94       2.02
+   32768 x 16384    4.09 ms    22.5 ms     9.5 ms          0.18          0.43       2.37
+  131072 x 65536    13.9 ms    63.3 ms    44.1 ms          0.22          0.31       1.43
+        1024 x 1    4.01 us    5.27 us    3.66 us          0.76          1.10       1.44
+     1024 x 1000    28.1 us    22.7 us    17.6 us          1.24          1.59       1.29
+     16384 x 256    3.03 ms    2.62 ms    1.48 ms          1.16          2.05       1.77
 
 divexact (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           4 x 2      77 ns    59.7 ns    45.7 ns          1.29          1.69       1.31
-          16 x 8     112 ns     157 ns    84.6 ns          0.71          1.32       1.86
-         64 x 32     761 ns     583 ns     530 ns          1.31          1.44       1.10
-       256 x 128    10.5 us    8.59 us    6.63 us          1.22          1.58       1.30
-      1024 x 512     162 us     128 us    69.7 us          1.27          2.33       1.84
-     4096 x 2048    1.65 ms    1.58 ms     561 us          1.05          2.94       2.81
-   32768 x 16384    10.3 ms    12.9 ms    8.29 ms          0.80          1.25       1.56
+           4 x 2    66.5 ns      52 ns    40.8 ns          1.28          1.63       1.27
+          16 x 8    95.2 ns     136 ns    75.4 ns          0.70          1.26       1.81
+         64 x 32     639 ns     506 ns     475 ns          1.26          1.35       1.07
+       256 x 128    8.77 us    7.35 us    5.93 us          1.19          1.48       1.24
+      1024 x 512     139 us     110 us    61.5 us          1.26          2.26       1.79
+     4096 x 2048     608 us    1.37 ms     493 us          0.45          1.23       2.77
+   32768 x 16384    2.16 ms    10.9 ms    7.39 ms          0.20          0.29       1.47
 
 gcd (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1     541 ns     691 ns     148 ns          0.78          3.66       4.67
-           4 x 4    2.08 us    2.29 us     871 ns          0.91          2.39       2.63
-         16 x 16    11.2 us      12 us    3.93 us          0.93          2.84       3.06
-         64 x 64    66.2 us    72.5 us      24 us          0.91          2.76       3.02
-       256 x 256     732 us     800 us     235 us          0.92          3.11       3.40
-     1024 x 1024    7.44 ms    7.94 ms    2.26 ms          0.94          3.30       3.52
-     4096 x 4096    60.1 ms    51.2 ms    16.4 ms          1.17          3.66       3.12
-   16384 x 16384     347 ms     316 ms     116 ms          1.10          2.98       2.72
+           1 x 1     454 ns     599 ns     132 ns          0.76          3.43       4.52
+           4 x 4    1.75 us    2.02 us     780 ns          0.87          2.24       2.58
+         16 x 16    9.36 us    10.4 us    3.52 us          0.90          2.66       2.96
+         64 x 64    55.1 us    62.4 us    21.1 us          0.88          2.61       2.96
+       256 x 256     617 us     688 us     206 us          0.90          3.00       3.35
+     1024 x 1024    5.39 ms    6.81 ms    1.97 ms          0.79          2.74       3.46
+     4096 x 4096      31 ms      45 ms    14.2 ms          0.69          2.19       3.17
+   16384 x 16384     146 ms     277 ms    99.8 ms          0.52          1.46       2.78
 
 xgcd (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1    1.89 us    3.57 us     210 ns          0.53          8.97      16.95
-           4 x 4    4.28 us    7.13 us    1.03 us          0.60          4.16       6.93
-         16 x 16    21.8 us    27.6 us    4.47 us          0.79          4.88       6.17
-         64 x 64     112 us     158 us    30.3 us          0.71          3.70       5.21
-       256 x 256    1.17 ms     1.7 ms     313 us          0.69          3.74       5.43
-     1024 x 1024    9.13 ms    11.5 ms    2.69 ms          0.79          3.40       4.29
+           1 x 1    1.52 us     3.1 us     185 ns          0.49          8.25      16.77
+           4 x 4    3.57 us    6.28 us     877 ns          0.57          4.07       7.16
+         16 x 16    18.1 us    24.7 us    3.98 us          0.73          4.56       6.21
+         64 x 64    98.2 us     139 us    26.5 us          0.71          3.71       5.26
+       256 x 256     980 us    1.45 ms     277 us          0.67          3.53       5.24
+     1024 x 1024    6.82 ms    9.95 ms    2.33 ms          0.69          2.93       4.27
 
 powmod (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-           1 x 1     3.2 us     644 ns     461 ns          4.96          6.93       1.40
-           4 x 4    39.4 us    24.2 us    14.8 us          1.63          2.66       1.63
-           8 x 8     156 us     102 us    60.7 us          1.53          2.57       1.68
-         16 x 16     773 us     622 us     392 us          1.24          1.97       1.59
-         32 x 32    5.67 ms    4.64 ms       3 ms          1.22          1.89       1.54
-         64 x 64    39.2 ms    34.3 ms      23 ms          1.14          1.71       1.49
+           1 x 1     419 ns     555 ns     398 ns          0.76          1.05       1.39
+           4 x 4    19.3 us    21.1 us    12.7 us          0.91          1.52       1.67
+           8 x 8    77.9 us    87.7 us    52.8 us          0.89          1.48       1.66
+         16 x 16     550 us     542 us     347 us          1.02          1.59       1.56
+         32 x 32    3.84 ms    4.04 ms    2.67 ms          0.95          1.44       1.51
+         64 x 64    28.7 ms      30 ms    19.7 ms          0.95          1.45       1.52
 
 sqrt (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-               2     153 ns    34.4 ns    41.4 ns          4.43          3.69       0.83
-               4     472 ns     257 ns    80.2 ns          1.84          5.88       3.21
-              16    1.41 us    1.09 us     227 ns          1.30          6.22       4.80
-              64    3.23 us    2.72 us     952 ns          1.19          3.40       2.86
-             256    15.1 us      13 us    7.99 us          1.16          1.89       1.62
-            1024     120 us     105 us    73.4 us          1.14          1.63       1.43
-            4096    1.08 ms    1.03 ms     605 us          1.05          1.78       1.70
-           16384    8.38 ms    8.61 ms    4.24 ms          0.97          1.98       2.03
+               2     133 ns    30.3 ns    36.2 ns          4.39          3.68       0.84
+               4     394 ns     224 ns    71.7 ns          1.76          5.49       3.13
+              16    1.24 us     943 ns     199 ns          1.31          6.21       4.74
+              64    2.76 us    2.29 us     837 ns          1.21          3.30       2.73
+             256    12.8 us    11.1 us    7.04 us          1.15          1.82       1.57
+            1024     101 us    89.6 us      64 us          1.13          1.58       1.40
+            4096     701 us     876 us     532 us          0.80          1.32       1.65
+           16384    3.59 ms    7.38 ms    3.69 ms          0.49          0.97       2.00
 
 print (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-               1     128 ns    40.9 ns    77.1 ns          3.12          1.66       0.53
-               4     366 ns     161 ns     199 ns          2.28          1.84       0.81
-              16     1.4 us     846 ns    1.05 us          1.66          1.34       0.81
-              64    8.51 us    5.57 us    5.48 us          1.53          1.55       1.02
-             256    68.4 us    46.5 us      39 us          1.47          1.76       1.19
-            1024     634 us     542 us     315 us          1.17          2.01       1.72
-            4096    5.63 ms    5.33 ms    2.58 ms          1.06          2.18       2.07
-           16384    42.9 ms    32.8 ms    17.6 ms          1.31          2.44       1.86
+               1     109 ns    35.5 ns    68.7 ns          3.07          1.59       0.52
+               4     299 ns     139 ns     178 ns          2.14          1.68       0.79
+              16    1.15 us     727 ns     928 ns          1.59          1.24       0.78
+              64    7.14 us     4.8 us     4.9 us          1.49          1.46       0.98
+             256    57.6 us    40.3 us    34.8 us          1.43          1.66       1.16
+            1024     498 us     464 us     278 us          1.07          1.79       1.67
+            4096    3.85 ms    4.53 ms    2.27 ms          0.85          1.70       2.00
+           16384    19.7 ms    28.2 ms    15.8 ms          0.70          1.25       1.79
 
 parse (limbs)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-               1    74.8 ns    61.2 ns    53.7 ns          1.22          1.39       1.14
-               4     227 ns     157 ns     129 ns          1.44          1.76       1.22
-              16     836 ns     671 ns     494 ns          1.25          1.69       1.36
-              64    5.07 us    4.91 us    3.19 us          1.03          1.59       1.54
-             256    43.6 us    34.8 us    21.6 us          1.25          2.02       1.61
-            1024     386 us     269 us     162 us          1.43          2.38       1.66
-            4096    3.22 ms     2.1 ms    1.25 ms          1.53          2.57       1.68
-           16384    15.9 ms    8.55 ms    8.78 ms          1.86          1.81       0.97
+               1    61.4 ns      52 ns    46.3 ns          1.18          1.33       1.12
+               4     178 ns     134 ns     109 ns          1.33          1.64       1.23
+              16     681 ns     577 ns     422 ns          1.18          1.61       1.37
+              64    4.34 us     4.2 us     2.7 us          1.03          1.60       1.55
+             256    36.8 us    29.6 us    18.6 us          1.25          1.98       1.58
+            1024     258 us     230 us     140 us          1.12          1.85       1.65
+            4096    1.57 ms    1.81 ms    1.04 ms          0.86          1.50       1.74
+           16384     5.9 ms    7.26 ms    7.49 ms          0.81          0.79       0.97
 
 factorial (n)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-              20     454 ns    4.43 ns    19.5 ns        102.39         23.25       0.23
-             100    2.28 us     435 ns     110 ns          5.23         20.65       3.95
-            1000    28.8 us    7.83 us    5.68 us          3.68          5.07       1.38
-           10000     870 us     417 us     225 us          2.09          3.86       1.85
-          100000    20.9 ms    11.9 ms    7.71 ms          1.75          2.71       1.55
+              20    3.81 ns    3.82 ns    16.5 ns          1.00          0.23       0.23
+             100     143 ns     381 ns    93.7 ns          0.38          1.53       4.06
+            1000    6.53 us    6.73 us    4.85 us          0.97          1.35       1.39
+           10000     229 us     362 us     191 us          0.63          1.20       1.89
+          100000    2.42 ms    10.2 ms    6.58 ms          0.24          0.37       1.55
 
 binomial (n, k)
                      rattle        C++        GMP  rattle / C++  rattle / GMP  C++ / GMP
-        100 x 50     807 ns     460 ns     102 ns          1.75          7.92       4.52
-      1000 x 500    5.42 us    3.19 us    3.03 us          1.70          1.79       1.05
-    10000 x 5000    56.7 us    35.5 us    15.1 us          1.60          3.76       2.35
-  100000 x 50000     980 us     731 us     361 us          1.34          2.71       2.02
+        100 x 50     274 ns     402 ns    87.2 ns          0.68          3.14       4.61
+      1000 x 500    1.93 us    2.78 us    2.64 us          0.69          0.73       1.05
+    10000 x 5000      25 us    31.1 us      13 us          0.80          1.92       2.39
+  100000 x 50000     496 us     640 us     307 us          0.77          1.61       2.08
 ```
 
 ## The port through rustc

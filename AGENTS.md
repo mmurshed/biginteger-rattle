@@ -1,6 +1,6 @@
 # Working in this repository
 
-This is a port of the BigMath C++ library (`oracle/biginteger`, a submodule) to Rattle, to be proved against one specification. The code is written and tested as plain Rust. The Rattle compiler accepts all of it without proofs. The proofs of `limbs` pass Rattle's trial but no full build yet, and no other crate has any: see `README.md`.
+This is a port of the BigMath C++ library (`oracle/biginteger`, a submodule) to Rattle, to be proved against one specification. The code is written and tested as plain Rust. The Rattle compiler accepts all of it without proofs. `limbs` is proved: `bazel build //limbs` passes. No other crate has proofs: see `README.md`.
 
 Rattle is not Rust, and AnTT is not Lean or Agda. Read the matching skill before you write any.
 

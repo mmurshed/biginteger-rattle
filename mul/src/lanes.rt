@@ -43,7 +43,7 @@ const SHORTEST: usize = 4;
 /// A product is taken modulo at most this many polynomials.
 const PIECES_MOST: usize = 4;
 /// From this many terms, a product runs on threads.
-const THREADED_MIN: usize = 5000;
+const THREADED_MIN: usize = 2400;
 
 /// The length above, which tests set lower.
 static THREADED_FROM: AtomicUsize = AtomicUsize::new(THREADED_MIN);

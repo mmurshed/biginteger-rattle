@@ -1,5 +1,4 @@
--- NOT YET CHECKED by `bazel build`: see `Invariants.antt`. The default tactic takes each goal first, and the
--- goals that it leaves are answered here from the laws in `specs/`.
+-- The default tactic takes each goal first, and the goals that it leaves are answered here from the laws in `specs/`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where

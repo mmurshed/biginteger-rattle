@@ -1,5 +1,4 @@
--- NOT YET CHECKED by `bazel build`, though the trial, `bazel run //limbs:limbs.dev`, passes. The invariants are
--- the hypotheses of the laws in `specs/`.
+-- The invariants are the hypotheses of the laws in `specs/`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where

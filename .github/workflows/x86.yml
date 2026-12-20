@@ -59,7 +59,7 @@ jobs:
           {
             tools/bench.py --quick --only mul,sqr,div,powmod,factorial,binomial
             echo "With the transform from 128 limbs:"
-            sed -i -E 's/(NTT_THRESHOLD|NTT_LOPSIDED_THRESHOLD): usize = (200|300);/\1: usize = 128;/' mul/src/lib.rt
+            sed -i -E 's/(NTT_THRESHOLD|NTT_LOPSIDED_THRESHOLD): usize = (200|80);/\1: usize = 128;/' mul/src/lib.rt
             git diff --stat
             tools/bench.py --quick --only mul,sqr
           } 2> bench.err | tee bench.txt || { cat bench.err; exit 1; }
