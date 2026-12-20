@@ -1,13 +1,13 @@
--- NOT YET CHECKED: see `Invariants.antt`. The default tactic takes each goal first, and the goals that
--- it leaves get one-line answers from `specs/Steps.antt` once a build has printed their names.
+-- NOT YET CHECKED by `bazel build`: see `Invariants.antt`. The default tactic takes each goal first, and the
+-- goals that it leaves are answered here from the laws in `specs/`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
--- The machine code meets its contracts: `specs/Machine/` has the proofs, which AnTT has checked. How each
--- goal hands over the parts of its contract is as Rattle's own examples have it.
+-- The machine code meets its contracts: `specs/Machine/` has the proofs, which AnTT has checked. Each
+-- answer only names the parts of its contract.
 use Rattle.limbs.crate.assembly as assembly
 use Rattle.limbs.specs.Machine.AddMulOne as AddMulOne
 use Rattle.limbs.specs.Machine.AddN as AddN
@@ -17,23 +17,323 @@ use Rattle.limbs.specs.Machine.SubMulOne as SubMulOne
 use Rattle.limbs.specs.Machine.SubN as SubN
 use Rattle.limbs.specs.Machine.SubSame as SubSame
 
+from Rattle.limbs.crate.needs use
+    add_assign-returns-clause-sum-goal, add_n-limbs-preserved-goal, add_n-returns-clause-sum-goal,
+    add_same-limbs-preserved-goal, add_same-returns-clause-sum-goal, addmul_1-limbs-preserved-goal,
+    addmul_1-returns-clause-sum-goal, clear-limbs-preserved-goal, clear-returns-clause-zero-goal,
+    copy-limbs-preserved-goal, copy-returns-clause-same-goal, decrement-limbs-preserved-goal,
+    decrement-returns-clause-difference-goal, increment-limbs-preserved-goal, increment-returns-clause-sum-goal,
+    mul_1-limbs-preserved-goal, mul_1-returns-clause-product-goal, mul_basecase-clear-preserved-goal,
+    mul_basecase-returns-clause-product-goal, mul_basecase-rows-init-goal, mul_basecase-rows-preserved-goal,
+    shl-limbs-preserved-goal, shl-returns-clause-product-goal, shl_assign-limbs-preserved-goal,
+    shl_assign-returns-clause-product-goal, shr-limbs-preserved-goal, shr_assign-limbs-preserved-goal,
+    sqr_basecase-clear-preserved-goal, sqr_basecase-returns-clause-square-goal, sqr_basecase-rows-init-goal,
+    sqr_basecase-rows-preserved-goal, sqr_basecase-squares-init-goal, sqr_basecase-squares-preserved-goal,
+    sub_assign-returns-clause-difference-goal, sub_n-limbs-preserved-goal, sub_n-returns-clause-difference-goal,
+    sub_same-limbs-preserved-goal, sub_same-returns-clause-difference-goal, submul_1-limbs-preserved-goal,
+    submul_1-returns-clause-difference-goal
+use Rattle.limbs.specs.Loops as Loops
+from Rattle.bigspec.specs.Number use value
+from Rattle.limbs.specs.Basecase use diagonal
+use Rattle.limbs.specs.Basecase as Basecase
+from native.List use drop, length, length-set, set, take
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+from std.List use List, [], ◌++◌
+from Prim.Native.Nat use bit_or, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+use Rattle.limbs.specs.Shifts as Shifts
+use Rattle.limbs.specs.Parts as Parts
+
 pub add_n-asm-by_hand {𝓁} : assembly.add_n {𝓁}
-add_n-asm-by_hand _ r a b valid lengths = AddN.implements r.old a.now b.now valid lengths
+add_n-asm-by_hand _ r a b valid requires =
+    let code = AddN.implements r.old a.now b.now valid requires.lengths in
+    record {
+      result = code.result; left = code.left; is_valid = code.is_valid;
+      is_allowed = record { sum = code.is_allowed.0; bit = code.is_allowed.1; };
+      is_only = λ other others valid_others allowed. code.is_only other others valid_others (allowed.sum, allowed.bit);
+      computes = code.computes;
+    }
 
 pub sub_n-asm-by_hand {𝓁} : assembly.sub_n {𝓁}
-sub_n-asm-by_hand _ r a b valid lengths = SubN.implements r.old a.now b.now valid lengths
+sub_n-asm-by_hand _ r a b valid requires =
+    let code = SubN.implements r.old a.now b.now valid requires.lengths in
+    record {
+      result = code.result; left = code.left; is_valid = code.is_valid;
+      is_allowed = record { difference = code.is_allowed.0; bit = code.is_allowed.1; };
+      is_only = λ other others valid_others allowed. code.is_only other others valid_others (allowed.difference, allowed.bit);
+      computes = code.computes;
+    }
 
 pub add_same-asm-by_hand {𝓁} : assembly.add_same {𝓁}
-add_same-asm-by_hand _ r a valid lengths = AddSame.implements r.old a.now valid lengths
+add_same-asm-by_hand _ r a valid requires =
+    let code = AddSame.implements r.old a.now valid requires.lengths in
+    record {
+      result = code.result; left = code.left; is_valid = code.is_valid;
+      is_allowed = record { sum = code.is_allowed.0; bit = code.is_allowed.1; };
+      is_only = λ other others valid_others allowed. code.is_only other others valid_others (allowed.sum, allowed.bit);
+      computes = code.computes;
+    }
 
 pub sub_same-asm-by_hand {𝓁} : assembly.sub_same {𝓁}
-sub_same-asm-by_hand _ r a valid lengths = SubSame.implements r.old a.now valid lengths
+sub_same-asm-by_hand _ r a valid requires =
+    let code = SubSame.implements r.old a.now valid requires.lengths in
+    record {
+      result = code.result; left = code.left; is_valid = code.is_valid;
+      is_allowed = record { difference = code.is_allowed.0; bit = code.is_allowed.1; };
+      is_only = λ other others valid_others allowed. code.is_only other others valid_others (allowed.difference, allowed.bit);
+      computes = code.computes;
+    }
 
 pub mul_1-asm-by_hand {𝓁} : assembly.mul_1 {𝓁}
-mul_1-asm-by_hand _ r a m valid lengths = MulOne.implements r.old a.now m valid lengths
+mul_1-asm-by_hand _ r a m valid requires =
+    let code = MulOne.implements r.old a.now m valid requires.lengths in
+    record {
+      result = code.result; left = code.left; is_valid = code.is_valid;
+      is_allowed = record { product = code.is_allowed; };
+      is_only = λ other others valid_others allowed. code.is_only other others valid_others (allowed.product);
+      computes = code.computes;
+    }
 
 pub addmul_1-asm-by_hand {𝓁} : assembly.addmul_1 {𝓁}
-addmul_1-asm-by_hand _ r a m valid lengths = AddMulOne.implements r.old a.now m valid lengths
+addmul_1-asm-by_hand _ r a m valid requires =
+    let code = AddMulOne.implements r.old a.now m valid requires.lengths in
+    record {
+      result = code.result; left = code.left; is_valid = code.is_valid;
+      is_allowed = record { sum = code.is_allowed; };
+      is_only = λ other others valid_others allowed. code.is_only other others valid_others (allowed.sum);
+      computes = code.computes;
+    }
 
 pub submul_1-asm-by_hand {𝓁} : assembly.submul_1 {𝓁}
-submul_1-asm-by_hand _ r a m valid lengths = SubMulOne.implements r.old a.now m valid lengths
+submul_1-asm-by_hand _ r a m valid requires =
+    let code = SubMulOne.implements r.old a.now m valid requires.lengths in
+    record {
+      result = code.result; left = code.left; is_valid = code.is_valid;
+      is_allowed = record { difference = code.is_allowed; };
+      is_only = λ other others valid_others allowed. code.is_only other others valid_others (allowed.difference);
+      computes = code.computes;
+    }
+
+pub add_n-limbs-preserved {𝓁} : add_n-limbs-preserved-goal {𝓁}
+add_n-limbs-preserved known =
+    Loops.add-loop _ _ _ _ _ _ _ _ _ _ _ known.i.is omega omega omega omega known.element-a.is known.element-b.is grind_qf known.limbs.invariant.2
+
+pub sub_n-limbs-preserved {𝓁} : sub_n-limbs-preserved-goal {𝓁}
+sub_n-limbs-preserved known =
+    Loops.sub-loop _ _ _ _ _ _ _ _ _ _ _ known.i.is omega omega omega omega known.element-a.is known.element-b.is grind_qf known.limbs.invariant.2
+
+pub mul_1-limbs-preserved {𝓁} : mul_1-limbs-preserved-goal {𝓁}
+mul_1-limbs-preserved known =
+    Loops.mul-loop _ _ _ _ _ _ _ _ _ _ known.i.is omega omega omega known.element-a.is grind_qf known.limbs.invariant.2
+
+pub addmul_1-limbs-preserved {𝓁} : addmul_1-limbs-preserved-goal {𝓁}
+addmul_1-limbs-preserved known =
+    Loops.addmul-loop _ _ _ _ _ _ _ _ _ _ _ _ known.i.is omega omega omega omega known.element-a.is known.element-r.is grind_qf known.limbs.invariant.2 known.limbs.invariant.3
+
+pub add_same-limbs-preserved {𝓁} : add_same-limbs-preserved-goal {𝓁}
+add_same-limbs-preserved known =
+    Loops.add-same-loop _ _ _ _ _ _ _ _ _ _ _ known.i.is omega omega omega omega known.element-r.is known.element-a.is grind_qf known.limbs.invariant.2 known.limbs.invariant.3
+
+pub sub_same-limbs-preserved {𝓁} : sub_same-limbs-preserved-goal {𝓁}
+sub_same-limbs-preserved known =
+    Loops.sub-same-loop _ _ _ _ _ _ _ _ _ _ _ known.i.is omega omega omega omega known.element-r.is known.element-a.is grind_qf known.limbs.invariant.2 known.limbs.invariant.3
+
+pub clear-limbs-preserved {𝓁} : clear-limbs-preserved-goal {𝓁}
+clear-limbs-preserved known =
+    Loops.clear-loop _ _ _ known.i.is omega known.limbs.invariant.1
+
+pub copy-limbs-preserved {𝓁} : copy-limbs-preserved-goal {𝓁}
+copy-limbs-preserved known =
+    Loops.copy-loop _ _ _ _ _ _ known.i.is omega omega omega known.element-a.is known.limbs.invariant.2
+
+pub submul_1-limbs-preserved {𝓁} : submul_1-limbs-preserved-goal {𝓁}
+submul_1-limbs-preserved known =
+    Loops.submul-loop-flag _ _ _ _ _ _ _ _ _ known.carrying_mul-low.result.0 known.carrying_mul-low.result.1 _ _ _ _ known.i.is omega omega omega omega known.element-a.is known.element-r.is grind_qf grind_qf known.borrow.is known.limbs.invariant.2 known.limbs.invariant.3
+
+pub add_n-returns-clause-sum {𝓁} : add_n-returns-clause-sum-goal {𝓁}
+add_n-returns-clause-sum known =
+    Loops.add-done _ _ _ _ _ _ known.end-r omega omega omega omega known.limbs.invariant.2
+
+pub sub_n-returns-clause-difference {𝓁} : sub_n-returns-clause-difference-goal {𝓁}
+sub_n-returns-clause-difference known =
+    Loops.sub-done _ _ _ _ _ _ known.end-r omega omega omega omega known.limbs.invariant.2
+
+pub mul_1-returns-clause-product {𝓁} : mul_1-returns-clause-product-goal {𝓁}
+mul_1-returns-clause-product known =
+    Loops.mul-done _ _ _ _ _ _ known.end-r omega omega omega known.limbs.invariant.2
+
+pub addmul_1-returns-clause-sum {𝓁} : addmul_1-returns-clause-sum-goal {𝓁}
+addmul_1-returns-clause-sum known =
+    Loops.addmul-done _ _ _ _ _ _ _ known.end-r omega omega omega omega known.limbs.invariant.3
+
+pub submul_1-returns-clause-difference {𝓁} : submul_1-returns-clause-difference-goal {𝓁}
+submul_1-returns-clause-difference known =
+    Loops.submul-done _ _ _ _ _ _ _ known.end-r omega omega omega omega known.limbs.invariant.3
+
+pub add_same-returns-clause-sum {𝓁} : add_same-returns-clause-sum-goal {𝓁}
+add_same-returns-clause-sum known =
+    Loops.add-done _ _ _ _ _ _ known.end-r omega omega omega omega known.limbs.invariant.3
+
+pub sub_same-returns-clause-difference {𝓁} : sub_same-returns-clause-difference-goal {𝓁}
+sub_same-returns-clause-difference known =
+    Loops.sub-done _ _ _ _ _ _ known.end-r omega omega omega omega known.limbs.invariant.3
+
+pub clear-returns-clause-zero {𝓁} : clear-returns-clause-zero-goal {𝓁}
+clear-returns-clause-zero known =
+    Loops.clear-done _ _ _ known.end-r omega known.limbs.invariant.1
+
+pub copy-returns-clause-same {𝓁} : copy-returns-clause-same-goal {𝓁}
+copy-returns-clause-same known =
+    Loops.copy-done _ _ _ _ known.end-r omega omega known.limbs.invariant.2
+
+pub increment-limbs-preserved {𝓁} : increment-limbs-preserved-goal {𝓁}
+increment-limbs-preserved known =
+    let step = Parts.increment-loop _ _ _ _ _ _ _ _ _ _ _
+        known.i.is omega omega omega known.element-r.is grind_qf refl known.limbs.invariant.2 known.limbs.invariant.3 in
+    (step.0, step.1, step.2, step.3, λ _. step.4)
+
+pub decrement-limbs-preserved {𝓁} : decrement-limbs-preserved-goal {𝓁}
+decrement-limbs-preserved known =
+    let step = Parts.decrement-loop _ _ _ _ _ _ _ _ _ _ _
+        known.i.is omega omega omega known.element-r.is grind_qf refl known.limbs.invariant.2 known.limbs.invariant.3 in
+    (step.0, step.1, step.2, step.3, λ _. step.4)
+
+pub increment-returns-clause-sum {𝓁} : increment-returns-clause-sum-goal {𝓁}
+increment-returns-clause-sum known =
+    omega (Parts.increment-done _ _ _ _ _ _ known.end-r omega omega (elim known.not-then-carry-ne0.branch [ inl way ↦ inl way.if-carry-ne0.is | inr way ↦ inr omega ]) known.limbs.invariant.2 known.limbs.invariant.3)
+
+pub decrement-returns-clause-difference {𝓁} : decrement-returns-clause-difference-goal {𝓁}
+decrement-returns-clause-difference known =
+    omega (Parts.decrement-done _ _ _ _ _ _ known.end-r omega omega (elim known.not-then-borrow-ne0.branch [ inl way ↦ inl way.if-borrow-ne0.is | inr way ↦ inr omega ]) known.limbs.invariant.2 known.limbs.invariant.3)
+
+pub shl-limbs-preserved {𝓁} : shl-limbs-preserved-goal {𝓁}
+shl-limbs-preserved known =
+    Shifts.left-loop _ _ _ _ _ _ _ _ _ known.i.is omega omega omega omega known.ranges-limb.limb
+      (Loops.element known.args.a.now known.limbs.i known.element-a.value known.element-a.is) known.carry.is known.limbs.invariant.2 known.limbs.invariant.3
+
+pub shl_assign-limbs-preserved {𝓁} : shl_assign-limbs-preserved-goal {𝓁}
+shl_assign-limbs-preserved known =
+    Shifts.left-loop-in-place _ _ _ _ _ _ _ _ _ known.i.is omega omega omega omega known.ranges-limb.limb
+      known.element-r.is known.carry.is known.limbs.invariant.2 known.limbs.invariant.3 known.limbs.invariant.4
+
+pub shl-returns-clause-product {𝓁} : shl-returns-clause-product-goal {𝓁}
+shl-returns-clause-product known =
+    Loops.mul-done _ _ _ _ _ _ known.end-r omega omega omega known.limbs.invariant.3
+
+pub shl_assign-returns-clause-product {𝓁} : shl_assign-returns-clause-product-goal {𝓁}
+shl_assign-returns-clause-product known =
+    Loops.mul-done _ _ _ _ _ _ known.end-r omega omega omega known.limbs.invariant.4
+
+pub shr-limbs-preserved {𝓁} : shr-limbs-preserved-goal {𝓁}
+shr-limbs-preserved known =
+    let size = length-set known.limbs.r known.i.result (bit_or (known.element-a.value / 2 ^ known.args.count) known.limbs.carry) in
+    let step = Shifts.right-loop _ _ known.limbs.i known.i.result _ known.args.count known.limbs.carry known.carry.result omega omega omega omega known.ranges-limb.limb
+        known.element-a.is known.carry.is known.limbs.invariant.2 known.limbs.invariant.4 in
+    (omega, omega, step.0, step.1, step.2)
+
+pub shr_assign-limbs-preserved {𝓁} : shr_assign-limbs-preserved-goal {𝓁}
+shr_assign-limbs-preserved known =
+    let size = length-set known.limbs.r known.i.result (bit_or (known.element-r.value / 2 ^ known.args.count) known.limbs.carry) in
+    let read = Shifts.below _ _ _ _ _ omega omega omega known.limbs.invariant.2 known.element-r.is in
+    let step = Shifts.right-loop _ _ known.limbs.i known.i.result _ known.args.count known.limbs.carry known.carry.result omega omega omega omega known.ranges-limb.limb
+        read known.carry.is known.limbs.invariant.3 known.limbs.invariant.5 in
+    (omega, omega, Shifts.still-below _ _ _ _ _ omega known.limbs.invariant.2, step.0, step.1, step.2)
+
+pub add_assign-returns-clause-sum {𝓁} : add_assign-returns-clause-sum-goal {𝓁}
+add_assign-returns-clause-sum known =
+    let first = known.index.ensures.value in
+    let second = known.index-2.ensures.value in
+    Parts.add-parts _ _ _ _ _ _ _ _ _ _ _
+      known.len-n.ensures.value omega
+      first.0 known.borrow.length (first.1 ∙ ap (λ (l : List ℕ). l ++ drop known.len-n.result known.args.r.old) known.end-value)
+      second.0 (known.end-r ∙ second.1 ∙ ap (λ (l : List ℕ). take known.len-n.result known.borrow-index.new ++ l) known.end-value-2)
+      known.add_same-carry.ensures.sum known.increment.ensures.sum
+
+pub sub_assign-returns-clause-difference {𝓁} : sub_assign-returns-clause-difference-goal {𝓁}
+sub_assign-returns-clause-difference known =
+    let first = known.index.ensures.value in
+    let second = known.index-2.ensures.value in
+    Parts.subtract-parts _ _ _ _ _ _ _ _ _ _ _
+      known.len-n.ensures.value omega
+      first.0 known.borrow.length (first.1 ∙ ap (λ (l : List ℕ). l ++ drop known.len-n.result known.args.r.old) known.end-value)
+      second.0 (known.end-r ∙ second.1 ∙ ap (λ (l : List ℕ). take known.len-n.result known.borrow-index.new ++ l) known.end-value-2)
+      known.sub_same-borrow.ensures.difference known.decrement.ensures.difference
+
+pub mul_basecase-clear-preserved {𝓁} : mul_basecase-clear-preserved-goal {𝓁}
+mul_basecase-clear-preserved known =
+    let size = length-set known.clear.r known.clear.i 0 in
+    let step = Loops.clear-loop _ _ _ known.i.is omega known.clear.invariant.2 in
+    (step.0, omega, step.1)
+
+pub sqr_basecase-clear-preserved {𝓁} : sqr_basecase-clear-preserved-goal {𝓁}
+sqr_basecase-clear-preserved known =
+    let size = length-set known.clear.r known.clear.i 0 in
+    let step = Loops.clear-loop _ _ _ known.i.is omega known.clear.invariant.2 in
+    (step.0, omega, step.1)
+
+pub mul_basecase-rows-init {𝓁} : mul_basecase-rows-init-goal {𝓁}
+mul_basecase-rows-init known =
+    let start = Basecase.mul-start known.args.a.now known.args.b.now known.clear.r known.clear.i omega omega known.clear.invariant.2 in
+    (omega, omega, start.0, start.1)
+
+pub mul_basecase-rows-preserved {𝓁} : mul_basecase-rows-preserved-goal {𝓁}
+mul_basecase-rows-preserved known =
+    let lent = known.index.ensures.value in
+    let back = lent.1 ∙ ap (λ (l : List ℕ). (take known.rows.j (take (known.rows.j + known.len-3.result) known.rows.r) ++ l) ++ drop (known.rows.j + known.len-3.result) known.rows.r) known.end-value in
+    Basecase.mul-rows-loop known.args.a.now known.args.b.now known.rows.r _ _ _ known.rows.j known.j.result
+      (known.rows.j + known.len-3.result) (known.rows.j + known.len-4.result) _ known.element-b.value (length known.args.r.old)
+      known.j.is omega omega omega omega omega known.element-b.is
+      lent.0 known.borrow.length back known.addmul_1-carry.ensures.sum known.rows.invariant.2 known.rows.invariant.3
+
+pub mul_basecase-returns-clause-product {𝓁} : mul_basecase-returns-clause-product-goal {𝓁}
+mul_basecase-returns-clause-product known =
+    ap value known.end-r ∙ known.rows.invariant.2
+    ∙ ap (λ (t : ℕ). value known.args.a.now * t) (Loops.whole known.args.b.now known.rows.j omega)
+
+pub sqr_basecase-rows-init {𝓁} : sqr_basecase-rows-init-goal {𝓁}
+sqr_basecase-rows-init known =
+    (omega, omega, Basecase.rows-start known.args.a.now known.clear.r known.clear.i omega known.clear.invariant.2,
+      (Basecase.mul-start known.args.a.now [] known.clear.r known.clear.i omega omega known.clear.invariant.2).1)
+
+pub sqr_basecase-rows-preserved {𝓁} : sqr_basecase-rows-preserved-goal {𝓁}
+sqr_basecase-rows-preserved known =
+    let lent = known.index.ensures.value in
+    let back = lent.1 ∙ ap (λ (l : List ℕ). (take (2 * known.rows.i + 1) (take (known.rows.i + known.len-n.result) known.rows.r) ++ l) ++ drop (known.rows.i + known.len-n.result) known.rows.r) known.end-value in
+    Basecase.sqr-rows-loop known.args.a.now known.rows.r _ _ _ _ known.rows.i known.i.result known.len-n.result
+      (2 * known.rows.i + 1) (known.rows.i + known.len-n.result) _ known.element-a.value (length known.args.r.old)
+      known.i.is omega omega omega omega refl refl known.element-a.is known.index-2.ensures.value
+      lent.0 known.borrow.length back known.addmul_1-carry.ensures.sum known.rows.invariant.2 known.rows.invariant.3
+
+pub sqr_basecase-squares-init {𝓁} : sqr_basecase-squares-init-goal {𝓁}
+sqr_basecase-squares-init known =
+    let rows = Basecase.rows-end known.args.a.now known.rows.r known.rows.i omega omega known.rows.invariant.2 in
+    let doubled : value known.if-n-gt0.r + diagonal known.args.a.now (length known.args.a.now)
+          ≡ value known.args.a.now * value known.args.a.now =
+        elim known.if-n-gt0.branch [
+          inl way ↦
+            ap (λ (l : List ℕ). value l + diagonal known.args.a.now (length known.args.a.now)) way.r-is
+            ∙ Basecase.doubled known.args.a.now known.rows.r way.borrow-shl_assign.new way.shl_assign.result
+                omega known.ranges.a-items rows way.shl_assign.ensures.product
+        | inr way ↦
+            ap (λ (l : List ℕ). value l + diagonal known.args.a.now (length known.args.a.now)) way.r-is
+            ∙ Basecase.nothing known.args.a.now known.rows.r omega omega
+        ] in
+    (omega, omega, omega (doubled, Basecase.diagonal-none known.args.a.now))
+
+pub sqr_basecase-squares-preserved {𝓁} : sqr_basecase-squares-preserved-goal {𝓁}
+sqr_basecase-squares-preserved known =
+    let first = length-set known.squares.r (2 * known.squares.i) known.carrying_add-even.result.0 in
+    let second = length-set (set known.squares.r (2 * known.squares.i) known.carrying_add-even.result.0)
+        (2 * known.squares.i + 1) known.carrying_add-odd.result.0 in
+    let step = Basecase.squares-step known.args.a.now known.squares.r known.squares.i known.element-a.value
+        known.element-r.value known.element-r-2.value known.carrying_mul-low.result.0 known.carrying_mul-low.result.1
+        known.carrying_add-even.result.0 known.carrying_add-odd.result.0 (value known.args.a.now * value known.args.a.now)
+        known.squares.carry known.carrying_add-even.result.1 known.carrying_add-odd.result.1
+        omega omega known.element-a.is known.element-r.is known.element-r-2.is grind_qf grind_qf grind_qf
+        known.squares.invariant.2 in
+    (omega, omega, rw known.i.is step)
+
+pub sqr_basecase-returns-clause-square {𝓁} : sqr_basecase-returns-clause-square-goal {𝓁}
+sqr_basecase-returns-clause-square known =
+    Basecase.squares-end known.args.a.now known.squares.r _ known.squares.i known.squares.carry known.end-r omega
+      known.ranges.a-items known.squares.invariant.2

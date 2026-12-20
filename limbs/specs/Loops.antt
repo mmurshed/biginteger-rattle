@@ -1,0 +1,254 @@
+-- Each law of `Steps.antt` in the words of a loop's invariant: what holds at `i` holds at `j`, the next index.
+--
+-- A goal gives an element as `get_elem? xs i ≡ some x` and the next index as an equation, so these take both so.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use value-take-set
+from Rattle.bigspec.specs.Number use radix, value
+from Rattle.limbs.specs.Steps use
+    add-step-flags, addmul-step, flag-weight, mul-step, sub-step-flags, submul-step, tail-head, tail-step
+from native.List use
+    drop, get_elem?, get_or, get_or-set_same, length, length-set, set, take, take-set_of_le, take-suc,
+    take_of_length-le
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub element : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ some x → get_or l i 0 ≡ x
+element [] i x is = grind only (is)
+element (y ∷ ys) zero x is = grind only (is)
+element (y ∷ ys) (suc i) x is = element ys i x is
+
+-- A prefix as long as the list is the list.
+pub whole : (l : List ℕ) (i : ℕ) → length l ≤ i → value (take i l) ≡ value l
+whole l i h = ap value (take_of_length-le l h)
+
+-- ---- Into a result of its own
+
+pub add-loop :
+    (a b r : List ℕ) (i j x y sum n : ℕ) (carry out : Bool)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length a ≡ n → length b ≡ n
+    → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+    → sum + cond out (2 ^ 64) 0 ≡ x + y + cond carry 1 0
+    → value (take i r) + cond carry 1 0 * radix i ≡ value (take i a) + value (take i b)
+    → (j ≤ length (set r i sum)) × (length (set r i sum) ≡ n)
+      × (value (take j (set r i sum)) + cond out 1 0 * radix j ≡ value (take j a) + value (take j b))
+add-loop a b r i j x y sum n carry out next inside lr la lb is_x is_y limb kept =
+    let size : length (set r i sum) ≡ length r = length-set r i sum in
+    let limb' : sum + cond out (2 ^ 64) 0 ≡ get_or a i 0 + get_or b i 0 + cond carry 1 0 =
+        rw (element a i x is_x, element b i y is_y) limb in
+    let step = add-step-flags a b r i sum carry out omega omega inside kept limb' in
+    let same : j ≡ suc i = omega in
+    (omega, omega, rw same step)
+
+pub sub-loop :
+    (a b r : List ℕ) (i j x y difference n : ℕ) (borrow out : Bool)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length a ≡ n → length b ≡ n
+    → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+    → difference + y + cond borrow 1 0 ≡ x + cond out (2 ^ 64) 0
+    → value (take i r) + value (take i b) ≡ value (take i a) + cond borrow 1 0 * radix i
+    → (j ≤ length (set r i difference)) × (length (set r i difference) ≡ n)
+      × (value (take j (set r i difference)) + value (take j b) ≡ value (take j a) + cond out 1 0 * radix j)
+sub-loop a b r i j x y difference n borrow out next inside lr la lb is_x is_y limb kept =
+    let size : length (set r i difference) ≡ length r = length-set r i difference in
+    let limb' : difference + get_or b i 0 + cond borrow 1 0 ≡ get_or a i 0 + cond out (2 ^ 64) 0 =
+        rw (element a i x is_x, element b i y is_y) limb in
+    let step = sub-step-flags a b r i difference borrow out omega omega inside kept limb' in
+    let same : j ≡ suc i = omega in
+    (omega, omega, rw same step)
+
+pub mul-loop :
+    (a r : List ℕ) (m i j x carry low high n : ℕ)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length a ≡ n
+    → get_elem? a i ≡ some x
+    → low + high * 2 ^ 64 ≡ x * m + carry
+    → value (take i r) + carry * radix i ≡ value (take i a) * m
+    → (j ≤ length (set r i low)) × (length (set r i low) ≡ n)
+      × (value (take j (set r i low)) + high * radix j ≡ value (take j a) * m)
+mul-loop a r m i j x carry low high n next inside lr la is_x limb kept =
+    let size : length (set r i low) ≡ length r = length-set r i low in
+    let limb' : low + high * 2 ^ 64 ≡ get_or a i 0 * m + carry = rw (element a i x is_x) limb in
+    let step = mul-step a r m i carry low high omega inside kept limb' in
+    let same : j ≡ suc i = omega in
+    (omega, omega, rw same step)
+
+-- ---- In place: `old` is the list on entry, and what is above `i` has not changed.
+
+-- The limb that the loop reads is still the one of `old`.
+pub above : (r old : List ℕ) (i x : ℕ) → drop i r ≡ drop i old → get_elem? r i ≡ some x → get_or old i 0 ≡ x
+above r old i x same is = sym (tail-head r old i same) ∙ element r i x is
+
+pub addmul-loop :
+    (old a r : List ℕ) (m i j x y carry low high n : ℕ)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length old ≡ n → length a ≡ n
+    → get_elem? a i ≡ some x → get_elem? r i ≡ some y
+    → low + high * 2 ^ 64 ≡ x * m + carry + y
+    → drop i r ≡ drop i old
+    → value (take i r) + carry * radix i ≡ value (take i old) + value (take i a) * m
+    → (j ≤ length (set r i low)) × (length (set r i low) ≡ n)
+      × (drop j (set r i low) ≡ drop j old)
+      × (value (take j (set r i low)) + high * radix j ≡ value (take j old) + value (take j a) * m)
+addmul-loop old a r m i j x y carry low high n next inside lr lo la is_x is_y limb tail kept =
+    let size : length (set r i low) ≡ length r = length-set r i low in
+    let limb' : low + high * 2 ^ 64 ≡ get_or a i 0 * m + carry + get_or old i 0 =
+        rw (element a i x is_x, above r old i y tail is_y) limb in
+    let step = addmul-step old a r m i carry low high omega omega inside kept limb' in
+    let same : j ≡ suc i = omega in
+    (omega, omega, rw same (tail-step r old i low tail), rw same step)
+
+pub submul-loop :
+    (old a r : List ℕ) (m i j x y borrow low high difference under n : ℕ)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length old ≡ n → length a ≡ n
+    → get_elem? a i ≡ some x → get_elem? r i ≡ some y
+    → low + high * 2 ^ 64 ≡ x * m + borrow
+    → difference + low ≡ y + under * 2 ^ 64
+    → drop i r ≡ drop i old
+    → value (take i r) + value (take i a) * m ≡ value (take i old) + borrow * radix i
+    → (j ≤ length (set r i difference)) × (length (set r i difference) ≡ n)
+      × (drop j (set r i difference) ≡ drop j old)
+      × (value (take j (set r i difference)) + value (take j a) * m
+          ≡ value (take j old) + (high + under) * radix j)
+submul-loop old a r m i j x y borrow low high difference under n next inside lr lo la is_x is_y limb taken tail kept =
+    let size : length (set r i difference) ≡ length r = length-set r i difference in
+    let limb' : low + high * 2 ^ 64 ≡ get_or a i 0 * m + borrow = rw (element a i x is_x) limb in
+    let taken' : difference + low ≡ get_or old i 0 + under * 2 ^ 64 = rw (above r old i y tail is_y) taken in
+    let step = submul-step old a r m i borrow low high difference under omega omega inside kept limb' taken' in
+    let same : j ≡ suc i = omega in
+    (omega, omega, rw same (tail-step r old i difference tail), rw same step)
+
+pub add-same-loop :
+    (old a r : List ℕ) (i j x y sum n : ℕ) (carry out : Bool)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length old ≡ n → length a ≡ n
+    → get_elem? r i ≡ some x → get_elem? a i ≡ some y
+    → sum + cond out (2 ^ 64) 0 ≡ x + y + cond carry 1 0
+    → drop i r ≡ drop i old
+    → value (take i r) + cond carry 1 0 * radix i ≡ value (take i old) + value (take i a)
+    → (j ≤ length (set r i sum)) × (length (set r i sum) ≡ n)
+      × (drop j (set r i sum) ≡ drop j old)
+      × (value (take j (set r i sum)) + cond out 1 0 * radix j ≡ value (take j old) + value (take j a))
+add-same-loop old a r i j x y sum n carry out next inside lr lo la is_x is_y limb tail kept =
+    let size : length (set r i sum) ≡ length r = length-set r i sum in
+    let limb' : sum + cond out (2 ^ 64) 0 ≡ get_or old i 0 + get_or a i 0 + cond carry 1 0 =
+        rw (above r old i x tail is_x, element a i y is_y) limb in
+    let step = add-step-flags old a r i sum carry out omega omega inside kept limb' in
+    let same : j ≡ suc i = omega in
+    (omega, omega, rw same (tail-step r old i sum tail), rw same step)
+
+pub sub-same-loop :
+    (old a r : List ℕ) (i j x y difference n : ℕ) (borrow out : Bool)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length old ≡ n → length a ≡ n
+    → get_elem? r i ≡ some x → get_elem? a i ≡ some y
+    → difference + y + cond borrow 1 0 ≡ x + cond out (2 ^ 64) 0
+    → drop i r ≡ drop i old
+    → value (take i r) + value (take i a) ≡ value (take i old) + cond borrow 1 0 * radix i
+    → (j ≤ length (set r i difference)) × (length (set r i difference) ≡ n)
+      × (drop j (set r i difference) ≡ drop j old)
+      × (value (take j (set r i difference)) + value (take j a) ≡ value (take j old) + cond out 1 0 * radix j)
+sub-same-loop old a r i j x y difference n borrow out next inside lr lo la is_x is_y limb tail kept =
+    let size : length (set r i difference) ≡ length r = length-set r i difference in
+    let limb' : difference + get_or a i 0 + cond borrow 1 0 ≡ get_or old i 0 + cond out (2 ^ 64) 0 =
+        rw (above r old i x tail is_x, element a i y is_y) limb in
+    let step = sub-step-flags old a r i difference borrow out omega omega inside kept limb' in
+    let same : j ≡ suc i = omega in
+    (omega, omega, rw same (tail-step r old i difference tail), rw same step)
+
+pub clear-loop :
+    (r : List ℕ) (i j : ℕ)
+    → j ≡ i + 1 → i < length r
+    → value (take i r) ≡ 0
+    → (j ≤ length (set r i 0)) × (value (take j (set r i 0)) ≡ 0)
+clear-loop r i j next inside kept =
+    let size = length-set r i 0 in
+    let same : j ≡ suc i = omega in
+    (omega, rw same (omega (value-take-set r i 0 inside, kept)))
+
+pub copy-loop :
+    (a r : List ℕ) (i j x n : ℕ)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length a ≡ n
+    → get_elem? a i ≡ some x
+    → take i r ≡ take i a
+    → (j ≤ length (set r i x)) × (length (set r i x) ≡ n) × (take j (set r i x) ≡ take j a)
+copy-loop a r i j x n next inside lr la is_x kept =
+    let size = length-set r i x in
+    let same : j ≡ suc i = omega in
+    (omega, omega, rw same (
+        take-suc (set r i x) i 0 omega
+        ∙ ap₂ (λ (front : List ℕ) (v : ℕ). front ++ [ v ])
+            (take-set_of_le i r i x omega ∙ kept)
+            (get_or-set_same r i x 0 inside ∙ sym (element a i x is_x))
+        ∙ sym (take-suc a i 0 omega)))
+
+-- `submul-loop`, with the borrow from `borrowing_sub` as its flag.
+pub submul-loop-flag :
+    (old a r : List ℕ) (m i j x y borrow low high difference next_borrow n : ℕ) (out : Bool)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length old ≡ n → length a ≡ n
+    → get_elem? a i ≡ some x → get_elem? r i ≡ some y
+    → low + high * 2 ^ 64 ≡ x * m + borrow
+    → difference + low + 0 ≡ y + cond out (2 ^ 64) 0
+    → next_borrow ≡ high + cond out 1 0
+    → drop i r ≡ drop i old
+    → value (take i r) + value (take i a) * m ≡ value (take i old) + borrow * radix i
+    → (j ≤ length (set r i difference)) × (length (set r i difference) ≡ n)
+      × (drop j (set r i difference) ≡ drop j old)
+      × (value (take j (set r i difference)) + value (take j a) * m ≡ value (take j old) + next_borrow * radix j)
+submul-loop-flag old a r m i j x y borrow low high difference next_borrow n out
+    next inside lr lo la is_x is_y limb taken joined tail kept =
+    rw joined (submul-loop old a r m i j x y borrow low high difference (cond out 1 0) n
+        next inside lr lo la is_x is_y limb (omega (taken, flag-weight out)) tail kept)
+
+-- ---- When the loop ends, the prefixes are the lists. `s` is the result as the caller gets it.
+
+pub add-done :
+    (a b r s : List ℕ) (i carry : ℕ)
+    → s ≡ r → i ≤ length r → length r ≤ i → length a ≡ length r → length b ≡ length r
+    → value (take i r) + carry * radix i ≡ value (take i a) + value (take i b)
+    → value s + carry * radix (length a) ≡ value a + value b
+add-done a b r s i carry end low high la lb kept =
+    let all : i ≡ length a = omega in
+    rw end (omega (whole r i omega, whole a i omega, whole b i omega, ap (λ (t : ℕ). carry * radix t) all, kept))
+
+pub sub-done :
+    (a b r s : List ℕ) (i borrow : ℕ)
+    → s ≡ r → i ≤ length r → length r ≤ i → length a ≡ length r → length b ≡ length r
+    → value (take i r) + value (take i b) ≡ value (take i a) + borrow * radix i
+    → value s + value b ≡ value a + borrow * radix (length a)
+sub-done a b r s i borrow end low high la lb kept =
+    let all : i ≡ length a = omega in
+    rw end (omega (whole r i omega, whole a i omega, whole b i omega, ap (λ (t : ℕ). borrow * radix t) all, kept))
+
+pub mul-done :
+    (a r s : List ℕ) (m i carry : ℕ)
+    → s ≡ r → i ≤ length r → length r ≤ i → length a ≡ length r
+    → value (take i r) + carry * radix i ≡ value (take i a) * m
+    → value s + carry * radix (length a) ≡ value a * m
+mul-done a r s m i carry end low high la kept =
+    let all : i ≡ length a = omega in
+    rw end (omega (whole r i omega, ap (λ (t : ℕ). t * m) (whole a i omega), ap (λ (t : ℕ). carry * radix t) all, kept))
+
+pub addmul-done :
+    (old a r s : List ℕ) (m i carry : ℕ)
+    → s ≡ r → i ≤ length r → length r ≤ i → length old ≡ length r → length a ≡ length r
+    → value (take i r) + carry * radix i ≡ value (take i old) + value (take i a) * m
+    → value s + carry * radix (length a) ≡ value old + value a * m
+addmul-done old a r s m i carry end low high lo la kept =
+    let all : i ≡ length a = omega in
+    rw end (omega (whole r i omega, whole old i omega, ap (λ (t : ℕ). t * m) (whole a i omega), ap (λ (t : ℕ). carry * radix t) all, kept))
+
+pub submul-done :
+    (old a r s : List ℕ) (m i borrow : ℕ)
+    → s ≡ r → i ≤ length r → length r ≤ i → length old ≡ length r → length a ≡ length r
+    → value (take i r) + value (take i a) * m ≡ value (take i old) + borrow * radix i
+    → value s + value a * m ≡ value old + borrow * radix (length a)
+submul-done old a r s m i borrow end low high lo la kept =
+    let all : i ≡ length a = omega in
+    rw end (omega (whole r i omega, whole old i omega, ap (λ (t : ℕ). t * m) (whole a i omega), ap (λ (t : ℕ). borrow * radix t) all, kept))
+
+pub clear-done :
+    (r s : List ℕ) (i : ℕ) → s ≡ r → length r ≤ i → value (take i r) ≡ 0 → value s ≡ 0
+clear-done r s i end high kept = rw end (sym (whole r i high) ∙ kept)
+
+pub copy-done :
+    (a r s : List ℕ) (i : ℕ) → s ≡ r → length r ≤ i → length a ≤ i → take i r ≡ take i a → s ≡ a
+copy-done a r s i end high la kept =
+    end ∙ sym (take_of_length-le r high) ∙ kept ∙ take_of_length-le a la

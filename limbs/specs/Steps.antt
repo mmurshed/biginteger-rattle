@@ -38,7 +38,7 @@ sub-step a b r i borrow difference out ha hb hr kept limb =
     omega (value-take-suc a i ha, value-take-suc b i hb, value-take-set r i difference hr, kept, ap (λ (t : ℕ). t * radix i) limb)
 
 -- A flag as a number, at the weight of the next limb. `carrying_add` and `borrowing_sub` state their flags so.
-flag-weight : (flag : Bool) → cond flag 1 0 * 2 ^ 64 ≡ cond flag (2 ^ 64) 0
+pub flag-weight : (flag : Bool) → cond flag 1 0 * 2 ^ 64 ≡ cond flag (2 ^ 64) 0
 flag-weight true = refl
 flag-weight false = refl
 

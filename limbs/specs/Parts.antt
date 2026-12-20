@@ -1,0 +1,140 @@
+-- A number in two parts: carries that stop early, and a sum whose low limbs and high limbs are found in turn.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use radix-add, value-append, value-split, value-take-set, value-take-suc
+from Rattle.limbs.specs.Steps use flag-bit, flag-weight, tail-step
+from Rattle.bigspec.specs.Number use radix, value
+from Rattle.limbs.specs.Loops use above, whole
+from native.List use drop, drop_left, get_elem?, get_or, length, length-drop, length-set, length-take_of_le, set, take, take_left
+from std.Bool use Bool, cond
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub increment-loop :
+    (old r : List ℕ) (i j x sum carry next limb n : ℕ) (out : Bool)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length old ≡ n
+    → get_elem? r i ≡ some x
+    → sum + cond out (2 ^ 64) 0 ≡ x + carry + 0
+    → next ≡ cond out 1 0
+    → drop i r ≡ drop i old
+    → value (take i r) + carry * radix i ≡ value (take i old) + limb
+    → (j ≤ length (set r i sum)) × (length (set r i sum) ≡ n)
+      × (drop j (set r i sum) ≡ drop j old)
+      × (value (take j (set r i sum)) + next * radix j ≡ value (take j old) + limb)
+      × (next ≤ 1)
+increment-loop old r i j x sum carry next limb n out step inside lr lo is added is_next tail kept =
+    let size = length-set r i sum in
+    let same : j ≡ suc i = omega in
+    let here = above r old i x tail is in
+    let added' : sum + next * 2 ^ 64 ≡ get_or old i 0 + carry = omega (added, is_next, here, flag-weight out) in
+    (omega, omega, rw same (tail-step r old i sum tail),
+      rw same (omega (value-take-suc old i omega, value-take-set r i sum inside, kept,
+        ap (λ (t : ℕ). radix i * t) added')),
+      omega (is_next, flag-bit out))
+
+pub decrement-loop :
+    (old r : List ℕ) (i j x difference borrow next limb n : ℕ) (out : Bool)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length old ≡ n
+    → get_elem? r i ≡ some x
+    → difference + borrow + 0 ≡ x + cond out (2 ^ 64) 0
+    → next ≡ cond out 1 0
+    → drop i r ≡ drop i old
+    → value (take i r) + limb ≡ value (take i old) + borrow * radix i
+    → (j ≤ length (set r i difference)) × (length (set r i difference) ≡ n)
+      × (drop j (set r i difference) ≡ drop j old)
+      × (value (take j (set r i difference)) + limb ≡ value (take j old) + next * radix j)
+      × (next ≤ 1)
+decrement-loop old r i j x difference borrow next limb n out step inside lr lo is taken is_next tail kept =
+    let size = length-set r i difference in
+    let same : j ≡ suc i = omega in
+    let here = above r old i x tail is in
+    let taken' : difference + borrow ≡ get_or old i 0 + next * 2 ^ 64 = omega (taken, is_next, here, flag-weight out) in
+    (omega, omega, rw same (tail-step r old i difference tail),
+      rw same (omega (value-take-suc old i omega, value-take-set r i difference inside, kept,
+        ap (λ (t : ℕ). radix i * t) taken')),
+      omega (is_next, flag-bit out))
+
+-- `increment` and `decrement` end when the carry is 0 or the limbs are.
+pub increment-done :
+    (old r s : List ℕ) (i carry limb : ℕ)
+    → s ≡ r → length r ≡ length old → i ≤ length r
+    → (carry ≡ 0) ⊎ (length r ≤ i)
+    → drop i r ≡ drop i old
+    → value (take i r) + carry * radix i ≡ value (take i old) + limb
+    → value s + carry * radix (length old) ≡ value old + limb
+increment-done old r s i carry limb end size low (inl none) same kept =
+    rw end (omega (value-split r i low, value-split old i omega, ap (λ (l : List ℕ). radix i * value l) same,
+      ap (λ (t : ℕ). t * radix i) none, ap (λ (t : ℕ). t * radix (length old)) none, kept))
+increment-done old r s i carry limb end size low (inr high) same kept =
+    let all : i ≡ length old = omega in
+    rw end (omega (whole r i high, whole old i omega, ap (λ (t : ℕ). carry * radix t) all, kept))
+
+pub decrement-done :
+    (old r s : List ℕ) (i borrow limb : ℕ)
+    → s ≡ r → length r ≡ length old → i ≤ length r
+    → (borrow ≡ 0) ⊎ (length r ≤ i)
+    → drop i r ≡ drop i old
+    → value (take i r) + limb ≡ value (take i old) + borrow * radix i
+    → value s + limb ≡ value old + borrow * radix (length old)
+decrement-done old r s i borrow limb end size low (inl none) same kept =
+    rw end (omega (value-split r i low, value-split old i omega, ap (λ (l : List ℕ). radix i * value l) same,
+      ap (λ (t : ℕ). t * radix i) none, ap (λ (t : ℕ). t * radix (length old)) none, kept))
+decrement-done old r s i borrow limb end size low (inr high) same kept =
+    let all : i ≡ length old = omega in
+    rw end (omega (whole r i high, whole old i omega, ap (λ (t : ℕ). borrow * radix t) all, kept))
+
+-- `add_assign`: `one` is the low limbs after `add_same`, and `two` the high limbs after `increment`.
+-- `middle` is the list between the two calls.
+pub add-parts :
+    (old a low one middle high two s : List ℕ) (n c d : ℕ)
+    → n ≡ length a → n ≤ length old
+    → low ≡ take n old → length one ≡ length low → middle ≡ one ++ drop n old
+    → high ≡ drop n middle → s ≡ take n middle ++ two
+    → value one + c * radix (length low) ≡ value low + value a
+    → value two + d * radix (length high) ≡ value high + (c + 2 ^ 64 * 0)
+    → value s + d * radix (length old) ≡ value old + value a
+add-parts old a low one middle high two s n c d is_n fits is_low same_one is_middle is_high is_s below above =
+    let size_low : length low ≡ n = ap length is_low ∙ length-take_of_le n old fits in
+    let size_one : length one ≡ n = same_one ∙ size_low in
+    let front : take n middle ≡ one =
+        ap (take n) is_middle ∙ ap (λ (k : ℕ). take k (one ++ drop n old)) (sym size_one) ∙ take_left one (drop n old) in
+    let back : high ≡ drop n old =
+        is_high ∙ ap (drop n) is_middle ∙ ap (λ (k : ℕ). drop k (one ++ drop n old)) (sym size_one)
+        ∙ drop_left one (drop n old) in
+    let size_high : length high + n ≡ length old = omega (ap length back, length-drop n old) in
+    let total : value s ≡ value one + radix n * value two =
+        ap value (is_s ∙ ap (λ (l : List ℕ). l ++ two) front) ∙ value-append one two
+        ∙ ap (λ (k : ℕ). value one + radix k * value two) size_one in
+    let weight : radix (length old) ≡ radix (length high) * radix n =
+        ap radix (sym size_high) ∙ radix-add (length high) n in
+    omega (total, value-split old n fits, ap value is_low, ap (λ (l : List ℕ). radix n * value l) back,
+      ap (λ (t : ℕ). d * t) weight, ap (λ (t : ℕ). radix n * t) above, below,
+      ap (λ (k : ℕ). c * radix k) size_low)
+
+pub subtract-parts :
+    (old a low one middle high two s : List ℕ) (n c d : ℕ)
+    → n ≡ length a → n ≤ length old
+    → low ≡ take n old → length one ≡ length low → middle ≡ one ++ drop n old
+    → high ≡ drop n middle → s ≡ take n middle ++ two
+    → value one + value a ≡ value low + c * radix (length low)
+    → value two + (c + 2 ^ 64 * 0) ≡ value high + d * radix (length high)
+    → value s + value a ≡ value old + d * radix (length old)
+subtract-parts old a low one middle high two s n c d is_n fits is_low same_one is_middle is_high is_s below above =
+    let size_low : length low ≡ n = ap length is_low ∙ length-take_of_le n old fits in
+    let size_one : length one ≡ n = same_one ∙ size_low in
+    let front : take n middle ≡ one =
+        ap (take n) is_middle ∙ ap (λ (k : ℕ). take k (one ++ drop n old)) (sym size_one) ∙ take_left one (drop n old) in
+    let back : high ≡ drop n old =
+        is_high ∙ ap (drop n) is_middle ∙ ap (λ (k : ℕ). drop k (one ++ drop n old)) (sym size_one)
+        ∙ drop_left one (drop n old) in
+    let size_high : length high + n ≡ length old = omega (ap length back, length-drop n old) in
+    let total : value s ≡ value one + radix n * value two =
+        ap value (is_s ∙ ap (λ (l : List ℕ). l ++ two) front) ∙ value-append one two
+        ∙ ap (λ (k : ℕ). value one + radix k * value two) size_one in
+    let weight : radix (length old) ≡ radix (length high) * radix n =
+        ap radix (sym size_high) ∙ radix-add (length high) n in
+    omega (total, value-split old n fits, ap value is_low, ap (λ (l : List ℕ). radix n * value l) back,
+      ap (λ (t : ℕ). d * t) weight, ap (λ (t : ℕ). radix n * t) above, below,
+      ap (λ (k : ℕ). c * radix k) size_low)

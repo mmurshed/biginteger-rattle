@@ -1,0 +1,191 @@
+-- The shifts: what one limb gives, and what the loops keep.
+--
+-- With `P = 2 ^ count` and `Q = 2 ^ (64 - count)`, so that `P * Q = 2 ^ 64`, a shift left puts the low part of
+-- a limb at weight `P` beside the bits that came from below, and a shift right puts its high part beside the
+-- bits that came from above, at weight `Q`.
+
+from Prim.Native.Nat use bit_or, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Number use radix, value
+from Rattle.limbs.specs.Loops use above, element
+from Rattle.limbs.specs.Steps use mul-step, tail-step
+from native.Bits use bit_or_comm, mul-two-pow-bit_or
+from native.List use drop, drop-eq-get_or-cons, drop-set_of_lt, drop_of_length-le, get_elem?, get_elem?-eq-get_or,
+    get_or, get_or-set_same, get_or-take, length, length-set, set, take, take-set_of_le, take-take
+from native.Nat use
+    div-add-mod', div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul-add-mod_self_right, mul-div_cancel, mul-le-mul, pow-add, zero-div
+from std.List use List
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub power-pos : (n : ℕ) → 0 < 2 ^ n
+power-pos zero = omega
+power-pos (suc n) = omega (power-pos n, pow-add 2 n 1)
+
+pub powers : (count : ℕ) → count < 64 → 2 ^ count * 2 ^ (64 - count) ≡ 2 ^ 64
+powers count h =
+    let whole : count + (64 - count) ≡ 64 = omega in
+    sym (pow-add 2 count (64 - count)) ∙ ap (λ (k : ℕ). 2 ^ k) whole
+
+-- A limb shifted left by the factor P: what stays, and what leaves.
+split-left : (x P Q B : ℕ) → 0 < Q → 0 < P → P * Q ≡ B → (x * P) % B ≡ x % Q * P
+split-left x P Q B hq hp same =
+    let parts = div-add-mod' x Q in
+    let small : x % Q < Q = mod-lt x hq in
+    let below : x % Q * P < B = rw (← same) (omega (mul-le-mul {n₁ = suc (x % Q)} {m₁ = P} {n₂ = Q} {m₂ = P} small omega)) in
+    let spread : x * P ≡ x / Q * B + x % Q * P =
+        omega (ap (λ (t : ℕ). t * P) parts, ap (λ (t : ℕ). x / Q * t) same) in
+    ap (λ (t : ℕ). t % B) spread ∙ mul-add-mod_self_right (x / Q) B (x % Q * P) ∙ mod-eq_of_lt below
+
+pub left-limb : (x count carry : ℕ) → count < 64 → carry < 2 ^ count → x < 2 ^ 64
+    → (bit_or ((x * 2 ^ count) % 2 ^ 64) carry + x / 2 ^ (64 - count) * 2 ^ 64 ≡ x * 2 ^ count + carry)
+      × (x / 2 ^ (64 - count) < 2 ^ count)
+left-limb x count carry h small hx =
+    let hp = power-pos count in
+    let hq = power-pos (64 - count) in
+    let same = powers count h in
+    let stays = split-left x (2 ^ count) (2 ^ (64 - count)) (2 ^ 64) hq hp same in
+    let joined : bit_or ((x * 2 ^ count) % 2 ^ 64) carry ≡ x % 2 ^ (64 - count) * 2 ^ count + carry =
+        ap (λ (t : ℕ). bit_or t carry) stays ∙ mul-two-pow-bit_or count (x % 2 ^ (64 - count)) carry small in
+    let parts = div-add-mod' x (2 ^ (64 - count)) in
+    ( omega (joined, ap (λ (t : ℕ). t * 2 ^ count) parts, ap (λ (t : ℕ). x / 2 ^ (64 - count) * t) same),
+      (div-lt_iff_lt-mul {k = 2 ^ (64 - count)} {x = x} {y = 2 ^ count} hq).1 (rw same hx))
+
+-- A limb shifted right: `carry` is the low part of the limb above, at weight Q.
+pub right-limb : (x count carry : ℕ) → count < 64 → x < 2 ^ 64
+    → carry / 2 ^ (64 - count) * 2 ^ (64 - count) ≡ carry
+    → (bit_or (x / 2 ^ count) carry * 2 ^ count + x % 2 ^ count ≡ x + carry / 2 ^ (64 - count) * 2 ^ 64)
+      × ((x * 2 ^ (64 - count)) % 2 ^ 64 ≡ x % 2 ^ count * 2 ^ (64 - count))
+right-limb x count carry h hx round =
+    let hp = power-pos count in
+    let hq = power-pos (64 - count) in
+    let same = powers count h in
+    let other : 2 ^ (64 - count) * 2 ^ count ≡ 2 ^ 64 = omega same in
+    let high : x / 2 ^ count < 2 ^ (64 - count) =
+        (div-lt_iff_lt-mul {k = 2 ^ count} {x = x} {y = 2 ^ (64 - count)} hp).1 (rw other hx) in
+    let o : ℕ = carry / 2 ^ (64 - count) in
+    let joined : bit_or (x / 2 ^ count) carry ≡ o * 2 ^ (64 - count) + x / 2 ^ count =
+        bit_or_comm (x / 2 ^ count) carry
+        ∙ ap (λ (t : ℕ). bit_or t (x / 2 ^ count)) (sym round)
+        ∙ mul-two-pow-bit_or (64 - count) o (x / 2 ^ count) high in
+    let parts = div-add-mod' x (2 ^ count) in
+    ( omega (ap (λ (t : ℕ). t * 2 ^ count) joined, parts, ap (λ (t : ℕ). o * t) other),
+      split-left x (2 ^ (64 - count)) (2 ^ count) (2 ^ 64) hp hq other)
+
+-- ---- Lists from the top
+
+pub value-drop : (l : List ℕ) (j x : ℕ) → j < length l → get_elem? l j ≡ some x
+    → value (drop j l) ≡ x + 2 ^ 64 * value (drop (suc j) l)
+value-drop l j x inside is =
+    ap value (drop-eq-get_or-cons l j 0 inside) ∙ ap (λ (t : ℕ). t + 2 ^ 64 * value (drop (suc j) l)) (element l j x is)
+
+pub value-drop-set : (l : List ℕ) (j v : ℕ) → j < length l
+    → value (drop j (set l j v)) ≡ v + 2 ^ 64 * value (drop (suc j) l)
+value-drop-set l j v inside =
+    let size = length-set l j v in
+    ap value (drop-eq-get_or-cons (set l j v) j 0 omega)
+    ∙ ap₂ (λ (t : ℕ) (rest : List ℕ). t + 2 ^ 64 * value rest)
+        (get_or-set_same l j v 0 inside) (drop-set_of_lt (suc j) l j v omega)
+
+-- What the loops of `shr` and `shr_assign` keep, from the limbs at `i` and above to those at `j`.
+pub right-loop :
+    (a r : List ℕ) (i j x count carry next : ℕ)
+    → j + 1 ≡ i → count < 64 → j < length r → j < length a → x < 2 ^ 64
+    → get_elem? a j ≡ some x
+    → next ≡ (x * 2 ^ (64 - count)) % 2 ^ 64
+    → carry / 2 ^ (64 - count) * 2 ^ (64 - count) ≡ carry
+    → value (drop i r) * 2 ^ count + carry / 2 ^ (64 - count) ≡ value (drop i a)
+    → let v = bit_or (x / 2 ^ count) carry in
+      (next / 2 ^ (64 - count) * 2 ^ (64 - count) ≡ next)
+      × (next / 2 ^ (64 - count) < 2 ^ count)
+      × (value (drop j (set r j v)) * 2 ^ count + next / 2 ^ (64 - count) ≡ value (drop j a))
+right-loop a r i j x count carry next step h hr ha hx is is_next round kept =
+    let hp = power-pos count in
+    let hq = power-pos (64 - count) in
+    let limb = right-limb x count carry h hx round in
+    let next' : next ≡ x % 2 ^ count * 2 ^ (64 - count) = is_next ∙ limb.1 in
+    let out : next / 2 ^ (64 - count) ≡ x % 2 ^ count =
+        ap (λ (t : ℕ). t / 2 ^ (64 - count)) next' ∙ mul-div_cancel (x % 2 ^ count) hq in
+    let small : x % 2 ^ count < 2 ^ count = mod-lt x hp in
+    let v : ℕ = bit_or (x / 2 ^ count) carry in
+    let same : suc j ≡ i = omega in
+    let written : value (drop j (set r j v)) ≡ v + 2 ^ 64 * value (drop i r) =
+        value-drop-set r j v hr ∙ ap (λ (k : ℕ). v + 2 ^ 64 * value (drop k r)) same in
+    let read : value (drop j a) ≡ x + 2 ^ 64 * value (drop i a) =
+        value-drop a j x ha is ∙ ap (λ (k : ℕ). x + 2 ^ 64 * value (drop k a)) same in
+    ( ap (λ (t : ℕ). t * 2 ^ (64 - count)) out ∙ sym next',
+      omega (out, small),
+      omega (ap (λ (t : ℕ). t * 2 ^ count) written, read, out, limb.0, kept))
+
+-- What the loops of `shl` and `shl_assign` keep.
+pub left-loop :
+    (a r : List ℕ) (i j x count carry next n : ℕ)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length a ≡ n → count < 64 → x < 2 ^ 64
+    → get_or a i 0 ≡ x
+    → next ≡ x / 2 ^ (64 - count)
+    → carry < 2 ^ count
+    → value (take i r) + carry * radix i ≡ value (take i a) * 2 ^ count
+    → let v = bit_or ((x * 2 ^ count) % 2 ^ 64) carry in
+      (j ≤ length (set r i v)) × (length (set r i v) ≡ n)
+      × (next < 2 ^ count)
+      × (value (take j (set r i v)) + next * radix j ≡ value (take j a) * 2 ^ count)
+left-loop a r i j x count carry next n step inside lr la h hx is is_next small kept =
+    let limb = left-limb x count carry h small hx in
+    let v : ℕ = bit_or ((x * 2 ^ count) % 2 ^ 64) carry in
+    let size = length-set r i v in
+    let same : j ≡ suc i = omega in
+    let limb' : v + next * 2 ^ 64 ≡ get_or a i 0 * 2 ^ count + carry = rw (is_next, is) limb.0 in
+    (omega, omega, rw is_next limb.1, rw same (mul-step a r (2 ^ count) i carry v next omega inside kept limb'))
+
+-- The same in place. `old` is the list on entry.
+pub left-loop-in-place :
+    (old r : List ℕ) (i j x count carry next n : ℕ)
+    → j ≡ i + 1 → i < length r → length r ≡ n → length old ≡ n → count < 64 → x < 2 ^ 64
+    → get_elem? r i ≡ some x
+    → next ≡ x / 2 ^ (64 - count)
+    → drop i r ≡ drop i old
+    → carry < 2 ^ count
+    → value (take i r) + carry * radix i ≡ value (take i old) * 2 ^ count
+    → let v = bit_or ((x * 2 ^ count) % 2 ^ 64) carry in
+      (j ≤ length (set r i v)) × (length (set r i v) ≡ n)
+      × (drop j (set r i v) ≡ drop j old)
+      × (next < 2 ^ count)
+      × (value (take j (set r i v)) + next * radix j ≡ value (take j old) * 2 ^ count)
+left-loop-in-place old r i j x count carry next n step inside lr lo h hx is is_next tail small kept =
+    let now = left-loop old r i j x count carry next n step inside lr lo h hx (above r old i x tail is) is_next small kept in
+    let same : j ≡ suc i = omega in
+    (now.0, now.1, rw same (tail-step r old i (bit_or ((x * 2 ^ count) % 2 ^ 64) carry) tail), now.2, now.3)
+
+-- The limb that a downward loop reads in place, and what it leaves as it was.
+pub below : (r old : List ℕ) (i j x : ℕ) → j < i → j < length old → length r ≡ length old
+    → take i r ≡ take i old → get_elem? r j ≡ some x → get_elem? old j ≡ some x
+below r old i j x under inside size same is =
+    get_elem?-eq-get_or old 0 inside
+    ∙ ap some (sym (get_or-take i old j 0 under) ∙ ap (λ (l : List ℕ). get_or l j 0) (sym same)
+        ∙ get_or-take i r j 0 under ∙ element r j x is)
+
+pub still-below : (r old : List ℕ) (i j v : ℕ) → j ≤ i → take i r ≡ take i old → take j (set r j v) ≡ take j old
+still-below r old i j v under same =
+    take-set_of_le j r j v omega ∙ shorter r ∙ ap (take j) same ∙ sym (shorter old)
+  where
+    shorter : (l : List ℕ) → take j l ≡ take j (take i l)
+    shorter l =
+        let least : min j i ≡ j = omega in
+        sym (take-take j i l ∙ ap (λ (k : ℕ). take k l) least)
+
+pub right-start : (l m : List ℕ) (i count : ℕ) → i ≡ length l → length m ≡ length l
+    → (0 / 2 ^ (64 - count) * 2 ^ (64 - count) ≡ 0)
+      × (0 / 2 ^ (64 - count) < 2 ^ count)
+      × (value (drop i l) * 2 ^ count + 0 / 2 ^ (64 - count) ≡ value (drop i m))
+right-start l m i count is same =
+    let none : 0 / 2 ^ (64 - count) ≡ 0 = zero-div (2 ^ (64 - count)) in
+    let empty_l : value (drop i l) ≡ 0 = ap value (drop_of_length-le l omega) in
+    let empty_m : value (drop i m) ≡ 0 = ap value (drop_of_length-le m omega) in
+    (rw none omega, rw none (power-pos count), rw (none, empty_l, empty_m) omega)
+
+pub right-done : (a r s : List ℕ) (i count carry : ℕ) → s ≡ r → i ≡ 0
+    → carry / 2 ^ (64 - count) < 2 ^ count
+    → value (drop i r) * 2 ^ count + carry / 2 ^ (64 - count) ≡ value (drop i a)
+    → (value s * 2 ^ count + carry / 2 ^ (64 - count) ≡ value a) × (carry / 2 ^ (64 - count) < 2 ^ count)
+right-done a r s i count carry end zero_i small kept =
+    ( rw end (ap (λ (k : ℕ). value (drop k r) * 2 ^ count + carry / 2 ^ (64 - count)) (sym zero_i)
+        ∙ kept ∙ ap (λ (k : ℕ). value (drop k a)) zero_i), small)

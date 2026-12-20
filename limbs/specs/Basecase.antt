@@ -1,0 +1,282 @@
+-- The plain product and the plain square, row by row.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bigspec.specs.Laws use
+    Limbs_of, radix-add, radix-pos, value-append, value-bound, value-set, value-split, value-take-suc
+from Rattle.bigspec.specs.Number use radix, value
+from Rattle.limbs.specs.Loops use element, whole
+from Rattle.limbs.specs.Steps use flag-weight
+from Rattle.limbs.specs.Shifts use value-drop, value-drop-set
+from native.List use
+    drop, drop_left, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length,
+    length-append, length-drop, length-set, length-take_of_le, set, take, take_of_length-le
+from native.Nat use mul-le-mul
+from std.Bool use Bool, cond
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- One row: `part` is the limbs from `s` up to `e`, `new` is what `addmul_1` leaves there, and its carry goes to
+-- limb `e`, which was 0 as all above it.
+pub row :
+    (r part new lent : List ℕ) (s n e c y : ℕ)
+    → e ≡ s + n → e < length r
+    → part ≡ drop s (take e r)
+    → length new ≡ length part
+    → lent ≡ (take s (take e r) ++ new) ++ drop e r
+    → value new + c * radix n ≡ value part + y
+    → value (drop e r) ≡ 0
+    → (length (set lent e c) ≡ length r)
+      × (value (set lent e c) ≡ value r + radix s * y)
+      × (value (drop (e + 1) (set lent e c)) ≡ 0)
+row r part new lent s n e c y is_e inside is_part same_size is_lent added none =
+    let front = take e r in
+    let size_front : length front ≡ e = length-take_of_le e r omega in
+    let low = take s front in
+    let size_low : length low ≡ s = length-take_of_le s front omega in
+    let size_part : length part ≡ n = omega (ap length is_part, length-drop s front) in
+    let both = low ++ new in
+    let size_both : length both ≡ e = omega (length-append low new) in
+    let size_lent : length lent ≡ length r =
+        omega (ap length is_lent, length-append both (drop e r), length-drop e r) in
+    let rest : drop e lent ≡ drop e r =
+        ap (drop e) is_lent ∙ ap (λ (k : ℕ). drop k (both ++ drop e r)) (sym size_both) ∙ drop_left both (drop e r) in
+    let value_lent : value lent ≡ value low + radix s * value new =
+        ap value is_lent ∙ omega (value-append both (drop e r), value-append low new,
+          ap (λ (k : ℕ). radix k * value new) size_low, ap (λ (t : ℕ). radix (length both) * t) none) in
+    let value_r : value r ≡ value low + radix s * value part =
+        omega (value-split r e omega, value-split front s omega, ap (λ (l : List ℕ). radix s * value l) is_part,
+          ap (λ (t : ℕ). radix e * t) none) in
+    let weight : radix e ≡ radix s * radix n = ap radix is_e ∙ radix-add s n in
+    let head : get_elem? lent e ≡ some (get_or lent e 0) = get_elem?-eq-get_or lent 0 omega in
+    let top : get_or lent e 0 + 2 ^ 64 * value (drop (suc e) lent) ≡ 0 =
+        sym (value-drop lent e (get_or lent e 0) omega head) ∙ ap value rest ∙ none in
+    let was_zero : get_or lent e 0 ≡ 0 = omega top in
+    let above : value (drop (suc e) lent) ≡ 0 = omega top in
+    let next : e + 1 ≡ suc e = omega in
+    ( length-set lent e c ∙ size_lent,
+      omega (value-set lent e c omega, ap (λ (t : ℕ). radix e * t) was_zero, value_lent, value_r,
+        ap (λ (t : ℕ). c * t) weight, ap (λ (t : ℕ). radix s * t) added),
+      rw next (let written = value-drop-set lent e c omega in
+        let opened : value (drop e (set lent e c)) ≡ c + 2 ^ 64 * value (drop (suc e) (set lent e c)) =
+            value-drop (set lent e c) e c (omega (length-set lent e c))
+              (get_elem?-eq-get_or (set lent e c) 0 (omega (length-set lent e c))
+                ∙ ap some (get_or-set_same lent e c 0 omega)) in
+        omega (written, opened, above)))
+
+-- ---- `mul_basecase`
+
+pub mul-start : (a b r : List ℕ) (i : ℕ) → length r ≤ i → length a ≤ length r → value (take i r) ≡ 0
+    → (value r ≡ value a * value (take 0 b)) × (value (drop (0 + length a) r) ≡ 0)
+mul-start a b r i high fits zeros =
+    let none : value r ≡ 0 = sym (whole r i high) ∙ zeros in
+    let same : 0 + length a ≡ length a = omega in
+    let split = value-split r (length a) fits in
+    let product : radix (length a) * value (drop (length a) r) ≡ 0 = omega (none, split) in
+    let above : value (drop (length a) r) ≡ 0 =
+        omega (product, mul-le-mul {n₁ = 1} {m₁ = value (drop (length a) r)} {n₂ = radix (length a)}
+          {m₂ = value (drop (length a) r)} (radix-pos (length a)) omega) in
+    (omega none, rw same above)
+
+pub mul-row : (a b r s : List ℕ) (j x : ℕ) → j < length b → get_elem? b j ≡ some x
+    → value r ≡ value a * value (take j b)
+    → value s ≡ value r + radix j * (value a * x)
+    → value s ≡ value a * value (take (j + 1) b)
+mul-row a b r s j x inside is kept added =
+    let next : j + 1 ≡ suc j = omega in
+    rw next (omega (added, kept, ap (λ (t : ℕ). value a * t) (value-take-suc b j inside),
+      ap (λ (t : ℕ). value a * radix j * t) (element b j x is)))
+
+-- ---- `sqr_basecase`
+
+-- The squares of the limbs below `i`, each at its weight.
+pub diagonal : List ℕ → ℕ → ℕ
+diagonal a zero = 0
+diagonal a (suc i) = diagonal a i + radix (2 * i) * (get_or a i 0 * get_or a i 0)
+
+double : (i : ℕ) → radix (2 * i) ≡ radix i * radix i
+double i = let twice : 2 * i ≡ i + i = omega in ap radix twice ∙ radix-add i i
+
+-- What the rows keep: twice the products that are in, and the squares, are the square of the low part and its
+-- products with the high part.
+pub Rows : (a r : List ℕ) (i : ℕ) → Type 0
+Rows a r i =
+    2 * value r + diagonal a i
+    ≡ value (take i a) * value (take i a) + 2 * (radix i * (value (take i a) * value (drop i a)))
+
+pub rows-start : (a r : List ℕ) (i : ℕ) → length r ≤ i → value (take i r) ≡ 0 → Rows a r 0
+unfolding Rows diagonal
+rows-start a r i high zeros = omega (whole r i high, zeros)
+
+pub rows-step : (a r s : List ℕ) (i x : ℕ) → i < length a → get_elem? a i ≡ some x
+    → Rows a r i
+    → value s ≡ value r + radix (2 * i + 1) * (value (drop (i + 1) a) * x)
+    → Rows a s (i + 1)
+unfolding Rows diagonal
+rows-step a r s i x inside is kept added =
+    let next : i + 1 ≡ suc i = omega in
+    let odd : 2 * i + 1 ≡ suc (2 * i) = omega in
+    let X = radix i in let L = value (take i a) in let H = value (drop (suc i) a) in
+    let added' : value s ≡ value r + 2 ^ 64 * (X * X) * (H * x) =
+        added ∙ rw (next, odd, double i) refl in
+    let low : value (take (suc i) a) ≡ L + X * x =
+        value-take-suc a i inside ∙ ap (λ (t : ℕ). L + X * t) (element a i x is) in
+    let high : value (drop i a) ≡ x + 2 ^ 64 * H = value-drop a i x inside is in
+    let kept' : 2 * value r + diagonal a i ≡ L * L + 2 * (X * (L * (x + 2 ^ 64 * H))) =
+        kept ∙ ap (λ (t : ℕ). L * L + 2 * (X * (L * t))) high in
+    rw (next, low, double i, element a i x is) (omega (added', kept'))
+
+-- Once at most one limb is left, only the squares are missing.
+pub rows-end : (a r : List ℕ) (i : ℕ) → i ≤ length a → length a ≤ i + 1 → Rows a r i
+    → 2 * value r + diagonal a (length a) ≡ value a * value a
+unfolding Rows diagonal
+rows-end a r i low high kept =
+    let cases : (i ≡ length a) ⊎ (suc i ≡ length a) = omega in
+    elim cases [
+      inl all ↦
+        let none : value (drop i a) ≡ 0 = ap value (drop_of_length-le a {i = i} omega) in
+        let full = whole a i omega in
+        ap (λ (k : ℕ). 2 * value r + diagonal a k) (sym all) ∙ kept
+        ∙ ap₂ (λ (l h : ℕ). l * l + 2 * (radix i * (l * h))) full none ∙ omega
+    | inr one ↦
+        let X = radix i in let L = value (take i a) in let x = get_or a i 0 in
+        let none : value (drop (suc i) a) ≡ 0 = ap value (drop_of_length-le a {i = suc i} omega) in
+        let high' : value (drop i a) ≡ x =
+            value-drop a i x omega (get_elem?-eq-get_or a 0 omega) ∙ omega none in
+        let full : value a ≡ L + X * x = value-split a i low ∙ ap (λ (t : ℕ). L + X * t) high' in
+        let kept' : 2 * value r + diagonal a i ≡ L * L + 2 * (X * (L * x)) =
+            kept ∙ ap (λ (t : ℕ). L * L + 2 * (X * (L * t))) high' in
+        ap (λ (k : ℕ). 2 * value r + diagonal a k) (sym one)
+        ∙ rw (full, double i) (omega kept')
+    ]
+
+-- A square fits twice the limbs.
+pub square-fits : (a : List ℕ) → ((i x : ℕ) → get_elem? a i ≡ some x → x < 2 ^ 64)
+    → value a * value a < radix (length a + length a)
+square-fits a each =
+    let small = value-bound a (Limbs_of a each) in
+    rw (radix-add (length a) (length a))
+      (omega (radix-pos (length a),
+        mul-le-mul {n₁ = suc (value a)} {m₁ = suc (value a)} {n₂ = radix (length a)} {m₂ = radix (length a)} small small))
+
+-- A carry out of a number that fits is 0.
+pub no-carry : (v c w total : ℕ) → v + c * w ≡ total → total < w → c ≡ 0
+no-carry v zero w total same fits = refl
+no-carry v (suc c) w total same fits = absurd (omega (same, fits))
+
+pub doubled : (a r s : List ℕ) (out : ℕ) → length r ≡ length a + length a
+    → ((i x : ℕ) → get_elem? a i ≡ some x → x < 2 ^ 64)
+    → 2 * value r + diagonal a (length a) ≡ value a * value a
+    → value s + out * radix (length r) ≡ value r * 2 ^ 1
+    → value s + diagonal a (length a) ≡ value a * value a
+doubled a r s out size each rows shifted =
+    let fits : value a * value a < radix (length r) = rw size (square-fits a each) in
+    let none = no-carry (value s) out (radix (length r)) (2 * value r) (omega shifted) (omega (rows, fits)) in
+    omega (rows, shifted, ap (λ (t : ℕ). t * radix (length r)) none)
+
+-- One square on the diagonal, into limbs `2i` and `2i + 1`.
+pub squares-step :
+    (a r : List ℕ) (i x p q low high even odd total : ℕ) (carry middle out : Bool)
+    → i < length a → 2 * i + 1 < length r
+    → get_elem? a i ≡ some x → get_elem? r (2 * i) ≡ some p → get_elem? r (2 * i + 1) ≡ some q
+    → low + high * 2 ^ 64 ≡ x * x + 0
+    → even + cond middle (2 ^ 64) 0 ≡ p + low + cond carry 1 0
+    → odd + cond out (2 ^ 64) 0 ≡ q + high + cond middle 1 0
+    → value r + cond carry 1 0 * radix (2 * i) + diagonal a (length a) ≡ total + diagonal a i
+    → value (set (set r (2 * i) even) (2 * i + 1) odd) + cond out 1 0 * radix (2 * (i + 1)) + diagonal a (length a)
+      ≡ total + diagonal a (i + 1)
+unfolding diagonal
+squares-step a r i x p q low high even odd total carry middle out inside room is_x is_p is_q product first second kept =
+    let X = radix (2 * i) in
+    let r₁ = set r (2 * i) even in
+    let size = length-set r (2 * i) even in
+    let apart : get_or r₁ (2 * i + 1) 0 ≡ q =
+        get_or-set-ne r (2 * i) (2 * i + 1) even 0 (λ e. omega e) ∙ element r (2 * i + 1) q is_q in
+    let odd_weight : radix (2 * i + 1) ≡ 2 ^ 64 * X =
+        let e : 2 * i + 1 ≡ suc (2 * i) = omega in ap radix e in
+    let next_weight : radix (2 * (i + 1)) ≡ 2 ^ 64 * (2 ^ 64 * X) =
+        let e : 2 * (i + 1) ≡ suc (suc (2 * i)) = omega in ap radix e in
+    let one : value r₁ + X * p ≡ value r + X * even =
+        omega (value-set r (2 * i) even omega, ap (λ (t : ℕ). X * t) (element r (2 * i) p is_p)) in
+    let two : value (set r₁ (2 * i + 1) odd) + 2 ^ 64 * X * q ≡ value r₁ + 2 ^ 64 * X * odd =
+        ap (λ (t : ℕ). value (set r₁ (2 * i + 1) odd) + t) (sym (ap₂ (λ (w t : ℕ). w * t) odd_weight apart))
+        ∙ value-set r₁ (2 * i + 1) odd omega ∙ ap (λ (t : ℕ). value r₁ + t * odd) odd_weight in
+    let digits : even + 2 ^ 64 * odd + cond out 1 0 * 2 ^ 64 * 2 ^ 64 ≡ p + 2 ^ 64 * q + x * x + cond carry 1 0 =
+        omega (product, first, second, flag-weight middle, flag-weight out) in
+    let next : i + 1 ≡ suc i = omega in
+    let grown : diagonal a (i + 1) ≡ diagonal a i + X * (x * x) =
+        ap (diagonal a) next ∙ ap (λ (t : ℕ). diagonal a i + X * (t * t)) (element a i x is_x) in
+    omega (one, two, kept, grown, ap (λ (t : ℕ). X * t) digits, ap (λ (t : ℕ). cond out 1 0 * t) next_weight)
+
+pub squares-end : (a r s : List ℕ) (i : ℕ) (carry : Bool) → s ≡ r → i ≡ length a
+    → ((j x : ℕ) → get_elem? a j ≡ some x → x < 2 ^ 64)
+    → value r + cond carry 1 0 * radix (2 * i) + diagonal a (length a) ≡ value a * value a + diagonal a i
+    → value s ≡ value a * value a
+squares-end a r s i carry end all each kept =
+    let weight : radix (2 * i) ≡ radix (length a + length a) =
+        let e : 2 * i ≡ length a + length a = omega in ap radix e in
+    let same : value r + cond carry 1 0 * radix (length a + length a) ≡ value a * value a =
+        omega (kept, ap (diagonal a) all, ap (λ (t : ℕ). cond carry 1 0 * t) weight) in
+    let none = no-carry (value r) (cond carry 1 0) (radix (length a + length a)) (value a * value a) same (square-fits a each) in
+    rw end (omega (same, ap (λ (t : ℕ). t * radix (length a + length a)) none))
+
+-- ---- The rows in the words of the loops' invariants. `e` and `top` are both the limb above the row.
+
+pub mul-rows-loop :
+    (a b r part new lent : List ℕ) (j next e top c x n : ℕ)
+    → next ≡ j + 1 → j < length b → length r ≡ n → n ≡ length a + length b
+    → e ≡ j + length a → top ≡ e
+    → get_elem? b j ≡ some x
+    → part ≡ drop j (take e r) → length new ≡ length part → lent ≡ (take j (take e r) ++ new) ++ drop e r
+    → value new + c * radix (length a) ≡ value part + value a * x
+    → value r ≡ value a * value (take j b)
+    → value (drop (j + length a) r) ≡ 0
+    → (next ≤ length b) × (length (set lent top c) ≡ n)
+      × (value (set lent top c) ≡ value a * value (take next b))
+      × (value (drop (next + length a) (set lent top c)) ≡ 0)
+mul-rows-loop a b r part new lent j next e top c x n is_next inside size room is_e is_top is_x is_part same_size is_lent
+    added kept zeros =
+    let none : value (drop e r) ≡ 0 = rw is_e zeros in
+    let now = row r part new lent j (length a) e c (value a * x) is_e omega is_part same_size is_lent added none in
+    let up : next + length a ≡ e + 1 = omega in
+    rw (is_top, up) (omega, now.0 ∙ size,
+      rw is_next (mul-row a b r (set lent e c) j x inside is_x kept now.1), now.2)
+
+pub sqr-rows-loop :
+    (a r tail part new lent : List ℕ) (i next m s e c x n : ℕ)
+    → next ≡ i + 1 → m ≡ length a → i + 1 < m → length r ≡ n → n ≡ length a + length a
+    → s ≡ 2 * i + 1 → e ≡ i + m
+    → get_elem? a i ≡ some x
+    → tail ≡ drop (i + 1) (take m a)
+    → part ≡ drop s (take e r) → length new ≡ length part → lent ≡ (take s (take e r) ++ new) ++ drop e r
+    → value new + c * radix (length tail) ≡ value part + value tail * x
+    → Rows a r i
+    → value (drop (i + length a) r) ≡ 0
+    → (next ≤ length a) × (length (set lent e c) ≡ n) × Rows a (set lent e c) next
+      × (value (drop (next + length a) (set lent e c)) ≡ 0)
+sqr-rows-loop a r tail part new lent i next m s e c x n is_next is_m inside size room is_s is_e is_x is_tail is_part
+    same_size is_lent added kept zeros =
+    let all : take m a ≡ a = take_of_length-le a omega in
+    let tail' : tail ≡ drop (i + 1) a = is_tail ∙ ap (drop (i + 1)) all in
+    let size_tail : length tail + (i + 1) ≡ length a = omega (ap length tail', length-drop (i + 1) a) in
+    let none : value (drop e r) ≡ 0 = let same : e ≡ i + length a = omega in rw same zeros in
+    let now = row r part new lent s (length tail) e c (value tail * x) omega omega is_part same_size is_lent added none in
+    let up : next + length a ≡ e + 1 = omega in
+    let grown : value (set lent e c) ≡ value r + radix (2 * i + 1) * (value (drop (i + 1) a) * x) =
+        now.1 ∙ ap₂ (λ (k : ℕ) (l : List ℕ). value r + radix k * (value l * x)) is_s tail' in
+    (omega, now.0 ∙ size, rw is_next (rows-step a r (set lent e c) i x omega is_x kept grown), rw up now.2)
+
+-- Where the list has no limb, `shl_assign` is not called.
+pub nothing : (a r : List ℕ) → length a ≤ 0 → length r ≡ length a + length a
+    → value r + diagonal a (length a) ≡ value a * value a
+unfolding diagonal
+nothing a r empty size =
+    let none : length a ≡ 0 = omega in
+    let zero_a : value a ≡ 0 = sym (whole a 0 empty) in
+    let zero_r : value r ≡ 0 = sym (whole r 0 omega) in
+    rw (none, zero_a, zero_r) refl
+
+pub diagonal-none : (a : List ℕ) → diagonal a 0 ≡ 0
+unfolding diagonal
+diagonal-none a = refl

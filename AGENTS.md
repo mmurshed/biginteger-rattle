@@ -1,6 +1,6 @@
 # Working in this repository
 
-This is a port of the BigMath C++ library (`oracle/biginteger`, a submodule) to Rattle, to be proved against one specification. The code is written and tested as plain Rust. No Rattle compiler has run on it yet, so nothing is proved: see `README.md`.
+This is a port of the BigMath C++ library (`oracle/biginteger`, a submodule) to Rattle, to be proved against one specification. The code is written and tested as plain Rust. The Rattle compiler accepts all of it without proofs. The proofs of `limbs` pass Rattle's trial but no full build yet, and no other crate has any: see `README.md`.
 
 Rattle is not Rust, and AnTT is not Lean or Agda. Read the matching skill before you write any.
 
@@ -16,7 +16,7 @@ Paths in the skills start at Rattle's repository. Here that is `.toolchain/rattl
 | Path | Contents |
 |---|---|
 | `bigspec/specs/` | The specification: `Number.antt` says what limbs mean, `Claims.antt` what each routine claims, `Laws.antt` the laws of `value`, `Algorithms.antt` the identities behind the fast algorithms |
-| `limbs/` | The limb kernels in plain Rattle, with the step of each loop as a law in `specs/Steps.antt` and drafts of invariants in `proofs/`. `specs/Code.antt` has seven of them in x86-64 code, and `specs/Machine/` the proofs that this code meets their contracts |
+| `limbs/` | The limb kernels in plain Rattle, with the laws of their loops in `specs/` (`Steps`, `Loops`, `Parts`, `Shifts`, `Basecase`), and the invariants and answers in `proofs/`. `specs/Code.antt` has seven of them in x86-64 code, and `specs/Machine/` the proofs that this code meets their contracts |
 | `pool/` | The kept threads. A job owns what it uses, so a job never borrows |
 | `mul/`, `div/` | Products and quotients of any length, in the Rust dialect |
 | `bigint/`, `numtheory/`, `bigdecimal/`, `expression/` | The signed integer and what is built on it |

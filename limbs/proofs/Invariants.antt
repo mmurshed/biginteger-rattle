@@ -1,13 +1,15 @@
--- NOT YET CHECKED: the Rattle compiler names the fields of each `-given` record, and none has run on
--- this crate. The invariants are the hypotheses of `specs/Steps.antt`, which AnTT has checked.
+-- NOT YET CHECKED by `bazel build`, though the trial, `bazel run //limbs:limbs.dev`, passes. The invariants are
+-- the hypotheses of the laws in `specs/`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.bigspec.specs use radix, value
-from Rattle.limbs.crate.given {𝓁} use addmul_1-given, add_n-given, mul_1-given, submul_1-given, sub_n-given
+from Rattle.limbs.crate.given {𝓁} use add_n-given, add_same-given, addmul_1-given, clear-given, compare-given, copy-given, decrement-given, increment-given, mul_1-given, mul_basecase-given, shl-given, shl_assign-given, shr-given, shr_assign-given, significant-given, sqr_basecase-given, sub_n-given, sub_same-given, submul_1-given
+from Rattle.limbs.specs.Basecase use Rows, diagonal
 from native.List use drop, length, take
 from std.Bool use cond
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 abbrev pub add_n : add_n-given
@@ -60,4 +62,157 @@ submul_1 = record {
       × (value (take now.i now.r.old) + value (take now.i now.a.now) * now.m
           ≡ value (take now.i now.args.r.old) + now.borrow * radix now.i);
   limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub add_same : add_same-given
+add_same = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (drop now.i now.r.old ≡ drop now.i now.args.r.old)
+      × (value (take now.i now.r.old) + cond now.carry 1 0 * radix now.i
+          ≡ value (take now.i now.args.r.old) + value (take now.i now.a.now));
+  limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub sub_same : sub_same-given
+sub_same = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (drop now.i now.r.old ≡ drop now.i now.args.r.old)
+      × (value (take now.i now.r.old) + value (take now.i now.a.now)
+          ≡ value (take now.i now.args.r.old) + cond now.borrow 1 0 * radix now.i);
+  limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub compare : compare-given
+compare = record {
+  limbs = λ now. now.i ≤ length now.a.now;
+  limbs-measure = λ now. now.i;
+}
+
+abbrev pub significant : significant-given
+significant = record {
+  limbs = λ now. now.length ≤ length now.a.now;
+  limbs-measure = λ now. now.length;
+}
+
+abbrev pub clear : clear-given
+clear = record {
+  limbs = λ now. (now.i ≤ length now.r.old) × (value (take now.i now.r.old) ≡ 0);
+  limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub copy : copy-given
+copy = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (take now.i now.r.old ≡ take now.i now.a.now);
+  limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub increment : increment-given
+increment = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (drop now.i now.r.old ≡ drop now.i now.args.r.old)
+      × (value (take now.i now.r.old) + now.carry * radix now.i ≡ value (take now.i now.args.r.old) + now.limb)
+      × ((now.limb ≤ 1) ⊎ (0 < now.i) → now.carry ≤ 1);
+  limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub decrement : decrement-given
+decrement = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (drop now.i now.r.old ≡ drop now.i now.args.r.old)
+      × (value (take now.i now.r.old) + now.limb ≡ value (take now.i now.args.r.old) + now.borrow * radix now.i)
+      × ((now.limb ≤ 1) ⊎ (0 < now.i) → now.borrow ≤ 1);
+  limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub shl : shl-given
+shl = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (now.carry < 2 ^ now.count)
+      × (value (take now.i now.r.old) + now.carry * radix now.i ≡ value (take now.i now.a.now) * 2 ^ now.count);
+  limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub shl_assign : shl_assign-given
+shl_assign = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (drop now.i now.r.old ≡ drop now.i now.args.r.old)
+      × (now.carry < 2 ^ now.count)
+      × (value (take now.i now.r.old) + now.carry * radix now.i ≡ value (take now.i now.args.r.old) * 2 ^ now.count);
+  limbs-measure = λ now. length now.r - now.i;
+}
+
+abbrev pub shr : shr-given
+shr = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (now.carry / 2 ^ (64 - now.count) * 2 ^ (64 - now.count) ≡ now.carry)
+      × (now.carry / 2 ^ (64 - now.count) < 2 ^ now.count)
+      × (value (drop now.i now.r.old) * 2 ^ now.count + now.carry / 2 ^ (64 - now.count) ≡ value (drop now.i now.a.now));
+  limbs-measure = λ now. now.i;
+}
+
+abbrev pub shr_assign : shr_assign-given
+shr_assign = record {
+  limbs = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (take now.i now.r.old ≡ take now.i now.args.r.old)
+      × (now.carry / 2 ^ (64 - now.count) * 2 ^ (64 - now.count) ≡ now.carry)
+      × (now.carry / 2 ^ (64 - now.count) < 2 ^ now.count)
+      × (value (drop now.i now.r.old) * 2 ^ now.count + now.carry / 2 ^ (64 - now.count) ≡ value (drop now.i now.args.r.old));
+  limbs-measure = λ now. now.i;
+}
+
+abbrev pub mul_basecase : mul_basecase-given
+mul_basecase = record {
+  clear = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (value (take now.i now.r.old) ≡ 0);
+  clear-measure = λ now. length now.r - now.i;
+  rows = λ now.
+      (now.j ≤ length now.b.now)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (value now.r.old ≡ value now.a.now * value (take now.j now.b.now))
+      × (value (drop (now.j + length now.a.now) now.r.old) ≡ 0);
+  rows-measure = λ now. length now.b - now.j;
+}
+
+-- The rows compute each product of two different limbs once, `shl_assign` doubles them, and the last loop adds
+-- the squares. `Basecase.antt` says what is there after each step.
+abbrev pub sqr_basecase : sqr_basecase-given
+sqr_basecase = record {
+  clear = λ now.
+      (now.i ≤ length now.r.old)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (value (take now.i now.r.old) ≡ 0);
+  clear-measure = λ now. length now.r - now.i;
+  rows = λ now.
+      (now.i ≤ length now.a.now)
+      × (length now.r.old ≡ length now.args.r.old)
+      × Rows now.a.now now.r.old now.i
+      × (value (drop (now.i + length now.a.now) now.r.old) ≡ 0);
+  rows-measure = λ now. length now.a - now.i;
+  squares = λ now.
+      (now.i ≤ length now.a.now)
+      × (length now.r.old ≡ length now.args.r.old)
+      × (value now.r.old + cond now.carry 1 0 * radix (2 * now.i) + diagonal now.a.now (length now.a.now)
+          ≡ value now.a.now * value now.a.now + diagonal now.a.now now.i);
+  squares-measure = λ now. length now.a - now.i;
 }
