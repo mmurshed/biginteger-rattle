@@ -1,0 +1,16 @@
+sqr 4 0
+sqr 16 0
+sqr 64 0
+sqr 256 0
+divexact 64 32
+divexact 1024 512
+gcd 16 16
+gcd 1024 1024
+powmod 16 16
+powmod 64 64
+factorial 1000 0
+factorial 10000 0
+div 64 32
+div 1024 512
+mul 23 23
+mul 32 1

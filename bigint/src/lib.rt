@@ -17,7 +17,7 @@ mod text;
 pub use operators::ParseError;
 
 use core::cmp::Ordering;
-use limbs::{add_assign, compare, copy, decrement, increment, mul_basecase, significant, sqr_basecase, sub_assign};
+use limbs::{add_assign, add_n, compare, copy, decrement, increment, mul_basecase, significant, sqr_basecase, sub_assign, sub_n};
 
 /// How many limbs a number holds in itself. A longer one holds them in memory of its own.
 pub const INLINE_LIMBS: usize = 4;
@@ -57,6 +57,11 @@ fn sum(negative: bool, a: &[u64], b: &[u64]) -> BigInt {
         return BigInt::from_slice(negative, &total[..n + 1]);
     }
     let mut total = vec![0; n + 1];
+    if long.len() == short.len() {
+        // Equal lengths need no copy of one operand: the sum is written straight from both.
+        total[n] = add_n(&mut total[..n], long, short);
+        return BigInt::from_limbs(negative, total);
+    }
     copy(&mut total[..n], long);
     add_assign(&mut total, short);
     BigInt::from_limbs(negative, total)
@@ -69,6 +74,13 @@ fn difference(negative: bool, a: &[u64], b: &[u64]) -> BigInt {
         copy(&mut rest[..a.len()], a);
         sub_assign(&mut rest[..a.len()], b);
         return BigInt::from_slice(negative, &rest[..a.len()]);
+    }
+    if a.len() == b.len() {
+        // The caller has ordered the magnitudes, so the difference of equal lengths borrows nothing.
+        let mut rest = vec![0; a.len()];
+        let borrow = sub_n(&mut rest, a, b);
+        assert!(borrow == 0, "the first magnitude is smaller");
+        return BigInt::from_limbs(negative, rest);
     }
     let mut rest = a.to_vec();
     sub_assign(&mut rest, b);

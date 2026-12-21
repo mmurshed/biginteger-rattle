@@ -209,20 +209,31 @@ pub fn binomial(n: u64, k: u64) -> BigInt {
     let mut i = 0;
     while i < list.len() {
         let p = list[i];
-        let mut a = k;
-        let mut b = n - k;
-        let mut carry = 0;
-        let mut power = 1;
-        while a != 0 || b != 0 {
-            carry = if a % p + b % p + carry >= p { 1 } else { 0 };
-            if carry == 1 {
-                power *= p;
+        if p > n - k {
+            // Both `k` and `n - k` are below `p`, and their sum `n` is at least `p`: one carry, so `p`.
+            powers.push(p);
+        } else if p * p > n {
+            // Below `p²` a number has two digits, so at most the one carry in the lowest digit happens,
+            // and it happens exactly when `k` has the larger lowest digit.
+            if k % p > n % p {
+                powers.push(p);
             }
-            a /= p;
-            b /= p;
-        }
-        if power != 1 {
-            powers.push(power);
+        } else {
+            let mut a = k;
+            let mut b = n - k;
+            let mut carry = 0;
+            let mut power = 1;
+            while a != 0 || b != 0 {
+                carry = if a % p + b % p + carry >= p { 1 } else { 0 };
+                if carry == 1 {
+                    power *= p;
+                }
+                a /= p;
+                b /= p;
+            }
+            if power != 1 {
+                powers.push(power);
+            }
         }
         i += 1;
     }

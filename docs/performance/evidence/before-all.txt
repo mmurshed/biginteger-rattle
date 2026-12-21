@@ -1,0 +1,174 @@
+round 1 of 7: port          round 1 of 7: port, unchecked          round 1 of 7: C++          round 1 of 7: GMP          round 2 of 7: port, unchecked          round 2 of 7: C++          round 2 of 7: GMP          round 2 of 7: port          round 3 of 7: C++          round 3 of 7: GMP          round 3 of 7: port          round 3 of 7: port, unchecked          round 4 of 7: GMP          round 4 of 7: port          round 4 of 7: port, unchecked          round 4 of 7: C++          round 5 of 7: port          round 5 of 7: port, unchecked          round 5 of 7: C++          round 5 of 7: GMP          round 6 of 7: port, unchecked          round 6 of 7: C++          round 6 of 7: GMP          round 6 of 7: port          round 7 of 7: C++          round 7 of 7: GMP          round 7 of 7: port          round 7 of 7: port, unchecked          arm64 Darwin, all threads, median of 7 rounds, all results equal. A ratio above 1 is slower.
+
+add (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           1 x 1    7.91 ns          7.98 ns    8.61 ns    26.6 ns                   0.93                   0.30       0.32
+           4 x 4    33.1 ns          33.3 ns      33 ns    28.2 ns                   1.01                   1.18       1.17
+         16 x 16    42.8 ns          42.2 ns    36.2 ns    29.9 ns                   1.17                   1.41       1.21
+         64 x 64     100 ns           100 ns    56.9 ns    45.6 ns                   1.76                   2.20       1.25
+     1024 x 1024    1.43 us          1.43 us     445 ns     349 ns                   3.22                   4.09       1.27
+   16384 x 16384      22 us          22.2 us    6.32 us    5.47 us                   3.51                   4.05       1.16
+ 262144 x 262144     352 us           350 us     102 us    84.3 us                   3.43                   4.15       1.21
+
+sub (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           1 x 1    10.6 ns          10.4 ns    9.38 ns    24.7 ns                   1.11                   0.42       0.38
+           4 x 4    14.2 ns          14.4 ns    11.4 ns    28.9 ns                   1.26                   0.50       0.40
+         16 x 16    44.1 ns          44.2 ns    38.1 ns    30.6 ns                   1.16                   1.44       1.24
+         64 x 64    76.7 ns          77.1 ns    59.2 ns    46.9 ns                   1.30                   1.64       1.26
+     1024 x 1024     1.1 us          1.06 us     452 ns     355 ns                   2.35                   3.00       1.27
+   16384 x 16384    17.1 us          16.9 us    6.52 us    5.39 us                   2.60                   3.14       1.21
+ 262144 x 262144     270 us           273 us     102 us    83.5 us                   2.68                   3.27       1.22
+
+mul (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           1 x 1    10.2 ns          10.5 ns    7.95 ns    24.2 ns                   1.32                   0.43       0.33
+           2 x 2    13.8 ns          13.8 ns    11.1 ns    31.1 ns                   1.24                   0.44       0.36
+           4 x 4    52.3 ns          45.9 ns    38.8 ns    39.4 ns                   1.18                   1.16       0.98
+           8 x 8     101 ns           102 ns    69.4 ns    73.4 ns                   1.47                   1.39       0.95
+         16 x 16     265 ns           269 ns     139 ns     157 ns                   1.94                   1.71       0.88
+         32 x 32     898 ns           894 ns     400 ns     453 ns                   2.23                   1.97       0.88
+         64 x 64    2.81 us          2.81 us    1.26 us    1.27 us                   2.23                   2.22       0.99
+       128 x 128    8.84 us          8.93 us    3.86 us    4.07 us                   2.31                   2.20       0.95
+       256 x 256    19.1 us            19 us    12.1 us    11.4 us                   1.57                   1.67       1.06
+       512 x 512    36.5 us          36.8 us    24.6 us    28.2 us                   1.49                   1.30       0.87
+     1024 x 1024    76.5 us          76.1 us    45.3 us    81.2 us                   1.68                   0.94       0.56
+     2048 x 2048     143 us           141 us    77.4 us     217 us                   1.82                   0.65       0.36
+     4096 x 4096     189 us           196 us     140 us     444 us                   1.40                   0.44       0.32
+   16384 x 16384     422 us           429 us     416 us    2.22 ms                   1.03                   0.19       0.19
+   65536 x 65536    1.49 ms          1.51 ms    1.81 ms    12.5 ms                   0.84                   0.12       0.14
+ 262144 x 262144    5.55 ms          5.87 ms    7.54 ms    70.2 ms                   0.78                   0.08       0.11
+     1200 x 1200     106 us           106 us    68.8 us    96.3 us                   1.54                   1.10       0.71
+     2500 x 2500     154 us           146 us     112 us     276 us                   1.31                   0.53       0.40
+       1024 x 16    17.1 us            17 us    7.23 us    9.12 us                   2.35                   1.87       0.79
+      4096 x 256     149 us           147 us     100 us     160 us                   1.47                   0.92       0.62
+    65536 x 2048     994 us           999 us    1.05 ms    4.89 ms                   0.95                   0.20       0.22
+ 100000 x 100000    2.41 ms          2.45 ms    5.11 ms      21 ms                   0.48                   0.12       0.24
+
+sqr (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+               1    10.6 ns          10.6 ns    7.37 ns    24.1 ns                   1.44                   0.44       0.31
+               2    15.1 ns            16 ns    9.53 ns    30.6 ns                   1.68                   0.52       0.31
+               4    45.2 ns          41.4 ns    37.6 ns    36.4 ns                   1.10                   1.14       1.03
+               8    80.2 ns          80.5 ns    65.3 ns    57.8 ns                   1.23                   1.39       1.13
+              16     189 ns           192 ns     128 ns     120 ns                   1.51                   1.60       1.06
+              32     545 ns           547 ns     332 ns     294 ns                   1.65                   1.86       1.13
+              64    1.83 us          1.81 us    1.01 us     859 ns                   1.80                   2.10       1.17
+             128    5.75 us          5.87 us     3.1 us    2.84 us                   1.89                   2.07       1.09
+             256    14.9 us            15 us    9.34 us    8.16 us                   1.61                   1.84       1.15
+             512    28.2 us          27.6 us    22.2 us    21.2 us                   1.25                   1.30       1.05
+            1024    56.4 us          56.4 us      47 us    56.8 us                   1.20                   0.99       0.83
+            2048     121 us           114 us    81.1 us     155 us                   1.41                   0.73       0.52
+            4096     154 us           155 us     134 us     290 us                   1.16                   0.53       0.46
+           16384     363 us           349 us     408 us    1.61 ms                   0.86                   0.22       0.25
+           65536    1.13 ms          1.14 ms    1.71 ms     7.5 ms                   0.67                   0.15       0.23
+          262144    4.17 ms           4.4 ms    7.44 ms    41.6 ms                   0.59                   0.11       0.18
+
+div (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           2 x 1    65.9 ns            68 ns    16.1 ns    49.6 ns                   4.23                   1.37       0.32
+           4 x 2     146 ns           147 ns    48.9 ns    66.3 ns                   3.00                   2.21       0.74
+           8 x 4     182 ns           184 ns    95.8 ns     106 ns                   1.92                   1.73       0.90
+          16 x 8     298 ns           300 ns     184 ns     178 ns                   1.63                   1.69       1.04
+         32 x 16     611 ns           617 ns     373 ns     343 ns                   1.65                   1.80       1.09
+         64 x 32    1.83 us           1.8 us     872 ns     908 ns                   2.06                   1.98       0.96
+        128 x 64    5.72 us          5.69 us    2.48 us    3.05 us                   2.29                   1.87       0.81
+       256 x 128    17.2 us          16.7 us    7.29 us    7.77 us                   2.29                   2.15       0.94
+       512 x 256    52.9 us          52.8 us    22.3 us    23.9 us                   2.37                   2.21       0.93
+      1024 x 512     145 us           145 us    68.7 us      72 us                   2.11                   2.01       0.95
+     2048 x 1024     368 us           371 us     192 us     194 us                   1.93                   1.91       0.99
+     4096 x 2048    1.15 ms          1.16 ms     486 us     495 us                   2.39                   2.35       0.98
+     8192 x 4096    1.78 ms          1.79 ms     929 us    1.19 ms                   1.93                   1.50       0.78
+   32768 x 16384    4.42 ms           5.3 ms    3.04 ms    6.21 ms                   1.74                   0.85       0.49
+  131072 x 65536    13.9 ms          14.8 ms    13.8 ms    31.8 ms                   1.07                   0.46       0.43
+        1024 x 1    4.45 us          5.11 us    5.07 us    3.26 us                   1.01                   1.57       1.56
+     1024 x 1000      35 us          34.2 us      12 us    11.3 us                   2.86                   3.03       1.06
+     16384 x 256    3.38 ms          3.34 ms    1.41 ms    1.12 ms                   2.37                   2.97       1.25
+
+divexact (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           4 x 2     114 ns           115 ns    47.2 ns    43.6 ns                   2.43                   2.62       1.08
+          16 x 8     129 ns           132 ns     158 ns    72.5 ns                   0.84                   1.83       2.17
+         64 x 32     706 ns           692 ns     312 ns     305 ns                   2.22                   2.27       1.02
+       256 x 128    11.3 us            11 us    4.19 us    3.94 us                   2.62                   2.78       1.06
+      1024 x 512     175 us           167 us    61.7 us    46.1 us                   2.70                   3.61       1.34
+     4096 x 2048     630 us           609 us     332 us     378 us                   1.83                   1.61       0.88
+   32768 x 16384    2.54 ms          2.43 ms    2.11 ms    5.18 ms                   1.15                   0.47       0.41
+
+gcd (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           1 x 1     441 ns           431 ns     421 ns     103 ns                   1.02                   4.17       4.08
+           4 x 4    1.73 us          1.59 us    1.84 us     924 ns                   0.87                   1.72       1.99
+         16 x 16    11.8 us          11.7 us    12.3 us    3.94 us                   0.95                   2.96       3.12
+         64 x 64    73.8 us          73.4 us    74.5 us    19.4 us                   0.98                   3.78       3.84
+       256 x 256     713 us           711 us     498 us     161 us                   1.43                   4.42       3.09
+     1024 x 1024    5.69 ms          5.65 ms    4.51 ms    1.41 ms                   1.25                   4.02       3.20
+     4096 x 4096    33.3 ms          33.6 ms    23.3 ms    10.6 ms                   1.44                   3.16       2.19
+   16384 x 16384     160 ms           163 ms     110 ms    67.8 ms                   1.49                   2.40       1.62
+
+xgcd (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           1 x 1    1.25 us          1.22 us    2.38 us     228 ns                   0.51                   5.36      10.46
+           4 x 4    2.88 us          2.73 us    4.26 us    1.03 us                   0.64                   2.65       4.14
+         16 x 16    21.5 us            21 us    29.3 us    4.16 us                   0.72                   5.06       7.04
+         64 x 64     132 us           134 us     169 us    22.4 us                   0.79                   5.99       7.56
+       256 x 256    1.15 ms          1.13 ms    1.06 ms     217 us                   1.06                   5.23       4.92
+     1024 x 1024     7.5 ms          7.51 ms    6.77 ms    1.74 ms                   1.11                   4.31       3.89
+
+powmod (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+           1 x 1     539 ns           532 ns    1.03 us     348 ns                   0.52                   1.53       2.96
+           4 x 4    15.9 us          16.8 us    15.3 us    14.4 us                   1.09                   1.16       1.06
+           8 x 8    58.7 us          57.7 us    67.9 us    48.9 us                   0.85                   1.18       1.39
+         16 x 16     417 us           390 us     300 us     261 us                   1.30                   1.49       1.15
+         32 x 32     3.4 ms          3.37 ms    2.63 ms    1.77 ms                   1.29                   1.90       1.48
+         64 x 64    26.9 ms          26.6 ms    16.2 ms    13.1 ms                   1.65                   2.03       1.23
+
+sqrt (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+               2     177 ns           166 ns    41.6 ns    46.7 ns                   3.99                   3.55       0.89
+               4     571 ns           563 ns     159 ns    87.5 ns                   3.54                   6.43       1.82
+              16    1.75 us          1.74 us     931 ns     218 ns                   1.87                   7.98       4.27
+              64    3.75 us          3.71 us    2.42 us     781 ns                   1.53                   4.74       3.10
+             256    16.1 us          15.7 us    8.91 us     5.6 us                   1.76                   2.80       1.59
+            1024     114 us           113 us    54.5 us    50.5 us                   2.08                   2.24       1.08
+            4096     737 us           743 us     413 us     414 us                   1.80                   1.80       1.00
+           16384    4.03 ms          4.24 ms    2.11 ms    2.66 ms                   2.01                   1.59       0.79
+
+print (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+               1     158 ns           167 ns    14.1 ns    63.3 ns                  11.83                   2.64       0.22
+               4     312 ns           324 ns     158 ns     156 ns                   2.05                   2.07       1.01
+              16    1.19 us          1.22 us     667 ns     815 ns                   1.83                   1.50       0.82
+              64    8.25 us          8.65 us    2.64 us    4.34 us                   3.27                   1.99       0.61
+             256    60.7 us          61.2 us    24.2 us    28.1 us                   2.53                   2.17       0.86
+            1024     478 us           483 us     249 us     215 us                   1.94                   2.24       1.16
+            4096     3.6 ms          3.59 ms    1.54 ms    1.67 ms                   2.32                   2.15       0.92
+           16384    20.9 ms            21 ms    3.68 ms    11.7 ms                   5.70                   1.79       0.31
+
+parse (limbs)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+               1    61.3 ns          56.1 ns    55.2 ns      57 ns                   1.02                   0.98       0.97
+               4     103 ns          95.9 ns     123 ns     134 ns                   0.78                   0.72       0.92
+              16     328 ns           294 ns     482 ns     430 ns                   0.61                   0.68       1.12
+              64    3.39 us           3.3 us     3.4 us    2.05 us                   0.97                   1.61       1.66
+             256    31.3 us            31 us    20.3 us    14.3 us                   1.53                   2.17       1.42
+            1024     228 us           228 us     153 us     103 us                   1.49                   2.21       1.48
+            4096    1.41 ms          1.42 ms     771 us     758 us                   1.84                   1.87       1.02
+           16384    5.57 ms          5.61 ms    1.63 ms    5.12 ms                   3.44                   1.09       0.32
+
+factorial (n)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+              20    3.68 ns          3.08 ns    1.29 ns    25.6 ns                   2.39                   0.12       0.05
+             100     152 ns           149 ns     337 ns     116 ns                   0.44                   1.29       2.92
+            1000    6.17 us          6.28 us    5.43 us    2.85 us                   1.16                   2.21       1.91
+           10000     226 us           228 us     183 us     144 us                   1.25                   1.58       1.27
+          100000    2.39 ms          2.33 ms    2.39 ms    4.73 ms                   0.97                   0.49       0.51
+
+binomial (n, k)
+                       port  port, unchecked        C++        GMP  port, unchecked / C++  port, unchecked / GMP  C++ / GMP
+        100 x 50     309 ns           310 ns     381 ns    72.6 ns                   0.82                   4.27       5.24
+      1000 x 500    1.52 us          1.57 us    2.25 us    1.43 us                   0.70                   1.10       1.57
+    10000 x 5000    18.6 us          18.8 us    25.9 us    10.7 us                   0.73                   1.75       2.41
+  100000 x 50000     452 us           452 us     485 us     300 us                   0.93                   1.51       1.62
+done2
