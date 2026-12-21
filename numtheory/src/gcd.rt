@@ -5,6 +5,7 @@
 
 use bigint::BigInt;
 use core::cmp::Ordering;
+use limbs::{addmul_1, decrement, increment, mul_1, submul_1};
 
 /// What Euclid's steps on the top bits of two numbers say about the steps on the numbers themselves.
 /// After the steps, the two numbers are `u0·a - v0·b` and `v1·b - u1·a` when `even`, and those with
@@ -57,11 +58,60 @@ fn simulate(a: &BigInt, b: &BigInt) -> Steps {
     steps
 }
 
-/// The two numbers after the steps. This serves the pair of remainders and the pair of coefficients alike.
+/// `m · a - n · b` for signed `a` and `b` and word factors `m` and `n`, in one buffer: one product, then
+/// the other is added or subtracted in place. The buffer holds the magnitude, and the sign follows `a`
+/// unless a subtraction borrows out, which complements the buffer and flips the sign.
+fn scaled_difference(a: &BigInt, m: u64, b: &BigInt, n: u64) -> BigInt {
+    let (x, y) = (a.limbs(), b.limbs());
+    // A product needs one more limb, and a sum of two can need one more again.
+    let length = x.len().max(y.len()) + 2;
+    let mut stack = [0u64; 18];
+    let mut heap = Vec::new();
+    let buffer: &mut [u64] = if length <= 18 {
+        &mut stack[..length]
+    } else {
+        heap = vec![0; length];
+        &mut heap[..]
+    };
+    let negative = scaled_fill(buffer, a.is_negative(), x, m, b.is_negative(), y, n);
+    if length <= 18 {
+        BigInt::from_slice(negative, &stack[..length])
+    } else {
+        BigInt::from_limbs(negative, heap)
+    }
+}
+
+/// Fills a zeroed buffer with the magnitude of `m · a - n · b` and returns the sign, given the signs of
+/// `a` and `b` and their magnitudes `x` and `y`. The buffer is long enough for the sum.
+fn scaled_fill(buffer: &mut [u64], a_negative: bool, x: &[u64], m: u64, b_negative: bool, y: &[u64], n: u64) -> bool {
+    buffer[x.len()] = mul_1(&mut buffer[..x.len()], x, m);
+    if a_negative != b_negative {
+        // `-n · b` has the sign of `a`, so the magnitudes add.
+        let carry = addmul_1(&mut buffer[..y.len()], y, n);
+        assert!(increment(&mut buffer[y.len()..], carry) == 0, "the buffer holds the sum");
+        return a_negative;
+    }
+    let borrow = submul_1(&mut buffer[..y.len()], y, n);
+    if decrement(&mut buffer[y.len()..], borrow) == 0 {
+        return a_negative;
+    }
+    // The buffer holds the difference modulo its radix, so the magnitude is its complement plus one.
+    for word in buffer.iter_mut() {
+        *word = !*word;
+    }
+    increment(buffer, 1);
+    !a_negative
+}
+
+/// The two numbers after the steps, each a difference of two products with a word each. This serves the
+/// pair of remainders and the pair of coefficients alike. The parity puts the same two products in
+/// each output, with the signs flipped.
 fn apply(steps: &Steps, a: &BigInt, b: &BigInt) -> (BigInt, BigInt) {
-    let first = a.mul_u64(steps.u0).sub(&b.mul_u64(steps.v0));
-    let second = b.mul_u64(steps.v1).sub(&a.mul_u64(steps.u1));
-    if steps.even { (first, second) } else { (first.negated(), second.negated()) }
+    if steps.even {
+        (scaled_difference(a, steps.u0, b, steps.v0), scaled_difference(b, steps.v1, a, steps.u1))
+    } else {
+        (scaled_difference(b, steps.v0, a, steps.u0), scaled_difference(a, steps.u1, b, steps.v1))
+    }
 }
 
 fn gcd_word(mut a: u64, mut b: u64) -> u64 {
@@ -269,10 +319,49 @@ pub fn extended_gcd(a: &BigInt, b: &BigInt) -> ExtendedGcd {
     extended_gcd_with(a, b, HALF_XGCD_THRESHOLD, HALF_GCD_BASE)
 }
 
+/// The signed value of an `i128`, as a number.
+fn from_i128(value: i128) -> BigInt {
+    let magnitude = value.unsigned_abs();
+    BigInt::from_slice(value < 0, &[magnitude as u64, (magnitude >> 64) as u64])
+}
+
+/// `extended_gcd` for `|a|` of at most one limb and `|b|` of exactly one, in machine words. Euclid's
+/// remainders are kept with their coefficients of `|a|` and of `|b|`, each row as `i128`. The
+/// coefficients stay below the larger input, so a checked operation fails only where the fallback
+/// is needed, and then `None` sends the caller to the general routine.
+fn extended_word(a: &BigInt, b: &BigInt) -> Option<ExtendedGcd> {
+    let mut left = a.limbs().first().copied().unwrap_or(0) as u128;
+    let mut right = b.limbs()[0] as u128;
+    // Each remainder is its row applied to `(|a|, |b|)`. The unit rows start at `|a|` and `|b|`.
+    let mut left_row = (1i128, 0i128);
+    let mut right_row = (0i128, 1i128);
+    while right != 0 {
+        let quotient = i128::try_from(left / right).ok()?;
+        let remainder = left % right;
+        // Both new components are formed before either row turns over.
+        let next = (
+            left_row.0.checked_sub(quotient.checked_mul(right_row.0)?)?,
+            left_row.1.checked_sub(quotient.checked_mul(right_row.1)?)?,
+        );
+        left = right;
+        left_row = right_row;
+        right = remainder;
+        right_row = next;
+    }
+    let x = if a.is_negative() { left_row.0.checked_neg()? } else { left_row.0 };
+    let y = if b.is_negative() { left_row.1.checked_neg()? } else { left_row.1 };
+    Some(ExtendedGcd { gcd: BigInt::from_u64(left as u64), x: from_i128(x), y: from_i128(y) })
+}
+
 /// `extended_gcd` with the two lengths that `gcd_with` has, for tests and timing.
 pub fn extended_gcd_with(a: &BigInt, b: &BigInt, threshold: usize, base: usize) -> ExtendedGcd {
     if b.is_zero() {
         return ExtendedGcd { gcd: a.abs(), x: BigInt::from_i64(a.sign() as i64), y: BigInt::zero() };
+    }
+    if a.limbs().len() <= 1 && b.limbs().len() == 1 {
+        if let Some(result) = extended_word(a, b) {
+            return result;
+        }
     }
     let mut left = a.abs();
     let mut right = b.abs();
@@ -391,4 +480,64 @@ pub fn reconstruct_rational(
         return None;
     }
     Some((right, right_coefficient))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Word `index` of a magnitude of the given pattern: all ones, pseudo-random, a top bit alone, or
+    /// alternating ones and zeros.
+    fn word(pattern: u32, index: usize, seed: &mut u64) -> u64 {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        match pattern {
+            0 => u64::MAX,
+            1 => *seed,
+            2 => if index == 0 { 1 } else { 0 },
+            _ => if index % 2 == 0 { u64::MAX } else { 0 },
+        }
+    }
+
+    fn number(pattern: u32, length: usize, negative: bool, seed: &mut u64) -> BigInt {
+        let limbs: Vec<u64> = (0..length).map(|index| word(pattern, index, seed)).collect();
+        BigInt::from_limbs(negative, limbs)
+    }
+
+    #[test]
+    fn scaled_difference_matches_the_reference() {
+        let lengths = [0usize, 1, 4, 5, 15, 16, 17, 64];
+        let factors = [0u64, 1, 2, u64::MAX];
+        let mut seed = 1u64;
+        for &la in &lengths {
+            for &lb in &lengths {
+                for pattern in 0..4 {
+                    for signs in 0..4 {
+                        let a = number(pattern, la, signs & 1 != 0, &mut seed);
+                        let b = number((pattern + 1) % 4, lb, signs & 2 != 0, &mut seed);
+                        for &m in &factors {
+                            for &n in &factors {
+                                let want = a.mul_u64(m).sub(&b.mul_u64(n));
+                                assert!(scaled_difference(&a, m, &b, n) == want, "{la} {lb} {m} {n}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn apply_gives_both_parities_of_the_reference() {
+        let mut seed = 7u64;
+        let a = number(1, 20, true, &mut seed);
+        let b = number(1, 18, false, &mut seed);
+        for even in [true, false] {
+            let steps = Steps { u0: 3, u1: 5, v0: 7, v1: u64::MAX, even };
+            let (first, second) = apply(&steps, &a, &b);
+            let want_first = a.mul_u64(3).sub(&b.mul_u64(7));
+            let want_second = b.mul_u64(u64::MAX).sub(&a.mul_u64(5));
+            let (want_first, want_second) = if even { (want_first, want_second) } else { (want_first.negated(), want_second.negated()) };
+            assert!(first == want_first && second == want_second, "parity {even}");
+        }
+    }
 }

@@ -119,8 +119,11 @@ pub(crate) fn to_decimal(negative: bool, a: &[u64]) -> String {
     while (PIECE_DIGITS << level) < 20 * a.len() {
         level += 1;
     }
-    let list = powers(level);
-    let mut out = Vec::new();
+    // The leaf writes without the list, so the powers are built only when a level can use them.
+    let list = if a.len() <= WRITE_THRESHOLD { Vec::new() } else { powers(level) };
+    // One buffer for the whole text: at most 20 digits per limb and the sign. The size is checked.
+    let capacity = a.len().checked_mul(20).and_then(|n| n.checked_add(1)).unwrap_or(0);
+    let mut out = Vec::with_capacity(capacity);
     if negative {
         out.push(b'-');
     }
@@ -240,6 +243,10 @@ pub(crate) fn parse_decimal(text: &[u8]) -> Option<(bool, Vec<u64>)> {
         i += 1;
     }
     let pieces = (digits.len() + PIECE_DIGITS - 1) / PIECE_DIGITS;
+    // The leaf reads without the list, so the powers are built only when the text is split.
+    if pieces <= READ_THRESHOLD {
+        return Some((negative, read(digits, &[])));
+    }
     let mut levels = 0;
     while (2usize << levels) < pieces {
         levels += 1;

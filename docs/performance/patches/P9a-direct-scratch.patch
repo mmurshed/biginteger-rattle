@@ -1,0 +1,78 @@
+--- a/mul/src/lib.rt
++++ b/mul/src/lib.rt
+@@ -154,8 +154,27 @@
+         mul_basecase(r, a, b);
+         return;
+     }
++    let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
++    // A direct transform needs no recursion scratch, so none is allocated for it.
++    if direct_mul(long, short) {
++        transform(r, long, short);
++        return;
++    }
+     let mut scratch = vec![0; scratch_len(a.len().max(b.len()))];
+     mul_rec(r, a, b, &mut scratch);
++}
++
++/// Whether `mul_rec` would take the transform at the top level for these operands, which are ordered
++/// with `a` the longer. Its own choice is the same, so the two stay together.
++fn direct_mul(a: &[u64], b: &[u64]) -> bool {
++    if b.len() < KARATSUBA_THRESHOLD {
++        return false;
++    }
++    if b.len() <= (a.len() + 1) / 2 {
++        transforms(a, b, NTT_LOPSIDED_THRESHOLD)
++    } else {
++        transforms(a, b, NTT_THRESHOLD)
++    }
+ }
+ 
+ /// `r = a · a`, where `r` has twice as many limbs as `a`.
+@@ -165,6 +184,10 @@
+ {
+     if a.len() < SQR_KARATSUBA_THRESHOLD {
+         sqr_basecase(r, a);
++        return;
++    }
++    if transforms(a, a, SQR_NTT_THRESHOLD) {
++        transform_square(r, a);
+         return;
+     }
+     let mut scratch = vec![0; scratch_len(a.len())];
+@@ -231,3 +254,36 @@
+     }
+     r
+ }
++
++#[cfg(test)]
++mod direct_tests {
++    use super::*;
++
++    fn words(length: usize, seed: &mut u64) -> Vec<u64> {
++        (0..length)
++            .map(|_| {
++                *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++                *seed
++            })
++            .collect()
++    }
++
++    #[test]
++    fn direct_transforms_match_the_basecase_over_dirty_destinations() {
++        let sizes = [23usize, 24, 39, 40, 79, 80, 81, 159, 160, 167, 168, 199, 200, 201, 1024];
++        let mut seed = 3u64;
++        for &la in &sizes {
++            for &lb in &[1usize, la / 2, la, la + 1] {
++                let a = words(la, &mut seed);
++                let b = words(lb.max(1), &mut seed);
++                let want = mul_by(Algorithm::Basecase, &a, &b);
++                let mut r = vec![u64::MAX; a.len() + b.len()];
++                mul_into(&mut r, &a, &b);
++                assert!(r == want, "mul_into {la} {lb}");
++                let mut r = vec![0x5555_5555_5555_5555; 2 * a.len()];
++                sqr_into(&mut r, &a);
++                assert!(r == mul_by(Algorithm::Basecase, &a, &a), "sqr_into {la}");
++            }
++        }
++    }
++}

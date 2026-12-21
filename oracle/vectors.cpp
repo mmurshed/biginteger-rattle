@@ -241,6 +241,35 @@ namespace
         std::printf("cmp %s %s 0\n", ta.c_str(), ta.c_str());
     }
 
+    // Sums and differences of two magnitudes of the same length, see SignedGroup.
+    void EqualLength(Random &random, std::size_t n)
+    {
+        const DataT all = ~DataT(0);
+        std::vector<DataT> ones(n, all), unit(n, 0), top(n, 0), topUnit(n, 0), random_limbs(n);
+        unit[0] = 1;
+        top[n - 1] = DataT(1) << 63;
+        topUnit = top;
+        topUnit[0] = 1;
+        for (DataT &limb : random_limbs)
+            limb = random.Next();
+        const std::vector<DataT> pairs[][2] = {{ones, ones}, {ones, unit}, {top, topUnit}, {random_limbs, random_limbs}};
+        for (auto const &pair : pairs)
+            for (int signs = 0; signs < 4; ++signs)
+            {
+                const BigInteger a(pair[0], (signs & 1) != 0);
+                const BigInteger b(pair[1], (signs & 2) != 0);
+                const std::string ta = Text(a), tb = Text(b);
+                std::printf("sadd %s %s %s\n", ta.c_str(), tb.c_str(), Text(BigMath::Add(a, b)).c_str());
+                std::printf("ssub %s %s %s\n", ta.c_str(), tb.c_str(), Text(BigMath::Subtract(a, b)).c_str());
+                const int order = a.CompareTo(b);
+                std::printf("cmp %s %s %d\n", ta.c_str(), tb.c_str(), order < 0 ? -1 : order > 0 ? 1 : 0);
+            }
+        // A difference that cancels to zero, and one with equal magnitudes and opposite signs.
+        const BigInteger x(random_limbs, false);
+        std::printf("ssub %s %s 0\n", Text(x).c_str(), Text(x).c_str());
+        std::printf("sadd %s %s 0\n", Text(x).c_str(), Text(BigMath::Subtract(Small(0), x)).c_str());
+    }
+
     void Shifts(Random &random, std::size_t la)
     {
         const BigInteger a = Signed(random, la);
@@ -299,11 +328,22 @@ namespace
         for (std::size_t la = 0; la <= 70; ++la)
             for (int repeat = 0; repeat < 3; ++repeat)
                 Decimal(Signed(random, la));
+        // Limb counts on each side of the decimal writer's leaf, which holds 22 limbs.
+        for (std::size_t la : {21, 22, 23})
+            if (la <= most)
+                for (int repeat = 0; repeat < 2; ++repeat)
+                    Decimal(Signed(random, la));
         const std::size_t lengths[] = {100, 127, 128, 129, 200, 333, 500, 1000, 2000, 3000, 5000, 8000};
         for (std::size_t la : lengths)
             if (la <= most)
                 for (int repeat = 0; repeat < 2; ++repeat)
                     Decimal(Signed(random, la));
+
+        // Equal lengths, where a carry runs through every limb, a borrow runs through zeros and a
+        // difference shrinks from n limbs to one, each with every pair of signs.
+        for (std::size_t n : {4, 5, 15, 16, 17, 64, 1024})
+            if (n <= most)
+                EqualLength(random, n);
 
         // Exact quotients: every small shape, long ones, and divisors that end in zero bits and limbs.
         const std::size_t exact[][2] = {{10, 100}, {100, 10}, {47, 47}, {48, 48}, {60, 60}, {200, 50}, {50, 200},
@@ -376,8 +416,9 @@ namespace
             }
 
         // Powers of ten and their neighbours, whose text is one digit and then zeros, or all nines.
-        const std::size_t places[] = {1, 2, 18, 19, 20, 37, 38, 39, 57, 76, 77, 95, 152, 300, 570, 589, 607,
-                                      608, 609, 627, 1216, 1217, 2432, 5000, 9728, 9729, 20000};
+        const std::size_t places[] = {1, 2, 7, 8, 9, 18, 19, 20, 37, 38, 39, 57, 76, 77, 95, 152, 300, 570, 589,
+                                      607, 608, 609, 627, 1215, 1216, 1217, 2431, 2432, 2433, 5000, 9728, 9729,
+                                      20000};
         BigInteger power = Small(1);
         std::size_t reached = 0;
         for (std::size_t place : places)
@@ -549,6 +590,17 @@ namespace
             PowModLine(Signed(random, 70), Unsigned(random, 16), BigMath::Add(BigMath::Multiply(Unsigned(random, 32), Small(2)), Small(1)));
         }
 
+        // One-word pairs, the cases of the single-word extended GCD: zero, units, the edges of 2^63 and
+        // 2^64 - 1, exact multiples and adjacent Fibonacci numbers, with every pair of signs.
+        const DataT words[] = {0, 1, 2, 3, 5, 6, 8, 12, 1000000007, 13, 4294967296, DataT(1) << 63,
+                               (DataT(1) << 63) - 1, (DataT(1) << 63) + 1, ~DataT(0) - 1, ~DataT(0),
+                               7540113804746346429ull, 12200160415121876738ull};
+        for (DataT x : words)
+            for (DataT y : words)
+                for (int signs = 0; signs < 4; ++signs)
+                    Gcds(BigInteger(std::vector<DataT>{x}, (signs & 1) != 0 && x != 0),
+                         BigInteger(std::vector<DataT>{y}, (signs & 2) != 0 && y != 0));
+
         // Common divisors: all small lengths, a shared factor, a long run of steps, and one zero.
         for (std::size_t la = 0; la <= 6; ++la)
             for (std::size_t lb = 0; lb <= 6; ++lb)
@@ -687,6 +739,19 @@ namespace
         for (auto const &choice : choices)
             std::printf("binom %llu %llu %s\n", choice[0], choice[1],
                         Text(BigMath::Binomial(static_cast<BigMath::UInt>(choice[0]), static_cast<BigMath::UInt>(choice[1]))).c_str());
+
+        // Around the squares of primes, where a prime's carry is decided by one digit, and around 32, the
+        // small-k cutoff: each n is p² - 1, p² or p² + 1, with k at both ends and near the middle.
+        for (unsigned long long p : {2ULL, 3ULL, 5ULL, 7ULL, 11ULL, 13ULL, 31ULL, 61ULL, 127ULL, 251ULL, 509ULL, 1021ULL, 4093ULL})
+            for (unsigned long long n : {p * p - 1, p * p, p * p + 1})
+                for (unsigned long long k : {1ULL, 2ULL, 31ULL, 32ULL, 33ULL, n / 3, n / 2})
+                    if (k <= n && (n <= 300000ULL || k <= 40))
+                        std::printf("binom %llu %llu %s\n", n, k,
+                                    Text(BigMath::Binomial(static_cast<BigMath::UInt>(n), static_cast<BigMath::UInt>(k))).c_str());
+        for (unsigned long long n : {16777215ULL, 16777216ULL, 16777217ULL})
+            for (unsigned long long k : {31ULL, 32ULL, 33ULL, 1000ULL})
+                std::printf("binom %llu %llu %s\n", n, k,
+                            Text(BigMath::Binomial(static_cast<BigMath::UInt>(n), static_cast<BigMath::UInt>(k))).c_str());
 
         for (std::size_t count : {1, 2, 3, 4, 7, 8, 9, 33, 100})
         {

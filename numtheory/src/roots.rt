@@ -5,8 +5,39 @@
 use bigint::BigInt;
 use core::cmp::Ordering;
 
-/// The square root of two limbs, rounded down, a bit at a time.
+/// The square root of two limbs, rounded down. A floating-point estimate is refined by one integer
+/// Newton step and corrected by at most two units. Any other case takes the bit-at-a-time routine.
 fn sqrt_u128(n: u128) -> u64 {
+    if n < 2 {
+        return n as u64;
+    }
+    let largest = u64::MAX as u128;
+    // The estimate may round to 2^64, so it is capped before any square is formed.
+    let estimate = (n as f64).sqrt() as u128;
+    let guess = estimate.max(1).min(largest);
+    let quotient = n / guess;
+    // The floor of the average of guess and quotient, without the overflow of their sum.
+    let mut root = ((guess & quotient) + ((guess ^ quotient) >> 1)).min(largest);
+    let mut corrections = 0;
+    while root * root > n {
+        root -= 1;
+        corrections += 1;
+        if corrections > 2 {
+            return sqrt_u128_bitwise(n);
+        }
+    }
+    while root < largest && (root + 1) * (root + 1) <= n {
+        root += 1;
+        corrections += 1;
+        if corrections > 2 {
+            return sqrt_u128_bitwise(n);
+        }
+    }
+    root as u64
+}
+
+/// The square root of two limbs, rounded down, a bit at a time.
+fn sqrt_u128_bitwise(n: u128) -> u64 {
     let mut left = n;
     let mut root = 0u128;
     let mut bit = 1u128 << 126;
@@ -25,8 +56,9 @@ fn sqrt_u128(n: u128) -> u64 {
     root as u64
 }
 
+/// Two words on the stack, as a number.
 fn from_u128(value: u128) -> BigInt {
-    BigInt::from_limbs(false, vec![value as u64, (value >> 64) as u64])
+    BigInt::from_slice(false, &[value as u64, (value >> 64) as u64])
 }
 
 /// The square root rounded down and what is left, for a number that is not negative.
